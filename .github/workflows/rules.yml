@@ -29,5 +29,6 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: node trusted/checks/rules.ts change
       - env:
+          PR_BODY: ${{ github.event.pull_request.body }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node trusted/checks/paths.ts change "$BASE_SHA"
