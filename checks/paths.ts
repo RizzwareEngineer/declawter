@@ -9,7 +9,7 @@ const map = JSON.parse(readFileSync(join(import.meta.dirname, "needs.json"), "ut
 const changes = readChanges(git(resolve(folder), "diff", "--name-status", "-M", `${base}...HEAD`));
 const head = git(resolve(folder), "rev-parse", "HEAD").trim();
 const size = judgeSize(
-  addedCode(git(resolve(folder), "diff", "--numstat", "-z", "-M", `${base}...HEAD`)),
+  addedCode(git(resolve(folder), "diff", "--numstat", "--diff-filter=d", "-z", "-M", `${base}...HEAD`)),
   process.env.PR_BODY ?? "",
 );
 const report = `Commit ${head} changes ${changes.length} files and needs: ${needsOf(changes, map).join(", ") || "nothing"}. ${size.text}`;

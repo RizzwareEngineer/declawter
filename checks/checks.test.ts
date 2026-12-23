@@ -55,6 +55,7 @@ test("only added code counts for the size, by the new name of a moved file", () 
     moved("150", "src/testing/big.ts", "checks/tool.ts"),
     moved("900", "src/core/o.ts", "src/core/o.test.ts"),
     "-\t-\tpicture.png",
+    "600\t0\tdocs/a\tb.test.ts",
     "800\t0\tsrc/core/\u00e9 a.test.ts",
     "70\t0\tsrc/core/engine.live.ts",
     "90\t0\tsrc/testing/machine.ts",
@@ -62,17 +63,17 @@ test("only added code counts for the size, by the new name of a moved file", () 
     "4000\t0\tpackage-lock.json",
     "60\t0\tREADME.md",
   ];
-  assert.equal(addedCode(`${numstat.join("\0")}\0`), 500);
-  assert.equal(addedCode(""), 0);
-  assert.throws(() => addedCode("-\t-\tsrc/a.ts\0"), /src\/a\.ts as binary/);
+  assert.deepEqual(addedCode(`${numstat.join("\0")}\0`), { lines: 500, unread: [] });
+  assert.deepEqual(addedCode(""), { lines: 0, unread: [] });
+  assert.deepEqual(addedCode("7\t0\ta.md\tb.ts\0-\t-\tb.ts\0"), { lines: 7, unread: ["b.ts"] });
 });
 
 test("more than 500 lines of code fail, unless the text says why DC allowed it", () => {
-  assert.equal(judgeSize(500, "").ok, true);
+  assert.equal(judgeSize({ lines: 500, unread: [] }, "").ok, true);
   for (const body of ["", "Size allowed by DC: \n", "Size allowed by DC: <reason>"]) {
-    assert.equal(judgeSize(501, body).ok, false, body);
+    assert.equal(judgeSize({ lines: 501, unread: [] }, body).ok, false, body);
   }
-  const { ok, text } = judgeSize(501, "## Risk\r\nSize allowed by DC: one table\r\n");
+  const { ok, text } = judgeSize({ lines: 501, unread: [] }, "## Risk\r\nSize allowed by DC: one table\r\n");
   assert.equal(ok, true);
   assert.match(text, /adds 501 lines.*Size allowed by DC: one table$/);
 });
@@ -100,7 +101,13 @@ test("the path check fails a change that is too big, also one that hides its lin
     assert.equal(check().status, 1);
     assert.equal(check("Size allowed by DC: one table").status, 0);
     commit(".gitattributes", "*.ts binary\n");
-    assert.equal(check("Size allowed by DC: one table").status, 1);
+    git(folder, "rm", "-q", "b.ts");
+    commit("c.ts", "\0\n");
+    assert.deepEqual([check().status, check().stdout.includes("c.ts")], [1, true]);
+    assert.equal(check("Size allowed by DC: one table").status, 0);
+    git(folder, "mv", "c.ts", "c.png");
+    commit(".gitattributes", "");
+    assert.equal(check().status, 0);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
