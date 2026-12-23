@@ -12,6 +12,7 @@
     "format": "biome check --write .",
     "types": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\" \"checks/**/*.test.ts\"",
+    "live": "node --test \"src/**/*.live.ts\"",
     "build": "tsc -p tsconfig.build.json && openclaw plugins build"
   },
   "files": [
