@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
+import { registerCsv } from "./register.ts";
 
 export type TestMail = {
   id: string;
@@ -77,6 +78,8 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
       const labelIds = message.labels ?? ["INBOX", "UNREAD"];
       return json({ id, threadId: id, internalDate: String(message.at), labelIds, payload });
     }
+    if (method === "GET" && pathname === "/data_broker_registry/registry.csv")
+      return response.writeHead(200, { "content-type": "text/csv" }).end(registerCsv(3));
     if (method === "POST" && pathname === "/one-click") return page("ok");
     if (method === "GET" && pathname === "/choices") return page(form);
     if (method === "POST" && pathname === "/leave") {

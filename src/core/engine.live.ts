@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { createBrokers } from "../features/brokers.ts";
 import { createInbox } from "../features/inbox.ts";
 import { readDetails } from "../guard/details.ts";
 import { createGate } from "../openshell/gate.ts";
@@ -70,7 +71,7 @@ const engine = createEngine({
   state,
   gate: createGate(shell, places),
   run: shell,
-  features: [createInbox(places)],
+  features: [createInbox(places), createBrokers(places)],
   judge: createJudge(async ({ message }) => {
     const senders = JSON.parse(message.split("Data:\n")[1] ?? "[]") as { sender: number; name: string }[];
     return JSON.stringify({
@@ -122,6 +123,27 @@ test("marketing mail is found, unsubscribed and trashed, and nothing else is tou
   assert.equal(pictures.length, 1);
   assert.deepEqual(problems, []);
   assert.ok(state.jobs().flatMap(({ id }) => state.activity(id)).length > 5);
+});
+
+test("the register is read, and each broker gets one email through the real policy and guard", async () => {
+  const plan = createBrokers(places).scan?.plan;
+  assert.ok(plan);
+  state.approveScan("broker", plan, planHash(plan));
+  engine.startScan("broker");
+  await engine.idle();
+  const found = state.findings().find(({ company }) => company === "Data brokers 1 to 3");
+  assert.ok(found, explain());
+  state.approve(found.id, planHash(found.plan));
+  engine.tick();
+  await engine.idle();
+  assert.equal(state.jobs().find(({ findingId }) => findingId === found.id)?.status, "done", explain());
+  const recipients = mailServer.sent.map((text) => /^To: (.*)\r$/m.exec(text)?.[1]);
+  assert.deepEqual(
+    recipients,
+    [1, 2, 3].map((number) => `privacy@broker${number}.example.com`),
+  );
+  assert.match(mailServer.sent[0] ?? "", /Name: Marisol Tenley\r\nEmail: marisol\.tenley@example\.com/);
+  assert.deepEqual(problems, []);
 });
 
 const explain = () => JSON.stringify({ jobs: state.jobs(), problems: problems.map(String) }, null, 1);
