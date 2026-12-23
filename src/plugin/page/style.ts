@@ -227,6 +227,7 @@ label.declawter-company { cursor: pointer; }
   .declawter-figure { padding: 12px 14px; }
   .declawter-figure dd { font-size: 14px !important; }
   .declawter-searched { flex: 1 1 60%; margin-left: 0 !important; }
+  .declawter-title:has(+ .declawter-searched) { flex-basis: 100%; }
   .declawter-row { padding-inline: 12px; }
   .declawter-line { grid-template-columns: 18px 32px minmax(0, 1fr) auto; gap: 2px 10px; }
   .declawter-tile { width: 32px; height: 32px; }
