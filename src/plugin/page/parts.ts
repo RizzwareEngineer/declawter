@@ -10,7 +10,7 @@ export const name = (...names: (string | false | undefined)[]) =>
     .join(" ");
 
 type ButtonProps = {
-  onClick: () => void;
+  onClick: (event: MouseEvent) => void;
   look?: "main" | "plain" | "quiet";
   disabled?: boolean;
   label?: string;

@@ -86,6 +86,11 @@ const searchChoice = ({ kind, title, plan }: SearchView, known: DetailName[]) =>
     ),
   );
 
+const chooseAll = (event: MouseEvent) => {
+  const form = (event.currentTarget as HTMLElement).closest("form");
+  for (const box of form?.querySelectorAll<HTMLInputElement>("input[name=search]") ?? []) box.checked = true;
+};
+
 export const startView = ({ screen, overview, act }: Parts) => {
   const { searches, knownDetails } = overview;
   const isBusy = screen.busy.has("start");
@@ -115,7 +120,10 @@ export const startView = ({ screen, overview, act }: Parts) => {
     ),
     band(
       "What should it look for?",
-      h("p", null, "Each search runs once a day. Below each one is all that it does."),
+      [
+        h("p", { key: "why" }, "Each search runs once a day. Below each one is all that it does."),
+        h("p", { key: "all" }, button("Choose all", { onClick: chooseAll, look: "quiet" })),
+      ],
       h(
         "ul",
         { class: name("rows") },
