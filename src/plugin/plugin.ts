@@ -159,7 +159,7 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
         "read-letter": async ({ type, parts }) => {
           const { state, changed } = now();
           const found = await postal.fromPicture({
-            describe: () => model.readPicture(Buffer.from(parts.join(""), "base64"), type),
+            describe: () => model.readPicture(parts.join(""), type),
             judge: (question) =>
               judge({ ...question, data: coverAll(question.data, details()) }, AbortSignal.timeout(180_000)),
             at: Date.now(),
