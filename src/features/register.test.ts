@@ -208,7 +208,12 @@ test("nothing is sent when a detail is missing or the saved email has an unexpec
   });
 });
 
-test("the search reads the register and leaves its people-search sites out of the person's own part", async () => {
+test("the search reads the register and leaves its people-search sites out of the person's own part", async (context) => {
+  let clock = Date.now();
+  context.mock.method(Date, "now", () => {
+    clock += 5;
+    return clock;
+  });
   const csv = registerWith(
     "1,Spokeo,https://www.spokeo.com/,privacy@example.com,9,9",
     "2,Radaris,http://radaris.com,privacy@example.org,9,8",

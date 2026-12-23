@@ -281,7 +281,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
     goTo: (id) => focusOn(byId(id)),
     review: (findings) => {
       const items = findings
-        .map(({ id, company, plan, facts }) => ({ id, company, plan, question: readFacts(facts).question }))
+        .map(({ id, company, plan, facts }) => ({ id, company, plan, facts: readFacts(facts) }))
         .sort((a, b) => Number(b.plan.confirm !== undefined) - Number(a.plan.confirm !== undefined));
       const { title, yes } = askWords(findings);
       const jobs = new Map(findings.map(({ id, job }) => [id, job?.id]));

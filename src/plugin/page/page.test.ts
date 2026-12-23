@@ -245,6 +245,18 @@ test("the dialog shows each step, place, start, detail and statement of what was
   assert.doesNotMatch(text, /Plan b/);
 });
 
+test("the dialog shows the email and every address that a yes sends it to", async () => {
+  const facts = {
+    letter: "Subject: Delete my data\n\nHello",
+    brokers: ["Ledger One (one@example.com)", "Ledger Two (two@example.com)"],
+  };
+  const { choose, page, dialog } = await open({ findings: [finding("a", { kind: "broker", facts })] });
+  await choose("a");
+  await press(page.button("Get rid of this one"));
+  const text = dialog().text();
+  for (const part of ["Subject: Delete my data", ...facts.brokers]) assert.ok(text.includes(part), part);
+});
+
 test("the dialog shows the whole address of a one-click request and what it can hold", async () => {
   const address = "https://mail.example.com/out?email=me%40example.com";
   const opens: PlanView["opens"] = [
