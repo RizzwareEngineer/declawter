@@ -49,6 +49,9 @@ test("a site that is not one exact public name is refused", () => {
     "169.254.169.254",
     "host.openshell.internal",
     "printer.local",
+    "files.corp",
+    "site.test",
+    `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(60)}.${"e".repeat(20)}.com`,
     "example.com:8443",
     "example.com/path",
     "Example.com",
@@ -196,7 +199,9 @@ test("the prover sees every folder, program and site, without what it does not k
     ...access({ type: "use-site", site: "www.example.com" }),
     login: { name: "example-login", site: "www.example.com" },
   });
-  const reach = reachOnly({ ...closedPolicy, ...network });
+  const reach = reachOnly({ ...closedPolicy, ...network, process: { run_as_user: "sandbox" } });
+  assert.deepEqual(reach.landlock, closedPolicy.landlock);
+  assert.deepEqual(reach.process, { run_as_user: "sandbox" });
   assert.deepEqual(reach.filesystem_policy, closedPolicy.filesystem_policy);
   assert.deepEqual(reach.network_policies, {
     approved_1_use_site: {

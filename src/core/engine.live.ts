@@ -19,30 +19,30 @@ const day = 86_400_000;
 const mail = [
   {
     id: "aaaa000000000001",
-    from: "Lampworks <deals@lampworks.example>",
+    from: "Lampworks <deals@example.com>",
     subject: "Half price lamps",
     at: Date.now() - day,
     headers: {
       ...signed,
-      "List-Unsubscribe": `<http://${here}:8896/one-click?u=a%40b.example&t=1>`,
+      "List-Unsubscribe": `<http://${here}:8896/one-click?u=a%40example.com&t=1>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     },
   },
   {
     id: "aaaa000000000002",
-    from: "Lampworks <deals@lampworks.example>",
+    from: "Lampworks <deals@example.com>",
     subject: "Your receipt 1182",
     at: Date.now() - 2 * day,
-    headers: { "List-Unsubscribe": `<http://${here}:8896/one-click?u=a%40b.example&t=1>` },
+    headers: { "List-Unsubscribe": `<http://${here}:8896/one-click?u=a%40example.com&t=1>` },
   },
   {
     id: "aaaa000000000003",
-    from: "Gardenbox <news@gardenbox.example>",
+    from: "Gardenbox <news@example.org>",
     subject: "Spring is here",
     at: Date.now() - day,
     headers: { "List-Unsubscribe": `<http://${here}:8896/choices>` },
   },
-  { id: "aaaa000000000004", from: "Ana <ana@friend.example>", subject: "Dinner?", at: Date.now() },
+  { id: "aaaa000000000004", from: "Ana <ana@example.net>", subject: "Dinner?", at: Date.now() },
 ];
 
 const mailServer = await startWorld(mail, 8897);
@@ -116,7 +116,7 @@ test("marketing mail is found, unsubscribed and trashed, and nothing else is tou
   const posts = site.received.filter(({ method }) => method === "POST");
   assert.deepEqual(posts.map(({ url, body }) => `${url} ${body}`).sort(), [
     "/leave email=marisol.tenley%40example.com&what=none",
-    "/one-click?u=a%40b.example&t=1 List-Unsubscribe=One-Click",
+    "/one-click?u=a%40example.com&t=1 List-Unsubscribe=One-Click",
   ]);
   assert.equal(pictures.length, 1);
   assert.deepEqual(problems, []);

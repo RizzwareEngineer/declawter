@@ -33,9 +33,22 @@ const withFiles = async <T>(
   }
 };
 
+const ownRules = ({ network_policies: _sites, network_middlewares: _guards, ...own }: Policy) => own;
+
 const readsPlainly = (policy: Policy) => {
-  const { include_workdir: workdir } = policy.filesystem_policy;
-  if (workdir !== false) throw new Error("The sandbox was not made by DeClawter: its folder rules are open");
+  const {
+    version: _version,
+    filesystem_policy: folders,
+    landlock: _lock,
+    process: _process,
+    ...unknown
+  } = ownRules(policy);
+  if (folders.include_workdir !== false) {
+    throw new Error("The sandbox was not made by DeClawter: its folder rules are open");
+  }
+  if (Object.keys(unknown).length > 0) {
+    throw new Error(`The sandbox has rules that DeClawter does not know: ${Object.keys(unknown).join(", ")}`);
+  }
 };
 
 const unnamed = <T extends object>(entries: Record<string, T> | undefined) =>
@@ -72,13 +85,16 @@ export const createGate = (run: Shell, test?: TestPlaces) => {
     return answer;
   };
 
+  const isLoaded = async (sandbox: string, { active_version: version }: Live) => {
+    const revision = (await ask(
+      ...["policy", "get", sandbox, "--rev", String(version), "-o", "json"],
+    )) as Revision;
+    return revision.status === "loaded" && revision.active_version === version;
+  };
+
   const readLoaded = async (sandbox: string): Promise<Live> => {
     const live = await read(sandbox);
-    const version = String(live.active_version);
-    const revision = (await ask("policy", "get", sandbox, "--rev", version, "-o", "json")) as Revision;
-    if (revision.status !== "loaded" || revision.active_version !== live.active_version) {
-      throw new Error(`${sandbox} has not loaded its newest policy`);
-    }
+    if (!(await isLoaded(sandbox, live))) throw new Error(`${sandbox} has not loaded its newest policy`);
     return live;
   };
 
@@ -128,8 +144,9 @@ export const createGate = (run: Shell, test?: TestPlaces) => {
     const problems: unknown[] = [];
     const attempt = (work: Promise<unknown>) => work.catch((problem) => problems.push(problem));
     const closePolicy = async () => {
-      const { policy } = await read(sandbox);
-      if (!isNetwork(policy, closedNetwork)) await write(sandbox, { ...policy, ...closedNetwork });
+      const live = await read(sandbox);
+      if (isNetwork(live.policy, closedNetwork) && (await isLoaded(sandbox, live))) return;
+      await write(sandbox, { ...live.policy, ...closedNetwork });
     };
     const detachAll = async () => {
       for (const provider of await attached(sandbox)) {
@@ -159,7 +176,11 @@ export const createGate = (run: Shell, test?: TestPlaces) => {
       await write(sandbox, approved);
       const [full, credentials] = await Promise.all([readLoaded(sandbox), attached(sandbox)]);
       const prover = await prove(full.policy, approved);
-      if (!isNetwork(full.policy, wanted)) throw new Error("The live policy differs from the approval");
+      if (
+        !isNetwork(full.policy, wanted) ||
+        !isDeepStrictEqual(ownRules(full.policy), ownRules(before.policy))
+      )
+        throw new Error("The live policy differs from the approval");
       if (!isDeepStrictEqual(credentials, [...providers].sort())) {
         throw new Error("The sandbox holds a login that was not approved");
       }

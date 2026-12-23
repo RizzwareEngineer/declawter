@@ -202,10 +202,11 @@ const remove = async (work: Work, finding: Finding, test: TestPlaces | undefined
   const ids = work.job.plan.openings.flatMap((opening) =>
     opening.type === "gmail-trash" ? opening.messages : [],
   );
-  const trashed = await trashMail(work, ids);
+  const { trashed, problem } = await trashMail(work, ids);
   const summary = `${left.summary}. ${mails(trashed)} moved to the trash`;
   if (trashed < ids.length) {
-    return { ...left, status: "failed", summary: `${summary}, ${ids.length - trashed} not` };
+    const why = problem ? ` (${problem})` : "";
+    return { ...left, status: "failed", summary: `${summary}, ${ids.length - trashed} not${why}` };
   }
   return { ...left, summary, quietDays };
 };

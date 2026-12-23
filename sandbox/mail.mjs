@@ -26,7 +26,7 @@ const call = async (path, method = "GET") => {
     if (answer.ok) return answer.json();
     const problem = `Gmail answered ${answer.status}: ${(await answer.text()).slice(0, 300)}`;
     const busy = answer.status === 429 || answer.status >= 500 || problem.includes("rateLimitExceeded");
-    if (!busy || attempt === 5) throw new Error(problem);
+    if (!busy || attempt === 5) throw Object.assign(new Error(problem), { status: answer.status });
     await pause(500 * 2 ** attempt);
   }
 };
@@ -61,11 +61,24 @@ const search = async (query, most) => {
 const parts = (part) => [part, ...(part?.parts ?? []).flatMap(parts)];
 const decode = (part) => Buffer.from(part?.body?.data ?? "", "base64url").toString("utf8");
 const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", "#36": "$" };
+const withoutHidden = (html) => {
+  const start = /<(style|script|head)\b/gi;
+  const kept = [];
+  let from = 0;
+  for (let hidden = start.exec(html); hidden; hidden = start.exec(html)) {
+    kept.push(html.slice(from, hidden.index));
+    const end = new RegExp(`</${hidden[1]}\\s*>`, "gi");
+    end.lastIndex = start.lastIndex;
+    if (!end.exec(html)) return kept.join(" ");
+    from = end.lastIndex;
+    start.lastIndex = from;
+  }
+  return [...kept, html.slice(from)].join(" ");
+};
 const strip = (html) =>
-  html
-    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<(br|\/p|\/div|\/tr|\/h\d|\/li)\b[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+  withoutHidden(html)
+    .replace(/<(br|\/p|\/div|\/tr|\/h\d|\/li)\b[^<>]*>/gi, "\n")
+    .replace(/<[^<>]+>/g, " ")
     .replace(/&(#?\w+);/g, (all, name) => entities[name] ?? all);
 const textOf = (payload) => {
   const all = parts(payload).filter((part) => !part?.filename);
@@ -105,14 +118,27 @@ const read = async (id, body) => {
 };
 
 const trash = async (id) => {
-  const message = await call(`/messages/${id}/trash`, "POST");
-  return { id, trashed: (message.labelIds ?? []).includes("TRASH") };
+  try {
+    const message = await call(`/messages/${id}/trash`, "POST");
+    return { id, trashed: (message.labelIds ?? []).includes("TRASH") };
+  } catch (problem) {
+    return { id, trashed: false, problem: problem.status ? `Gmail answered ${problem.status}` : "no answer" };
+  }
+};
+
+const readIfThere = async (id, body) => {
+  try {
+    return [await read(id, body)];
+  } catch (problem) {
+    if (problem.status === 404) return [];
+    throw problem;
+  }
 };
 
 const request = JSON.parse(await readAll(process.stdin));
 const answer = async () => {
   if (request.trash) return { messages: await each(request.trash, trash) };
   const { ids, more } = await search(request.search, request.most);
-  return { messages: await each(ids, (id) => read(id, request.body === true)), more };
+  return { messages: (await each(ids, (id) => readIfThere(id, request.body === true))).flat(), more };
 };
 process.stdout.write(JSON.stringify(await answer()));

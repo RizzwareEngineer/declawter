@@ -49,7 +49,7 @@ test("only bulk mail without a star is judged, one entry for each sender", async
     mail(1, {}),
     mail(2, { from: '"Lamps Sale" <deals@LAMPS.example.com>', labels: ["INBOX"] }),
     mail(3, { labels: ["STARRED"] }),
-    mail(4, { from: "Ana <ana@friend.example>", headers: {} }),
+    mail(4, { from: "Ana <ana@example.net>", headers: {} }),
   ]);
   assert.deepEqual(
     asked.map(({ address, subjects }) => [address, subjects]),
@@ -65,8 +65,8 @@ test("useful senders and the messages to keep never reach a plan", async () => {
     [
       mail(1, { subject: "Your receipt" }),
       mail(2, {}),
-      mail(3, { from: "Bank <info@bank.example>" }),
-      mail(4, { from: "Clinic <info@clinic.example>" }),
+      mail(3, { from: "Bank <info@example.org>" }),
+      mail(4, { from: "Clinic <info@example.net>" }),
     ],
     ({ name }) => {
       if (name === "Bank") return { kind: "useful", keep: [] };
@@ -128,7 +128,7 @@ const removal = async (
   const [first] = found as [Found];
   const world = await startWorld(answers.keepOne ? mails.slice(1) : mails);
   const test = testWork({ plan: first.plan, mail: world.port, run: () => answers.code ?? "202" });
-  const result = await inbox.remove(test.work, findingFrom(first)).catch((problem) => problem);
+  const result = await inbox.remove(test.work, findingFrom(first));
   world.close();
   return { ...test, result, trashed: [...world.trashed].sort() };
 };
@@ -150,7 +150,7 @@ test("one approved request goes out, and the listed mail goes to the trash", asy
 test("a refused request becomes a step for the person, and the mail still goes", async () => {
   const { result, trashed } = await removal({ ...oneClick, ...passed }, { code: "404" });
   assert.equal(result.status, "needs-person");
-  assert.equal(result.steps[0].link, "https://mail.lamps.example.com/out?u=a%40b&t=1");
+  assert.equal(result.steps?.[0]?.link, "https://mail.lamps.example.com/out?u=a%40b&t=1");
   assert.equal(trashed.length, 2);
 });
 
@@ -163,5 +163,6 @@ test("without a signed request the agent unsubscribes on the page, starting at t
 
 test("mail that could not be moved is never reported as done", async () => {
   const { result } = await removal({ ...oneClick, ...passed }, { keepOne: true });
-  assert.ok(result instanceof Error || result.status === "failed");
+  assert.equal(result.status, "failed");
+  assert.match(result.summary, /1 email moved to the trash, 1 not \(Gmail answered 404\)/);
 });

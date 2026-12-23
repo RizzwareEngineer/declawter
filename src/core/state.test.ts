@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -196,4 +196,93 @@ test("the same log read twice is stored once", () => {
   state.addActivity(job.id, [entry]);
   state.addActivity(job.id, [entry, { ...entry, at: start + 5 }]);
   assert.equal(state.activity().length, 2);
+});
+
+test("only the person's own account can read the state file", { skip: process.platform === "win32" }, () => {
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(statSync(`${file}-wal`).mode & 0o777, 0o600);
+  const older = join(folder, "older.sqlite");
+  writeFileSync(older, "", { mode: 0o644 });
+  openState(older).close();
+  assert.equal(statSync(older).mode & 0o777, 0o600);
+});
+
+test("a waiting search never runs a plan that another approval replaced", () => {
+  const wide: Plan = { ...plan("Search"), openings: [{ type: "gmail-read" }] };
+  const narrow = plan("Search");
+  state.approveScan("inbox", wide, planHash(wide));
+  const old = state.startScan("inbox", wide);
+  state.approveScan("inbox", narrow, planHash(narrow));
+  assert.equal(state.claim(3), undefined);
+  assert.equal(state.job(old.id).status, "failed");
+  state.approveScan("inbox", wide, planHash(wide));
+  state.startScan("inbox", wide);
+  state.approveScan("inbox", narrow, planHash(narrow));
+  state.startScan("inbox", narrow);
+  assert.deepEqual(state.claim(3)?.plan, narrow);
+});
+
+test("a plan with a statement needs the person to confirm it, for a finding and for a search", () => {
+  const claim: Plan = { ...plan(), confirm: "I bought this" };
+  state.record("settlement", [found("claim", start, { plan: claim })]);
+  assert.throws(() => state.approve(first().id, planHash(claim)), /Confirm this first: I bought this/);
+  assert.equal(state.approve(first().id, planHash(claim), true).status, "waiting");
+  assert.throws(() => state.approveScan("inbox", claim, planHash(claim)), /Confirm this first/);
+  assert.throws(() => state.approveScan("inbox", claim, "another", true), /plan changed/);
+  assert.equal(state.isScanApproved("inbox", claim), false);
+  state.approveScan("inbox", claim, planHash(claim), true);
+  assert.equal(state.isScanApproved("inbox", claim), true);
+});
+
+test("steps of a job that failed can be ticked off, and the finding stays on the list", () => {
+  state.record("inbox", [found("shop@example.com")]);
+  approveFirst();
+  const job = state.claim(3);
+  assert.ok(job);
+  state.finish(job.id, { status: "failed", summary: "It broke", steps: [{ reason: "Look at the page" }] });
+  const [step] = state.steps();
+  assert.ok(step);
+  state.finishStep(step.id);
+  assert.equal(state.job(job.id).status, "failed");
+  assert.equal(first().status, "open");
+  assert.deepEqual(state.steps(), []);
+});
+
+test("only a running job can end, and it ends once", () => {
+  state.record("inbox", [found("shop@example.com")]);
+  const { id } = approveFirst();
+  const done = { status: "done", summary: "Gone", steps: [{ reason: "Look" }] } as const;
+  assert.throws(() => state.finish(id, { ...done, steps: [...done.steps] }), /not running/);
+  state.claim(3);
+  state.finish(id, { status: "done", summary: "Gone" });
+  assert.throws(() => state.finish(id, { status: "failed", summary: "Later" }), /not running/);
+  assert.equal(state.job(id).summary, "Gone");
+});
+
+test("an old approval stops only the jobs that still wait, and the oldest of them goes first", () => {
+  state.record("inbox", [found("a", start + 3), found("b", start + 2), found("c", start + 1)]);
+  const [a, b, c] = state.findings().map(
+    ({ id, plan: shown }) =>
+      () =>
+        state.approve(id, planHash(shown)),
+  );
+  assert.ok(a && b && c);
+  const running = a();
+  assert.equal(state.claim(1)?.id, running.id);
+  clock += 1000;
+  const second = b();
+  clock += 1000;
+  c();
+  state.finish(running.id, { status: "done", summary: "Gone" });
+  assert.equal(state.claim(1)?.id, second.id);
+  clock += 2 * day;
+  assert.equal(state.claim(3), undefined);
+  assert.equal(state.job(running.id).status, "done");
+  assert.equal(state.job(second.id).status, "running");
+});
+
+test("a search that can't be stored whole is not stored at all", () => {
+  const broken = { ...found("b"), company: null as unknown as string };
+  assert.throws(() => state.record("inbox", [found("a"), broken]));
+  assert.deepEqual(state.findings(), []);
 });

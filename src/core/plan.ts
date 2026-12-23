@@ -6,7 +6,6 @@ const ordered = (value: unknown): unknown => {
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([, content]) => content !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([name, content]) => [name, ordered(content)]),
   );

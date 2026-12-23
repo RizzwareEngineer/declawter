@@ -13,7 +13,9 @@ const Message = Type.Object({
 export type Message = Static<typeof Message>;
 const Found = Type.Object({ messages: Type.Array(Message), more: Type.Boolean() });
 const Trashed = Type.Object({
-  messages: Type.Array(Type.Object({ id: Type.String(), trashed: Type.Boolean() })),
+  messages: Type.Array(
+    Type.Object({ id: Type.String(), trashed: Type.Boolean(), problem: Type.Optional(Type.String()) }),
+  ),
 });
 
 const mailTool = ["/usr/local/bin/node", "/opt/declawter/mail.mjs"];
@@ -27,7 +29,8 @@ export const readMail = async (work: Work, request: { search: string; most: numb
 
 export const trashMail = async (work: Work, ids: string[]) => {
   const { messages } = Parse(Trashed, await ask(work, { trash: ids }));
-  return messages.filter(({ trashed }) => trashed).length;
+  const problems = new Set(messages.flatMap(({ problem }) => problem ?? []));
+  return { trashed: messages.filter(({ trashed }) => trashed).length, problem: [...problems].join(", ") };
 };
 
 export const senderOf = (message: Message) => {

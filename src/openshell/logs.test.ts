@@ -87,6 +87,62 @@ test("the same block is listed again only when a second has passed", () => {
   assert.equal(summary(line(0, denied), line(1, other)).length, 2);
 });
 
+test("a refusal marks its own request, also when others ran beside it or the guard was slow", () => {
+  const got = (path: string) => event(4002, "Allowed", "l7", { http_request: http("GET", path) });
+  const status_detail = "middleware_denied:personal-details:personal_data";
+  const guard = event(4002, "Denied", "middleware", { http_request: http("GET", "/a"), status_detail });
+  const personal = "It held a personal detail that you did not approve";
+  assert.deepEqual(summary(line(0, got("/a")), line(1, got("/b")), line(1500, guard)), [
+    ["blocked", "GET", "www.example.com/a", personal],
+    ["allowed", "GET", "www.example.com/b", ""],
+  ]);
+  assert.deepEqual(summary(line(0, got("/a")), line(1, got("/a")), line(2, guard)), [
+    ["allowed", "GET", "www.example.com/a", ""],
+    ["blocked", "GET", "www.example.com/a", personal],
+  ]);
+  const post = { http_request: http("POST", "/a") };
+  assert.equal(summary(line(0, event(4002, "Allowed", "l7", post)), line(1, guard)).length, 2);
+});
+
+test("a refusal without a path is its own line when more than one request fits", () => {
+  const got = (path: string) => event(4002, "Allowed", "l7", { http_request: http("GET", path) });
+  const status_detail = "credential_endpoint_mismatch";
+  const refused = event(4002, "Denied", "credential-binding", {
+    http_request: { http_method: "GET" },
+    status_detail,
+  });
+  assert.deepEqual(summary(line(0, got("/login")), line(1, got("/logo")), line(2, refused)), [
+    ["allowed", "GET", "www.example.com/login", ""],
+    ["allowed", "GET", "www.example.com/logo", ""],
+    ["blocked", "GET", "www.example.com", "It used a login outside its own site"],
+  ]);
+});
+
+test("a request that the policy refuses never changes an earlier one that went out", () => {
+  const http_request = http("GET", "/a");
+  const lines = [
+    event(4002, "Allowed", "l7", { http_request }),
+    event(4002, "Denied", "l7", { http_request }),
+  ];
+  assert.deepEqual(
+    summary(...lines.map((entry, index) => line(index, entry))).map(([verdict]) => verdict),
+    ["allowed", "blocked"],
+  );
+});
+
+test("an event is read whatever the length of its time, and one without a site is a problem", () => {
+  const entry = event(4002, "Allowed", "l7", { http_request: http("GET", "/") });
+  const body = JSON.stringify({ time: start, ...entry });
+  for (const time of [
+    "2026-12-23T11:26:06Z",
+    "2026-12-23T11:26:06.123456789Z",
+    "2026-12-23T11:26:06+00:00",
+  ]) {
+    assert.equal(summary(`${time} OCSF-JSON ${body}\r`).length, 1, time);
+  }
+  assert.throws(() => summary(line(0, { class_uid: 4001, action: "Denied" })), /without its site/);
+});
+
 test("a very long address is cut", () => {
   const long = event(4002, "Allowed", "l7", { http_request: http("GET", `/${"a".repeat(5000)}`) });
   assert.equal(parseLog(line(0, long))[0]?.target.length, 300);
@@ -106,12 +162,12 @@ test("a log without events is a problem, not an empty report", () => {
 
 test("the log comes from the one supervisor of that sandbox", async () => {
   const log = line(0, event(4002, "Allowed", "l7", { http_request: http("GET", "/") }));
-  const answer = (containers: string, code = 0) => {
+  const answer = (containers: string, code = 0, found = 0) => {
     const asked: string[][] = [];
     const run = async (argv: string[]) => {
       asked.push(argv);
       return argv[1] === "ps"
-        ? { code: 0, stdout: containers, stderr: "" }
+        ? { code: found, stdout: containers, stderr: "" }
         : { code, stdout: "", stderr: log };
     };
     return { asked, read: () => readLog(run, "dcjob-1") };
@@ -119,6 +175,8 @@ test("the log comes from the one supervisor of that sandbox", async () => {
   const one = answer("abc\n");
   assert.equal((await one.read()).length, 1);
   assert.ok(one.asked[0]?.includes("label=openshell.ai/sandbox-name=dcjob-1"));
+  assert.ok(one.asked[0]?.includes("label=openshell.ai/isolation-role=supervisor"));
+  await assert.rejects(answer("abc\n", 0, 1).read(), /not found/);
   assert.deepEqual(one.asked[1], ["docker", "logs", "abc"]);
   await assert.rejects(answer("").read(), /not found/);
   await assert.rejects(answer("abc\ndef\n").read(), /not found/);

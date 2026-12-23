@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { chmodSync, closeSync, openSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { findingId, planHash } from "./plan.ts";
 import type { Activity, Finding, Found, Job, JobStatus, Kind, Plan, Step } from "./types.ts";
@@ -104,7 +105,13 @@ export type Result = {
   nextPlan?: Plan;
 };
 
+const keepPrivate = (file: string) => {
+  closeSync(openSync(file, "a", 0o600));
+  chmodSync(file, 0o600);
+};
+
 export const openState = (file: string, now: () => number = Date.now) => {
+  if (file !== ":memory:") keepPrivate(file);
   const db = new DatabaseSync(file, { timeout: 5000 });
   db.exec("pragma journal_mode = wal; pragma foreign_keys = on;");
   db.exec(schema);
@@ -195,9 +202,10 @@ export const openState = (file: string, now: () => number = Date.now) => {
       return addJob(approvalId, subject.kind, id, subject.plan);
     });
 
-  const approveScan = (kind: Kind, plan: Plan, hash: string) =>
+  const approveScan = (kind: Kind, plan: Plan, hash: string, confirmed = false) =>
     together(() => {
       if (planHash(plan) !== hash) throw new Error("The plan changed. Look at it again before you approve");
+      if (plan.confirm && !confirmed) throw new Error(`Confirm this first: ${plan.confirm}`);
       run(
         `insert into approval (id, kind, plan, hash, approved_at) values (?, ?, ?, ?, ?)
          on conflict (kind) where finding_id is null do update set
@@ -214,8 +222,23 @@ export const openState = (file: string, now: () => number = Date.now) => {
     one("select 1 from approval where kind = ? and finding_id is null and hash = ?", kind, planHash(plan)) !==
     undefined;
 
+  const dropReplaced = () => {
+    const waiting = all(
+      "select job.id, job.plan, approval.hash from job join approval on approval.id = approval_id where status = 'waiting'",
+    );
+    for (const { id = null, plan, hash } of waiting) {
+      if (planHash(parse(plan)) === hash) continue;
+      run(
+        "update job set status = 'failed', summary = 'Another plan was approved after this one', ended_at = ? where id = ?",
+        now(),
+        id,
+      );
+    }
+  };
+
   const startScan = (kind: Kind, plan: Plan) =>
     together(() => {
+      dropReplaced();
       const approval = one(
         "select id from approval where kind = ? and finding_id is null and hash = ?",
         kind,
@@ -237,6 +260,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
         now(),
         now(),
       );
+      dropReplaced();
       if (Number(one("select count(*) as n from job where status = 'running'")?.n) >= most) return undefined;
       const next = one("select id from job where status = 'waiting' order by created_at, rowid limit 1");
       if (!next) return undefined;
@@ -285,13 +309,13 @@ export const openState = (file: string, now: () => number = Date.now) => {
       run("update step set done_at = ? where id = ?", now(), id);
       const jobId = String(step.job_id);
       if (one("select 1 from step where job_id = ? and done_at is null", jobId)) return;
-      run(
+      const changed = run(
         "update job set status = 'done', ended_at = ? where id = ? and status = 'needs-person'",
         now(),
         jobId,
       );
       const { findingId: subject, proof } = job(jobId);
-      if (subject) goneSince(subject, Number(proof.quietDays ?? 0));
+      if (subject && changed > 0) goneSince(subject, Number(proof.quietDays ?? 0));
     });
 
   const setDismissed = (id: string, dismissed: boolean) => {

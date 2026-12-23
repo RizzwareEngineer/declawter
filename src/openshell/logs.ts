@@ -13,7 +13,7 @@ type Event = {
   firewall_rule?: { type?: string };
 };
 
-const mark = " OCSF-JSON ";
+const structured = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d) OCSF-JSON (.*)$/;
 const connection = 4001;
 const request = 4002;
 const longestTarget = 300;
@@ -25,9 +25,10 @@ const reasons: [RegExp, string][] = [
   [/credential/, "It used a login outside its own site"],
 ];
 
+const codeOf = (event: Event) => `${event.status_detail ?? ""} ${event.firewall_rule?.type ?? ""}`;
+
 const reasonFor = (event: Event) => {
-  const code = `${event.status_detail ?? ""} ${event.firewall_rule?.type ?? ""}`;
-  const known = reasons.find(([sign]) => sign.test(code))?.[1];
+  const known = reasons.find(([sign]) => sign.test(codeOf(event)))?.[1];
   if (known) return known;
   return event.class_uid === request
     ? "The site is approved, but not this request"
@@ -47,7 +48,7 @@ const toEntry = (event: Event): Entry | undefined => {
   if (!blocked && event.firewall_rule?.type === "middleware") return undefined;
   const { http_request: http, dst_endpoint: end } = event;
   const host = http?.url?.hostname ?? end?.domain ?? end?.ip;
-  if (!host || !event.action) return undefined;
+  if (!host || !event.action) throw new Error("OpenShell reported an event without its site");
   return {
     at: event.time,
     verdict: blocked ? "blocked" : "allowed",
@@ -59,36 +60,43 @@ const toEntry = (event: Event): Entry | undefined => {
 
 const hostOf = ({ target }: Entry) => target.split("/")[0];
 
-const isSameBlock = (entry: Entry, earlier: Entry) =>
-  earlier.verdict === "blocked" &&
+const isRepeated = (entry: Entry, entries: Entry[]) =>
   entry.verdict === "blocked" &&
-  earlier.target === entry.target &&
-  earlier.method === entry.method;
+  entries.some(
+    (earlier) =>
+      earlier.verdict === "blocked" &&
+      earlier.target === entry.target &&
+      earlier.method === entry.method &&
+      entry.at - earlier.at < 1000,
+  );
 
-const isLaterRefusal = (entry: Entry, earlier: Entry) =>
-  earlier.verdict === "allowed" &&
-  entry.verdict === "blocked" &&
-  earlier.method === entry.method &&
-  (earlier.target === entry.target || hostOf(earlier) === entry.target);
+const comesAfterAllowing = (event: Event) =>
+  event.class_uid === request && event.action === "Denied" && /middleware|credential/.test(codeOf(event));
+
+const firstAllowed = (entry: Entry, hasPath: boolean, entries: Entry[]) => {
+  const fitting = entries.filter(
+    (earlier) =>
+      earlier.verdict === "allowed" &&
+      earlier.method === entry.method &&
+      (hasPath ? earlier.target : hostOf(earlier)) === entry.target,
+  );
+  return hasPath || fitting.length === 1 ? fitting.at(-1) : undefined;
+};
 
 export const parseLog = (text: string): Entry[] => {
   const events = text.split("\n").flatMap((line) => {
-    const start = line.indexOf(mark);
-    return start === 24 ? [JSON.parse(line.slice(start + mark.length)) as Event] : [];
+    const [, event] = structured.exec(line.trimEnd()) ?? [];
+    return event === undefined ? [] : [JSON.parse(event) as Event];
   });
   if (events.length === 0) throw new Error("OpenShell wrote no structured events for this sandbox");
   const entries: Entry[] = [];
   for (const event of events) {
     const entry = toEntry(event);
     if (!entry) continue;
-    const earlier = entries.at(-1);
-    const isRecent = earlier !== undefined && entry.at - earlier.at < 1000;
-    if (isRecent && isSameBlock(entry, earlier)) continue;
-    if (isRecent && isLaterRefusal(entry, earlier)) {
-      entries[entries.length - 1] = { ...entry, target: earlier.target };
-      continue;
-    }
-    entries.push(entry);
+    const hasPath = event.http_request?.url?.path !== undefined;
+    const allowed = comesAfterAllowing(event) ? firstAllowed(entry, hasPath, entries) : undefined;
+    if (allowed) Object.assign(allowed, { ...entry, target: allowed.target });
+    else if (!isRepeated(entry, entries)) entries.push(entry);
   }
   return entries;
 };

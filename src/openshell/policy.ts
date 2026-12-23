@@ -80,7 +80,7 @@ const address = (site: string, testSites: string[]) => {
     return { host, port: Number(port ?? 443) };
   }
   if (!publicHost.test(site) || privateName.test(site)) throw new Error(`${site} is not a public site name`);
-  if (site === gmail || site.endsWith(".googleapis.com")) throw new Error(`${site} is not a site to visit`);
+  if (site.endsWith(".googleapis.com")) throw new Error(`${site} is not a site to visit`);
   return { host: site, port: 443 };
 };
 

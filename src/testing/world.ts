@@ -10,6 +10,8 @@ export type TestMail = {
   labels?: string[];
   headers?: Record<string, string>;
   body?: string;
+  html?: string;
+  vanished?: boolean;
 };
 type Payload = { mimeType: string; headers: { name: string; value: string }[]; body: { data: string } };
 
@@ -47,12 +49,12 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
       trashed.add(id);
       return json({ id, labelIds: ["TRASH"] });
     }
-    if (message && method === "GET") {
+    if (message && !message.vanished && method === "GET") {
       const headers = Object.entries({ From: message.from, Subject: message.subject, ...message.headers });
       const payload: Payload = {
-        mimeType: "text/plain",
+        mimeType: message.html === undefined ? "text/plain" : "text/html",
         headers: headers.map(([name, value]) => ({ name, value })),
-        body: { data: Buffer.from(message.body ?? "").toString("base64url") },
+        body: { data: Buffer.from(message.html ?? message.body ?? "").toString("base64url") },
       };
       const labelIds = message.labels ?? ["INBOX", "UNREAD"];
       return json({ id, threadId: id, internalDate: String(message.at), labelIds, payload });

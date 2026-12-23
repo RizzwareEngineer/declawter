@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { closedPolicy, fakeOpenShell } from "./fake.ts";
 import { createGate } from "./gate.ts";
@@ -192,4 +193,109 @@ test("two openings of one sandbox at the same time open it once", async () => {
   await Promise.all([gate.close("job-1"), gate.open("job-1", other)]);
   assert.deepEqual(shell.state.providers, []);
   assert.deepEqual(Object.keys(shell.state.policy.network_policies), ["approved_1_use_site"]);
+});
+
+test("a sandbox with rules that DeClawter does not know is refused", async () => {
+  const odd = { ...closedPolicy, network_defaults: { action: "allow" } } as Policy;
+  const shell = fakeOpenShell({ start: odd });
+  await assert.rejects(createGate(shell.run).open("job-1", shop), /does not know: network_defaults/);
+  assert.equal(shell.state.version, 1);
+  const { include_workdir: _workdir, ...folders } = closedPolicy.filesystem_policy;
+  const vague = { ...closedPolicy, filesystem_policy: folders } as Policy;
+  await assert.rejects(createGate(fakeOpenShell({ start: vague }).run).open("job-1", shop), /folder rules/);
+});
+
+test("everything closes when the folders or any other rule changed while it opened", async () => {
+  const changes: ((policy: Policy) => Policy)[] = [
+    (policy) => ({ ...policy, landlock: { compatibility: "off" } }),
+    (policy) => ({ ...policy, network_defaults: { action: "allow" } }) as Policy,
+    (policy) => ({
+      ...policy,
+      filesystem_policy: { ...policy.filesystem_policy, read_write: ["/"] },
+    }),
+  ];
+  for (const onSet of changes) {
+    const shell = fakeOpenShell({ onSet });
+    await assert.rejects(createGate(shell.run).open("job-1", shop), /differs/);
+    assert.ok(isClosed(shell));
+  }
+});
+
+test("a sandbox whose newest policy is not loaded is not opened", async () => {
+  const shell = fakeOpenShell();
+  shell.state.version = 2;
+  await assert.rejects(createGate(shell.run).open("job-1", shop), /has not loaded/);
+  assert.deepEqual(shell.state.providers, []);
+  assert.equal(shell.state.version, 2);
+});
+
+test("a closing that OpenShell did not load is written again", async () => {
+  let loads = true;
+  const shell = fakeOpenShell({ loads: () => loads });
+  const gate = createGate(shell.run);
+  await gate.open("job-1", shop);
+  loads = false;
+  await assert.rejects(gate.close("job-1"), /has not loaded/);
+  loads = true;
+  await gate.close("job-1");
+  assert.ok(isClosed(shell));
+});
+
+test("a site that stays open after closing is reported", async () => {
+  const start = { ...closedPolicy, ...networkFor(shop) };
+  const stubborn = fakeOpenShell({ start });
+  const run: typeof stubborn.run = async (argv) => {
+    const answer = await stubborn.run(argv);
+    if (argv[2] === "set") stubborn.state.policy = structuredClone(start);
+    return answer;
+  };
+  await assert.rejects(createGate(run).close("job-1"), /is still open/);
+});
+
+test("a policy of an unknown version, or of another version than the live one, is refused", async () => {
+  const later = { ...closedPolicy, version: 2 } as unknown as Policy;
+  await assert.rejects(createGate(fakeOpenShell({ start: later }).run).open("job-1", shop), /unknown policy/);
+  const shell = fakeOpenShell();
+  const run: typeof shell.run = async (argv) => {
+    const answer = await shell.run(argv);
+    if (!argv.includes("--rev")) return answer;
+    return { ...answer, stdout: JSON.stringify({ ...JSON.parse(answer.stdout), active_version: 9 }) };
+  };
+  await assert.rejects(createGate(run).open("job-1", shop), /has not loaded/);
+});
+
+test("the logins of an approval may come in any order", async () => {
+  const mailAndShop: Access = { ...shop, openings: [...shop.openings, { type: "gmail-read" }] };
+  const shell = fakeOpenShell();
+  await createGate(shell.run).open("job-1", {
+    ...mailAndShop,
+    login: { name: "alpha", site: "www.example.com" },
+  });
+  assert.deepEqual(shell.state.providers.toSorted(), ["alpha", "declawter-gmail"]);
+});
+
+test("turns that wait for one sandbox all run, also after one that failed", async () => {
+  const shell = fakeOpenShell({ prover: { code: 1, result: "exceeds_boundary" } });
+  const gate = createGate(shell.run);
+  const [opened, closed] = await Promise.allSettled([gate.open("job-1", shop), gate.close("job-1")]);
+  assert.deepEqual([opened.status, closed.status], ["rejected", "fulfilled"]);
+  assert.ok(isClosed(shell));
+  const other = fakeOpenShell();
+  const second = createGate(other.run);
+  const first = second.open("job-1", shop);
+  const closing = second.close("job-1");
+  await first;
+  await Promise.all([closing, second.open("job-1", shop)]);
+  assert.deepEqual(other.state.providers, ["example-login"]);
+});
+
+test("no policy file is left on the disk", async () => {
+  const shell = fakeOpenShell();
+  await createGate(shell.run).open("job-1", shop);
+  const files = shell.calls.flat().filter((word) => word.endsWith(".json"));
+  assert.ok(files.length >= 3);
+  assert.deepEqual(
+    files.filter((file) => existsSync(file)),
+    [],
+  );
 });
