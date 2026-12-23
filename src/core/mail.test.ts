@@ -188,8 +188,18 @@ test("only a passed signature that Gmail itself reports counts", () => {
     ),
     ["example.org", "example.com"],
   );
+  assert.deepEqual(
+    signers(
+      `${google} dkim=pass header.i=@example.com header.s=a header.b="Ab/1+c=="; spf=pass (google.com: domain of "a=b"@mail.example.com designates 192.0.2.1) smtp.mailfrom="a=b"@mail.example.com; dkim=pass header.i=@example.org`,
+    ),
+    ["example.com"],
+  );
   assert.deepEqual(signersOf(withHeaders({})), []);
   for (const results of [
+    `${google} dkim=pass header.i="a; dkim=pass header.i=@example.com"@example.org`,
+    `${google} dkim=pass header.i=@example.com"@example.org`,
+    `${google} dkim=pass header.i="a header.b="x"; dkim=pass header.i=@example.com"@example.org`,
+    `${google} spf=pass (domain of "a\\" ; dkim=pass header.i=@example.com "@example.org) smtp.mailfrom=example.org`,
     `${google} dkim=fail header.i=@example.com`,
     "mx.example.org; dkim=pass header.i=@example.com",
     `${google} spf=pass smtp.mailfrom="a; dkim=pass header.i=@example.com"@example.org`,

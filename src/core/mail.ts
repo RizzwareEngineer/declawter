@@ -64,9 +64,15 @@ export const senderOf = (message: Message) => {
 };
 
 export const signersOf = (message: Message) => {
-  const plain = (message.headers["authentication-results"] ?? "").replace(/\([^()]*\)/g, "");
+  const report = (message.headers["authentication-results"] ?? "").replace(
+    / header\.b="[A-Za-z0-9+/=]{1,16}"/g,
+    "",
+  );
+  const quote = report.indexOf('"');
+  const beforeQuote = quote < 0 ? report : report.slice(0, report.lastIndexOf(";", quote) + 1);
+  const plain = beforeQuote.replace(/\([^()]*\)/g, "");
   const [server, ...results] = plain.split(";");
-  if (server?.trim() !== "mx.google.com" || /["()]/.test(plain)) return [];
+  if (server?.trim() !== "mx.google.com" || /[()]/.test(plain)) return [];
   return results.flatMap((result) => {
     const [, host] = /^\s*dkim=pass\s+header\.[id]=(?:[^\s@]*@)?([a-z0-9.-]+)(?:\s|$)/i.exec(result) ?? [];
     return host ? [host.toLowerCase()] : [];
