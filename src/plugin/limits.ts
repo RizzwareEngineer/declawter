@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
 
-export const partSize = 60_000;
-export const mostParts = 4;
-
 const mostValues = 3000;
 const mostBytes = 200_000;
 
@@ -27,8 +24,3 @@ export const pageFrom = <Item>(
   }
   return { items: all.slice(from, end), version, ...(end < all.length ? { next: end } : {}) };
 };
-
-export const partOf = (text: string, part: number) => ({
-  text: text.slice(part * partSize, (part + 1) * partSize),
-  parts: Math.ceil(text.length / partSize),
-});

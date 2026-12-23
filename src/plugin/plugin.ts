@@ -19,7 +19,8 @@ import { shell } from "../openshell/shell.ts";
 import { createModel } from "./agent.ts";
 import { contract } from "./contract.ts";
 import { createPictures, photoFrom, saveDetails } from "./files.ts";
-import { pageFrom, partOf } from "./limits.ts";
+import { pageFrom } from "./limits.ts";
+import { partOf } from "./split.ts";
 import { createViews } from "./views.ts";
 
 const hour = 60 * 60_000;

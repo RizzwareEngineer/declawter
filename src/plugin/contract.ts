@@ -3,7 +3,7 @@ import { type Static, type TSchema, Type } from "typebox";
 import { app } from "../app.ts";
 import { commands } from "../core/browser.ts";
 import { detailNames, kinds } from "../core/types.ts";
-import { mostParts, partSize } from "./limits.ts";
+import { mostParts, partSize } from "./split.ts";
 
 const oneOf = <const Values extends readonly string[]>(values: Values) =>
   Type.Unsafe<Values[number]>(Type.String({ enum: [...values] }));

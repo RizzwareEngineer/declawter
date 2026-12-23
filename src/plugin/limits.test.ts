@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mostParts, pageFrom, partOf, partSize } from "./limits.ts";
+import { pageFrom } from "./limits.ts";
+import { allParts, mostParts, partOf, partSize } from "./split.ts";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -78,6 +79,13 @@ test("the parts of a long text join to the same text, and each fits", () => {
   const all = Array.from({ length: parts }, (_, part) => partOf(text, part).text);
   assert.equal(all.join(""), text);
   for (const part of all) assertFits({ png: part, parts });
+});
+
+test("a text comes back whole from its parts", () => {
+  const text = "abc".repeat(partSize);
+  const parts = allParts(text);
+  assert.deepEqual([parts.length, parts.join("") === text, partOf(text, 2).parts], [3, true, 3]);
+  assert.equal(partOf(text, 1).text, parts[1]);
 });
 
 test("the largest photo that the page may send fits", () => {
