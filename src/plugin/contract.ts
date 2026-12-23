@@ -23,10 +23,19 @@ const PlanView = Type.Object({
   steps: Type.Array(Type.String()),
   opens: Type.Array(
     Type.Object({
-      type: oneOf(["gmail-read", "gmail-trash", "read-site", "use-site", "one-request"]),
+      type: oneOf([
+        "gmail-read",
+        "gmail-trash",
+        "gmail-send",
+        "read-site",
+        "read-file",
+        "use-site",
+        "one-request",
+      ]),
       site: maybe(Type.String()),
       address: maybe(Type.String()),
       messages: maybe(Type.Integer()),
+      recipients: maybe(Type.Integer()),
     }),
   ),
   details: Type.Array(DetailName),

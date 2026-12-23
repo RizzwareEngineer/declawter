@@ -36,6 +36,30 @@ test("an approval opens several sites, each with its own guard", async () => {
   );
 });
 
+test("an approval to send mail is proven with one path, and a live policy that sends without it is refused", async () => {
+  const mail: Access = {
+    openings: [{ type: "gmail-read" }, { type: "gmail-send", to: ["privacy@example.com"] }],
+    details: ["full name", "email"],
+  };
+  const shell = fakeOpenShell();
+  await createGate(shell.run).open("job-1", mail);
+  assert.deepEqual(shell.state.providers, ["declawter-gmail"]);
+  const [proof] = shell.proven;
+  const posts = (policy: Policy | undefined) =>
+    Object.values(policy?.network_policies ?? {}).flatMap(({ endpoints = [] }) =>
+      endpoints.flatMap(({ rules = [] }) =>
+        rules.flatMap(({ allow }) => (allow.method === "POST" ? [allow.path] : [])),
+      ),
+    );
+  for (const policy of [proof?.live, proof?.approved])
+    assert.deepEqual(posts(policy), ["/gmail/v1/users/me/messages/send"]);
+  const { network_policies } = networkFor(mail);
+  const wider = fakeOpenShell({ onSet: (policy) => ({ ...policy, network_policies }) });
+  const reads: Access = { openings: [{ type: "gmail-read" }], details: [] };
+  await assert.rejects(createGate(wider.run).open("job-1", reads), /differs/);
+  assert.ok(isClosed(wider));
+});
+
 test("closing removes every site and every login", async () => {
   const shell = fakeOpenShell();
   const gate = createGate(shell.run);

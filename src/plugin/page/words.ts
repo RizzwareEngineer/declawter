@@ -94,16 +94,21 @@ const openingWords = ({
   site = "An unnamed site",
   address = site,
   messages = 0,
+  recipients = 0,
 }: PlanView["opens"][number]) => {
   switch (type) {
     case "gmail-read":
       return "Your Gmail, only to read";
     case "gmail-trash":
       return `Your Gmail, only to move ${count(messages, "email")} to the trash`;
+    case "gmail-send":
+      return `Your Gmail, only to send 1 email to each of ${count(recipients, "address", "addresses")}`;
     case "read-site":
       return `${site}, only to read`;
     case "use-site":
       return `${site}, to read it and fill in forms`;
+    case "read-file":
+      return `${address}, only to read this file`;
     case "one-request":
       return `${address}, for one single request`;
   }
@@ -116,7 +121,11 @@ const sitesIn = (opens: PlanView["opens"]) => opens.flatMap(({ site }) => (site 
 
 export const planWords = ({ opens, details, login }: PlanView, known: DetailName[]) => {
   const visited = sitesIn(opens.filter(({ type }) => type !== "one-request"));
-  const takers = join(visited.length > 0 ? visited : sitesIn(opens));
+  const addresses = opens.reduce((sum, { recipients = 0 }) => sum + recipients, 0);
+  const takers =
+    addresses > 0
+      ? `the ${count(addresses, "address", "addresses")} on this list`
+      : join(visited.length > 0 ? visited : sitesIn(opens));
   const missing = details.filter((name) => !known.includes(name));
   const sends = [
     ...(details.length > 0 ? [`your ${join(details)}${takers && `, only to ${takers}`}`] : []),

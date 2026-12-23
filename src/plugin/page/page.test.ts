@@ -548,6 +548,19 @@ test("an open row shows the subjects and the complaint, and its buttons act on t
   assert.deepEqual(sent, [{ action: "dismiss", payload: { id: "a" } }]);
 });
 
+test("an open row shows the email that goes out and each address that gets it", async () => {
+  const facts = {
+    letter: "Subject: Please delete\n\nHello",
+    brokers: ["Ledger One (one@example.com)", "Ledger Two (two@example.com)"],
+  };
+  const { page } = await open({ findings: [finding("a", { kind: "broker", facts })] });
+  await press(page.button("More about Company a"));
+  const opened = page.find("#declawter-more-a");
+  assert.equal(opened.querySelector("pre")?.textContent, facts.letter);
+  const shown = [...opened.querySelectorAll(".declawter-brokers li")].map(({ textContent }) => textContent);
+  assert.deepEqual(shown, facts.brokers);
+});
+
 test("the bar counts what is chosen, also with 500 rows", async () => {
   const { page, choose, words } = await open({ findings: crowd(500) });
   await choose("s0");

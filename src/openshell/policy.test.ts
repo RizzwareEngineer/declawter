@@ -112,6 +112,67 @@ test("one request allows that path, and the guard gets the exact query and body"
   assert.throws(() => networkFor(one("/**")), /exactly/);
 });
 
+test("sending mail allows one path of Gmail, and no other opening gives that path", () => {
+  const path = "/gmail/v1/users/me/messages/send";
+  const send = access({ type: "gmail-send", to: ["privacy@example.com", "privacy@example.org"] });
+  const site = only(send);
+  assert.equal(site.host, "gmail.googleapis.com");
+  assert.deepEqual(site.rules, [{ allow: { method: "POST", path } }]);
+  assert.deepEqual(site.credential_binding, { provider: "declawter-gmail" });
+  assert.deepEqual(providersFor(send), ["declawter-gmail"]);
+  const others: Opening[] = [
+    { type: "gmail-read" },
+    { type: "gmail-trash", messages: ["18c1f0aa22b3c4d5"] },
+    { type: "read-site", site: "www.example.com" },
+    { type: "read-file", site: "www.example.com", path },
+    { type: "use-site", site: "www.example.com" },
+    { type: "one-request", site: "www.example.com", path, query: "", body: "" },
+  ];
+  for (const opening of others) {
+    const { host, rules = [] } = only(access(opening));
+    const sends = rules.some(({ allow }) => allow.method === "POST" && allow.path === path);
+    assert.ok(host !== site.host || !sends, opening.type);
+  }
+});
+
+test("a list of addresses that is empty, doubled or holds more than plain addresses is refused", () => {
+  const lists = [
+    [],
+    [""],
+    ["a@example.com,b@example.com"],
+    ["a@example.com\r\nBcc: b@example.com"],
+    ["A <a@example.com>"],
+    ["a@example.com", "A@example.com"],
+  ];
+  for (const to of lists)
+    assert.throws(() => networkFor(access({ type: "gmail-send", to })), /address/, JSON.stringify(to));
+});
+
+test("the guard reads each mail that goes out, with only the approved details", () => {
+  const network = networkFor({
+    openings: [{ type: "gmail-read" }, { type: "gmail-send", to: ["privacy@example.com"] }],
+    details: ["full name", "email"],
+  });
+  assert.deepEqual(network.network_middlewares, {
+    "personal-details-1": {
+      middleware: "declawter-guard",
+      order: 2,
+      on_error: "fail_closed",
+      config: { allow: ["email", "full name"] },
+      endpoints: { include: ["gmail.googleapis.com"] },
+    },
+  });
+});
+
+test("a file is read from its exact path and nothing is sent there", () => {
+  const file = (path: string) => access({ type: "read-file", site: "www.example.com", path });
+  assert.deepEqual(only(file("/list.csv")).rules, [{ allow: { method: "GET", path: "/list.csv" } }]);
+  assert.deepEqual(networkFor(file("/list.csv")).network_middlewares["personal-details-1"]?.config, {
+    allow: [],
+  });
+  for (const path of ["/**", "/a/../b"]) assert.throws(() => networkFor(file(path)), Error, path);
+});
+
 test("an approval that opens nothing is refused", () => {
   assert.throws(() => networkFor(access()), /at least one/);
 });
@@ -130,6 +191,8 @@ test("each kind of access is enforced, for its own program only", () => {
   const cases: [Opening, string][] = [
     [{ type: "gmail-read" }, "/usr/local/bin/node"],
     [{ type: "gmail-trash", messages: ["18c1f0aa22b3c4d5"] }, "/usr/local/bin/node"],
+    [{ type: "gmail-send", to: ["privacy@example.com"] }, "/usr/local/bin/node"],
+    [{ type: "read-file", site, path: "/u" }, "/usr/bin/curl"],
     [{ type: "read-site", site }, "/opt/browsers/**"],
     [{ type: "use-site", site }, "/opt/browsers/**"],
     [{ type: "one-request", site, path: "/u", query: "", body: "" }, "/usr/bin/curl"],

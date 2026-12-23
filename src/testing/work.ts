@@ -18,7 +18,7 @@ type Answers = {
   done?: Record<string, Job>;
   known?: Known[];
   browse?: Result;
-  run?: (argv: string[]) => string;
+  run?: (argv: string[]) => string | Promise<string>;
 };
 
 export const jobWith = (plan: Plan): Job => ({

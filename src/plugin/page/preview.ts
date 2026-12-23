@@ -135,6 +135,19 @@ const broker = planOf(
     login: { name: "ledger", site: "peopleledger.example.net" },
   },
 );
+const registered = Array.from({ length: 100 }, (_, at) => `Sample Broker ${at + 1}`);
+const addresses = registered.map((_, at) => `privacy@broker${at + 1}.example.com`);
+const deletion =
+  "Subject: Request to delete my personal data\n\nHello,\n\nPlease delete all personal data that you hold about me.\n\nName: {{full name}}\nEmail: {{email}}\nState: {{state}}\n\nThank you";
+const ask = planOf(
+  "Ask 100 data brokers to delete your data",
+  [
+    "Look in your sent mail who got this request in the last 300 days, and leave them out",
+    "Send the email shown here from your Gmail to each of the 100 addresses shown here",
+  ],
+  [{ type: "gmail-read" }, { type: "gmail-send", to: addresses }],
+  { details: ["full name", "email", "state"] },
+);
 const full: Partial<Record<Kind, Found[]>> = {
   subscription: [
     subscription("Northlight Gym", 49, { complaint }, "charged again on December 1, after you cancelled"),
@@ -170,7 +183,15 @@ const full: Partial<Record<Kind, Found[]>> = {
       { ...claim, title: "File a claim in the Pinecrest case" },
     ),
   ],
-  broker: [found("PeopleLedger", "Shows your name, city and relatives to anyone", {}, broker)],
+  broker: [
+    found("PeopleLedger", "Shows your name, city and relatives to anyone", {}, broker),
+    found(
+      "Data brokers 1 to 100",
+      `Ask ${registered.slice(0, 3).join(", ")} and 97 more to delete your data`,
+      { brokers: registered.map((name, at) => `${name} (${addresses[at]})`), letter: deletion },
+      ask,
+    ),
+  ],
   inbox: [
     ["Marigold Home", 61],
     ["Trailhead Outfitters", 48],

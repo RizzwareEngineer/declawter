@@ -4,6 +4,7 @@ import { findingId, planHash } from "../core/plan.ts";
 import { openState, type Result } from "../core/state.ts";
 import type { Details, Found } from "../core/types.ts";
 import { networkFor } from "../openshell/policy.ts";
+import { registerCsv } from "../testing/register.ts";
 import { findingFrom, testWork } from "../testing/work.ts";
 import { createBrokers } from "./brokers.ts";
 
@@ -31,11 +32,12 @@ const confirmStep = [{ reason: "Open the email from PeopleConnect and finish the
 const search = async (feature = brokers) => {
   const plan = feature.scan?.plan;
   assert.ok(plan);
-  const answer = await feature.scan?.find(testWork({ plan, details }).work);
-  assert.ok(Array.isArray(answer));
-  const [connect, people] = answer as [Found, Found];
-  assert.equal(answer.length, 2);
-  return { plan, connect, people };
+  const run = () => registerCsv(3);
+  const answer = await feature.scan?.find(testWork({ plan, details, run }).work);
+  assert.ok(answer && !Array.isArray(answer));
+  const [connect, people, register] = answer.found as [Found, Found, Found];
+  assert.equal(answer.found.length, 3);
+  return { plan, connect, people, register };
 };
 
 type Answers = { browse?: Result; lastPage?: string; shows?: string };
@@ -55,12 +57,14 @@ const removal = async (found: Found, { browse, lastPage = "A page", shows = "rem
   return { ...made, result, asked };
 };
 
-test("the search opens nothing, shares nothing and says so in one step", async () => {
+test("the search reads one public file and shares nothing", async () => {
   assert.equal(brokers.kind, "broker");
   assert.equal(brokers.title, "Data brokers");
   const { plan } = await search();
-  assert.deepEqual([plan.openings, plan.details, plan.steps.length], [[], [], 1]);
-  assert.match(plan.steps[0] ?? "", /opens no site.*shares nothing.*does not look you up.*refuse programs/);
+  const path = "/data_broker_registry/registry.csv";
+  assert.deepEqual(plan.openings, [{ type: "read-file", site: "cppa.ca.gov", path }]);
+  assert.deepEqual(plan.details, []);
+  assert.match(plan.steps.join(" "), /public register.*Share nothing.*does not look you up/);
 });
 
 test("the shared removal opens one site and shares only the email", async () => {

@@ -6,13 +6,13 @@ You press approve once. An agent then does the clicking, and only what truly nee
 
 ## What it finds
 
-| Search             | Where it looks                                                         | What an approval does                                                                                                       |
-| ------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Marketing mail     | The last 60 days of your Gmail                                         | Unsubscribes when a signed mail holds a safe link, and moves that sender's mail to the trash                                |
-| Subscriptions      | Receipts in your Gmail                                                 | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation                              |
-| Class actions      | Public lists: openclassactions.com, classaction.org and claimdepot.com | Fills in the claim after you confirm the statements that it will make                                                       |
-| Junk mail on paper | A photo that you add, and the official opt-out list                    | Asks the sender to stop, or gives you the official page                                                                     |
-| Data brokers       | A fixed list; it looks nobody up                                       | Asks PeopleConnect to remove you from four sites at once, and gives you the removal page of nine sites that refuse programs |
+| Search             | Where it looks                                                                     | What an approval does                                                                                                                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Marketing mail     | The last 60 days of your Gmail                                                     | Unsubscribes when a signed mail holds a safe link, and moves that sender's mail to the trash                                                                                                                    |
+| Subscriptions      | Receipts in your Gmail                                                             | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation                                                                                                                  |
+| Class actions      | Public lists: openclassactions.com, classaction.org and claimdepot.com             | Fills in the claim after you confirm the statements that it will make                                                                                                                                           |
+| Junk mail on paper | A photo that you add, and the official opt-out list                                | Asks the sender to stop, or gives you the official page                                                                                                                                                         |
+| Data brokers       | California's public register of data brokers, and a fixed list; it looks nobody up | Emails a deletion request from your Gmail to up to 100 registered brokers at a time, asks PeopleConnect to remove you from four sites at once, and gives you the removal page of the sites that refuse programs |
 
 The searches run once a day after you approve them.
 
@@ -29,7 +29,7 @@ Every job runs in its own sandbox, which starts with every site closed.
 
 The agent gets two tools: the browser inside the sandbox, and the report that ends its job. It has no shell and can't approve anything. It writes `{{email}}` where a form needs your address, and the real value is filled in on the way, so the model never sees it.
 
-Gmail opens for reading and for trashing the named mails. Sending is closed.
+Gmail opens for reading and for trashing the named mails. Sending is closed, except in one kind of job: the deletion request to data brokers. The page shows that email and every address before you approve. OpenShell opens only the sending path there, and the guard refuses a mail that holds a detail you did not approve. OpenShell does not check the addresses: a fixed program, with no model in it, takes them from the plan that you approved.
 
 ## Set it up
 

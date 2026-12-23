@@ -58,6 +58,19 @@ test("a detail is found in each part of a request", () => {
   assert.equal(judge(known, [], request({ body: "" })), "pass");
 });
 
+test("a mail that Gmail is asked to send shows each detail in it", () => {
+  const mail = [
+    `From: =?utf-8?B?${base64("Marisol Te")}?= =?utf-8?B?${base64("nley")}?= <marisol.tenley@example.com>`,
+    "To: privacy@example.net",
+    "",
+    "Name: Marisol Tenley",
+    "Phone: +1 (555) 013-4467",
+  ].join("\r\n");
+  const body = JSON.stringify({ raw: Buffer.from(mail).toString("base64url") });
+  assert.deepEqual(inBody(body), ["full name", "email", "phone"]);
+  assert.deepEqual(inBody(body, ["full name", "email"]), ["phone"]);
+});
+
 test("a detail is found in any letter case and in every encoding", () => {
   const email = "marisol.tenley@example.com";
   const forms = {

@@ -118,13 +118,13 @@ const textOf = (payload) => {
     .slice(0, longestText);
 };
 
-const read = async (id, body) => {
-  const fields = wanted.map((name) => `&metadataHeaders=${name}`).join("");
+const read = async (id, body, names = wanted) => {
+  const fields = names.map((name) => `&metadataHeaders=${name}`).join("");
   const message = await call(`/messages/${id}?format=${body ? "full" : `metadata${fields}`}`);
   const headers = {};
   for (const { name, value } of message.payload?.headers ?? []) {
     const key = name.toLowerCase();
-    if (wanted.includes(key) && !(key in headers)) headers[key] = value;
+    if (names.includes(key) && !(key in headers)) headers[key] = value;
   }
   return {
     id: message.id,
@@ -145,17 +145,75 @@ const trash = async (id) => {
   }
 };
 
-const readIfThere = async (id, body) => {
+const readIfThere = async (id, body, names) => {
   try {
-    return [await read(id, body)];
+    return [await read(id, body, names)];
   } catch (problem) {
     if (problem.status === 404) return [];
     throw problem;
   }
 };
 
+const mostSentBefore = 2000;
+const betweenMails = 500;
+const encodedWords = (name) =>
+  (name.match(/.{1,10}/gsu) ?? [])
+    .map((piece) => `=?utf-8?B?${Buffer.from(piece).toString("base64")}?=`)
+    .join(" ");
+const mailTo = (address, { subject, text, from }) =>
+  [
+    `From: ${encodedWords(from.name)} <${from.email}>`,
+    `To: ${address}`,
+    `Subject: ${subject}`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8",
+    "Content-Transfer-Encoding: 8bit",
+    "",
+    ...text.split("\n"),
+  ].join("\r\n");
+
+const sentBefore = async (subject) => {
+  const { ids, more } = await search(`in:sent newer_than:300d subject:"${subject}"`, mostSentBefore);
+  if (more) throw new Error("There is too much sent mail to see who has this mail already");
+  const mails = await each(ids, (id) => readIfThere(id, false, ["to", "subject"]));
+  return new Set(
+    mails.flat().flatMap(({ headers }) => (headers.subject === subject ? [headers.to?.toLowerCase()] : [])),
+  );
+};
+
+const sendOne = async (raw) => {
+  const answer = await fetch(`${mailbox}/messages/send`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ raw }),
+    signal: AbortSignal.timeout(30_000),
+  }).catch(() => undefined);
+  if (!answer) return { problem: "Gmail did not answer" };
+  if (answer.status === 429) return { problem: "Gmail takes no more mail today", stop: true };
+  if (!answer.ok)
+    return { problem: `Gmail answered ${answer.status}`, stop: [401, 403].includes(answer.status) };
+  const { id } = await answer.json().catch(() => ({}));
+  return id ? {} : { problem: "Gmail did not confirm a mail" };
+};
+
+const send = async (letter) => {
+  const already = await sentBefore(letter.subject);
+  const next = letter.to.filter((address) => !already.has(address.toLowerCase()));
+  const problems = new Set();
+  let sent = 0;
+  for (const address of next) {
+    const { problem, stop } = await sendOne(Buffer.from(mailTo(address, letter)).toString("base64url"));
+    if (problem) problems.add(problem);
+    else sent += 1;
+    if (stop) break;
+    await pause(betweenMails);
+  }
+  return { sent, before: letter.to.length - next.length, problem: [...problems].join(", ") };
+};
+
 const request = JSON.parse(await readAll(process.stdin));
 const answer = async () => {
+  if (request.send) return send(request.send);
   if (request.trash) return { messages: await each(request.trash, trash) };
   const { ids, more } = await search(request.search, request.most);
   return { messages: (await each(ids, (id) => readIfThere(id, request.body === true))).flat(), more };

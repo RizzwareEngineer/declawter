@@ -166,9 +166,12 @@ test("facts of the wrong type are left out", () => {
     proof: [{ subject: "Receipt", at: 5 }, { subject: 1 }, null],
     sources: "one.example.org",
     question: 7,
+    letter: ["Hello"],
+    brokers: ["Ledger (a@example.com)", 5],
     lasts: { a: 1 },
   });
   assert.deepEqual(facts, {
+    brokers: ["Ledger (a@example.com)"],
     sources: [],
     subjects: ["One", "Three"],
     proof: [{ subject: "Receipt", at: 5 }],
@@ -196,6 +199,7 @@ test("class actions stand by their deadline, the ones for few people last, with 
     question: "Did you buy one?",
     sources,
     caseUrl,
+    brokers: [],
     subjects: [],
     proof: [],
     notes: [],

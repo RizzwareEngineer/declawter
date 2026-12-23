@@ -111,6 +111,7 @@ label.declawter-company { cursor: pointer; }
 .declawter-row:has(> .declawter-more) .declawter-cut { white-space: normal; }
 .declawter-small-title { color: var(--declawter-ink); font-weight: 600 !important; }
 .declawter-complaint { padding: 14px 18px !important; border-left: 2px solid var(--declawter-pen); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.declawter-brokers { max-height: 240px; overflow: auto; padding: 10px 18px !important; border-left: 2px solid var(--declawter-pen); font-size: 13px !important; overflow-wrap: anywhere; }
 .declawter-plan { display: grid; gap: 12px; }
 .declawter-steps { display: grid; gap: 4px; counter-reset: step; }
 .declawter-steps li { display: grid; grid-template-columns: 18px 1fr; counter-increment: step; overflow-wrap: anywhere; }

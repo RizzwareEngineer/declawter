@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Details, Found } from "../core/types.ts";
+import { networkFor } from "../openshell/policy.ts";
+import { registerCsv, registerWith } from "../testing/register.ts";
+import { findingFrom, testWork } from "../testing/work.ts";
+import { startWorld, type TestMail } from "../testing/world.ts";
+import { createBrokers } from "./brokers.ts";
+import { findRegistered, readRegister } from "./register.ts";
+
+const brokers = createBrokers();
+const subject = "Request to delete my personal data";
+const details: Details = {
+  "full name": ["Marisol Tenley"],
+  email: ["marisol@example.com"],
+  city: ["Springfield"],
+  state: ["Illinois"],
+};
+const five = () => {
+  const [found] = findRegistered(readRegister(registerCsv(5)));
+  assert.ok(found);
+  return found;
+};
+const addressOf = (number: number) => `privacy@broker${number}.example.com`;
+const recipients = (mails: string[]) => mails.map((mail) => /^To: (.*)\r$/m.exec(mail)?.[1]);
+
+const withWorld = async <T>(
+  mails: TestMail[],
+  use: (world: Awaited<ReturnType<typeof startWorld>>) => Promise<T>,
+) => {
+  const world = await startWorld(mails);
+  try {
+    return await use(world);
+  } finally {
+    world.close();
+  }
+};
+const approve = (found: Found, mail: number, saved = details) =>
+  brokers.remove(testWork({ plan: found.plan, mail, details: saved }).work, findingFrom(found));
+
+test("the register is read with quotes, line breaks, doubled and broken rows, most honored requests first", () => {
+  const read = readRegister(
+    registerWith(
+      '1,"Small, ""Data"" Co, LLC",small.example.com,Privacy@Small.example.com,9,2',
+      '2,Large Data Inc.,https://www.large.example.org/privacy,legal@large.example.org; other@example.org,9,"1,200"',
+      '3,"Two\nLines",HTTPS://two.example.net,<ask@two.example.net>,9,',
+      "4,Large Again,https://again.example.org,LEGAL@large.example.org,9,1",
+      "5,No Address,https://none.example.org,see our site,9,900",
+      "6,Hidden,https://hidden.example.org,a@example.org%0d%0aBcc:b@example.org,9,900",
+    ),
+  );
+  assert.deepEqual(read, [
+    { name: "Large Data", address: "legal@large.example.org", host: "www.large.example.org" },
+    { name: 'Small, "Data" Co', address: "privacy@small.example.com", host: "small.example.com" },
+    { name: "Two Lines", address: "ask@two.example.net", host: "two.example.net" },
+  ]);
+});
+
+test("a register with other columns is refused instead of read wrongly", () => {
+  assert.throws(() => readRegister("name,mail\r\nBroker,privacy@example.com\r\n"), /unknown form/);
+  assert.throws(() => readRegister(""), /unknown form/);
+});
+
+test("each approval holds up to 100 brokers, and shows every one of them and the whole email", () => {
+  const found = findRegistered(readRegister(registerCsv(201)));
+  assert.deepEqual(
+    found.map(({ key, company, facts }) => [key, company, (facts.brokers as string[]).length]),
+    [
+      ["register-1", "Data brokers 1 to 100", 100],
+      ["register-2", "Data brokers 101 to 200", 100],
+      ["register-3", "Data broker 201", 1],
+    ],
+  );
+  const [first] = found;
+  assert.ok(first);
+  assert.equal(first.title, "Ask Broker 1, Broker 2, Broker 3 and 97 more to delete your data");
+  assert.equal((first.facts.brokers as string[])[99], `Broker 100 (${addressOf(100)})`);
+  assert.match(String(first.facts.letter), /^Subject: Request to delete my personal data\n\nHello,\n/);
+  const [read, send] = first.plan.openings;
+  assert.deepEqual(read, { type: "gmail-read" });
+  assert.ok(send?.type === "gmail-send");
+  assert.equal(send.to.length, 100);
+  assert.deepEqual(first.plan.details, ["full name", "email", "state"]);
+  assert.ok(networkFor(first.plan));
+});
+
+test("every broker gets the shown email once, alone, with only the approved details", async () => {
+  await withWorld([], async (world) => {
+    const found = five();
+    const result = await approve(found, world.port);
+    assert.deepEqual(result, {
+      status: "done",
+      summary: "The request went to 5 data brokers",
+      quietDays: 365,
+    });
+    assert.deepEqual(recipients(world.sent), [1, 2, 3, 4, 5].map(addressOf));
+    const [mail = ""] = world.sent;
+    const [head = "", body = ""] = mail.split("\r\n\r\nHello,");
+    assert.doesNotMatch(head, /^(?:cc|bcc):/im);
+    assert.match(head, new RegExp(`^Subject: ${subject}\r$`, "m"));
+    const shown = String(found.facts.letter).split("\n\nHello,")[1];
+    const filled = shown
+      ?.replace("{{full name}}", "Marisol Tenley")
+      .replace("{{email}}", "marisol@example.com")
+      .replace("{{state}}", "Illinois");
+    assert.equal(body.replaceAll("\r\n", "\n"), filled);
+    assert.doesNotMatch(mail, /Springfield|\{\{/);
+  });
+});
+
+test("Gmail's daily limit stops the job, and the next approval sends only the rest", async () => {
+  await withWorld([], async (world) => {
+    const limit = { code: 429, body: { error: { message: "User-rate limit exceeded (Mail sending)" } } };
+    world.sendAnswers.push(undefined, undefined, undefined, limit);
+    const first = await approve(five(), world.port);
+    assert.equal(first.status, "failed");
+    assert.match(
+      first.summary,
+      /went to 3 data brokers\. Still to ask: 2 \(Gmail takes no more mail today\)/,
+    );
+    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 4);
+    const second = await approve(five(), world.port);
+    assert.deepEqual(
+      [second.status, second.summary],
+      ["done", "The request went to 2 data brokers. 3 had it already"],
+    );
+    assert.deepEqual(recipients(world.sent), [1, 2, 3, 4, 5].map(addressOf));
+  });
+});
+
+test("one refused or unconfirmed mail does not stop the others and is never reported as sent", async () => {
+  await withWorld([], async (world) => {
+    world.sendAnswers.push(
+      { code: 400, body: {} },
+      undefined,
+      { code: 500, body: {} },
+      { code: 200, body: {} },
+      { code: 0, body: {} },
+    );
+    const result = await approve(five(), world.port);
+    assert.equal(result.status, "failed");
+    assert.match(result.summary, /went to 1 data broker\. Still to ask: 4 /);
+    assert.match(
+      result.summary,
+      /Gmail answered 400, Gmail answered 500, Gmail did not confirm a mail, Gmail did not answer/,
+    );
+    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 5);
+  });
+});
+
+test("a mailbox that refuses to send is asked once", async () => {
+  await withWorld([], async (world) => {
+    world.sendAnswers.push({ code: 403, body: {} });
+    const result = await approve(five(), world.port);
+    assert.match(result.summary, /went to 0 data brokers\. Still to ask: 5 \(Gmail answered 403\)/);
+    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 1);
+  });
+});
+
+test("nothing is sent when the sent mail is too much to read whole", async () => {
+  const mails = Array.from({ length: 2001 }, (_, at) => ({
+    id: `aaaa${String(at).padStart(12, "0")}`,
+    from: "",
+    subject,
+    at: 0,
+    labels: ["SENT"],
+  }));
+  await withWorld(mails, async (world) => {
+    await assert.rejects(approve(five(), world.port), /too much sent mail/);
+    assert.deepEqual(world.sent, []);
+  });
+});
+
+test("only a sent mail with this exact subject counts as asked", async () => {
+  const mail = (id: string, more: Partial<TestMail>): TestMail => ({ id, from: "", subject, at: 0, ...more });
+  const mails = [
+    mail("aaaa000000000001", { labels: ["SENT"], headers: { To: addressOf(1).toUpperCase() } }),
+    mail("aaaa000000000002", { labels: ["INBOX"], headers: { To: addressOf(2) } }),
+    mail("aaaa000000000003", { labels: ["SENT"], subject: `Re: ${subject}`, headers: { To: addressOf(3) } }),
+  ];
+  await withWorld(mails, async (world) => {
+    const result = await approve(five(), world.port);
+    assert.equal(result.summary, "The request went to 4 data brokers. 1 had it already");
+    assert.deepEqual(recipients(world.sent), [2, 3, 4, 5].map(addressOf));
+  });
+});
+
+test("a name can hold any character without adding a line or a recipient to the head", async () => {
+  const name = 'Zoë "Zo" Ñandú-Østergård, Jr.\r\nBcc: other@example.com';
+  await withWorld([], async (world) => {
+    await approve(five(), world.port, { ...details, "full name": [name] });
+    const [head = ""] = world.sent[0]?.split("\r\n\r\n") ?? [];
+    assert.doesNotMatch(head, /^bcc/im);
+    assert.equal(head.split("\r\n").length, 6);
+    const words = [...head.matchAll(/=\?utf-8\?B\?([A-Za-z0-9+/=]+)\?=/g)];
+    assert.equal(words.map(([, word = ""]) => Buffer.from(word, "base64").toString("utf8")).join(""), name);
+    for (const [word] of words) assert.ok(word.length <= 75);
+  });
+});
+
+test("nothing is sent when a detail is missing or the saved email has an unexpected form", async () => {
+  await withWorld([], async (world) => {
+    const { state: _, ...noState } = details;
+    await assert.rejects(approve(five(), world.port, noState), /not filled in their state/);
+    const two = { ...details, email: ["a@example.com, b@example.com"] };
+    await assert.rejects(approve(five(), world.port, two), /unexpected form/);
+    assert.deepEqual(world.received, []);
+  });
+});
+
+test("the search reads the register and leaves its people-search sites out of the person's own part", async () => {
+  const csv = registerWith(
+    "1,Spokeo,https://www.spokeo.com/,privacy@example.com,9,9",
+    "2,Radaris,http://radaris.com,privacy@example.org,9,8",
+  );
+  const plan = brokers.scan?.plan;
+  assert.ok(plan);
+  const made = testWork({ plan, details, run: () => csv });
+  const answer = await brokers.scan?.find(made.work);
+  assert.ok(answer && !Array.isArray(answer));
+  const link = "https://cppa.ca.gov/data_broker_registry/registry.csv";
+  assert.deepEqual(
+    made.commands.map((argv) => [argv[0], argv.at(-1)]),
+    [["curl", link]],
+  );
+  assert.equal(answer.note, "The register names 2 data brokers with an email address");
+  const people = answer.found.find(({ key }) => key === "people-search");
+  assert.ok(people);
+  assert.equal(people.title, "7 sites that only a person can open");
+  const { steps = [] } = await brokers.remove(testWork({ plan: people.plan }).work, findingFrom(people));
+  assert.equal(steps.length, 7);
+  assert.doesNotMatch(JSON.stringify([people, steps]), /spokeo|radaris/i);
+});

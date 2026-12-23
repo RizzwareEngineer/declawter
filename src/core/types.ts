@@ -20,7 +20,9 @@ export type Login = { name: string; site: string };
 export type Opening =
   | { type: "gmail-read" }
   | { type: "gmail-trash"; messages: string[] }
+  | { type: "gmail-send"; to: string[] }
   | { type: "read-site"; site: string }
+  | { type: "read-file"; site: string; path: string }
   | { type: "use-site"; site: string }
   | { type: "one-request"; site: string; path: string; query: string; body: string };
 

@@ -44,6 +44,16 @@ const more = (finding: FindingView, { overview, act, now }: Parts) => {
       list("The case", casePage ? [link(casePage, linkWords(casePage))] : []),
     ),
     facts.complaint && h("pre", { class: name("complaint"), dir: "auto" }, facts.complaint),
+    facts.letter && [
+      h("h4", { class: name("small-title") }, "The email that each of them gets"),
+      h("pre", { class: name("complaint"), dir: "auto" }, facts.letter),
+      h("h4", { class: name("small-title") }, "Who gets it"),
+      h(
+        "ul",
+        { class: name("brokers"), tabIndex: 0 },
+        facts.brokers.map((broker) => h("li", { key: broker }, broker)),
+      ),
+    ],
     h("h4", { class: name("small-title") }, "If you say yes"),
     planBlock(finding.plan, overview.knownDetails),
     canChoose(finding) &&

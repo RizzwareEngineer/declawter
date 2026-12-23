@@ -13,6 +13,7 @@ export type TestMail = {
   html?: string;
   vanished?: boolean;
 };
+type SendAnswer = { code: number; body: unknown };
 type Payload = { mimeType: string; headers: { name: string; value: string }[]; body: { data: string } };
 
 const form = `<!doctype html><title>Email choices</title><h1>Email choices</h1>
@@ -22,6 +23,8 @@ const form = `<!doctype html><title>Email choices</title><h1>Email choices</h1>
 <button>Save my choice</button></form>`;
 
 export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1") => {
+  const sendAnswers: (SendAnswer | undefined)[] = [];
+  const sent: string[] = [];
   const received: { method: string; url: string; body: string }[] = [];
   const trashed = new Set<string>();
   const server = createServer(async (request, response) => {
@@ -36,10 +39,25 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
     };
     received.push({ method, url, body });
     const mailbox = "/gmail/v1/users/me/messages";
+    if (method === "POST" && pathname === `${mailbox}/send`) {
+      const { code, body: reply } = sendAnswers.shift() ?? { code: 200, body: undefined };
+      if (code === 0) return response.destroy();
+      if (code !== 200) return json(reply, code);
+      const raw = Buffer.from(JSON.parse(body).raw, "base64url").toString("utf8");
+      const header = (name: string) => new RegExp(`^${name}: (.*)$`, "m").exec(raw)?.[1]?.trim() ?? "";
+      const id = `bbbb${String(sent.length).padStart(12, "0")}`;
+      sent.push(raw);
+      const labels = ["SENT"];
+      mail.push({ id, from: "", subject: header("Subject"), at: 0, labels, headers: { To: header("To") } });
+      return json(reply ?? { id, labelIds: labels });
+    }
     if (method === "GET" && pathname === mailbox) {
       const first = Number(searchParams.get("pageToken") ?? 0);
       const size = Math.min(Number(searchParams.get("maxResults")), 2);
-      const visible = mail.filter(({ id }) => !trashed.has(id));
+      const onlySent = searchParams.get("q")?.startsWith("in:sent ");
+      const visible = mail.filter(
+        ({ id, labels }) => !trashed.has(id) && (!onlySent || labels?.includes("SENT")),
+      );
       const next = first + size < visible.length ? { nextPageToken: String(first + size) } : {};
       return json({ messages: visible.slice(first, first + size).map(({ id }) => ({ id })), ...next });
     }
@@ -74,6 +92,8 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
     port: (server.address() as AddressInfo).port,
     received,
     trashed,
+    sent,
+    sendAnswers,
     close: () => server.close(),
   };
 };

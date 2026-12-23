@@ -1,5 +1,6 @@
 import { type Static, Type } from "typebox";
 import { Parse } from "typebox/value";
+import { isAddress } from "./common.ts";
 import type { Work } from "./feature.ts";
 
 const Message = Type.Object({
@@ -18,11 +19,24 @@ const Trashed = Type.Object({
   ),
 });
 
+const Sent = Type.Object({
+  sent: Type.Integer(),
+  before: Type.Integer(),
+  problem: Type.String(),
+});
+export type Letter = {
+  to: string[];
+  subject: string;
+  text: string;
+  from: { name: string; email: string };
+};
+
 const mailTool = ["/usr/local/bin/node", "/opt/declawter/mail.mjs"];
 const longest = 5 * 60_000;
+const longestSending = 15 * 60_000;
 
-const ask = async (work: Work, request: object) =>
-  JSON.parse(await work.run(mailTool, { input: JSON.stringify(request), timeoutMs: longest })) as unknown;
+const ask = async (work: Work, request: object, timeoutMs = longest) =>
+  JSON.parse(await work.run(mailTool, { input: JSON.stringify(request), timeoutMs })) as unknown;
 
 const longestSubject = 200;
 const longestName = 100;
@@ -44,6 +58,11 @@ export const trashMail = async (work: Work, ids: string[]) => {
   const { messages } = Parse(Trashed, await ask(work, { trash: ids }));
   const problems = new Set(messages.flatMap(({ problem }) => problem ?? []));
   return { trashed: messages.filter(({ trashed }) => trashed).length, problem: [...problems].join(", ") };
+};
+
+export const sendMail = async (work: Work, letter: Letter) => {
+  if (!isAddress(letter.from.email)) throw new Error("Your saved email address has an unexpected form");
+  return Parse(Sent, await ask(work, { send: letter }, longestSending));
 };
 
 const quoted = /"((?:[^"\\]|\\.)*)"/g;

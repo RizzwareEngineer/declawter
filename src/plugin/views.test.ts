@@ -112,6 +112,20 @@ test("a finding shows its plan with the hash to approve, and counts mails withou
   assert.equal(finding?.job?.status, "running");
 });
 
+test("a plan that sends mail shows how many get it, and a file shows its address", () => {
+  const openings: Plan["openings"] = [
+    { type: "gmail-send", to: ["a@example.com", "b@example.com"] },
+    { type: "read-file", site: "register.example.org", path: "/list.csv" },
+  ];
+  state.record("broker", [
+    { key: "k", company: "Brokers", title: "t", facts: {}, plan: { ...plan, openings }, seenAt: start },
+  ]);
+  assert.deepEqual(views().findings()[0]?.plan.opens, [
+    { type: "gmail-send", recipients: 2 },
+    { type: "read-file", site: "register.example.org", address: "https://register.example.org/list.csv" },
+  ]);
+});
+
 test("a job shows its proof, its picture and how much was allowed and blocked", () => {
   const { jobId } = runOne();
   assert.deepEqual(

@@ -88,7 +88,7 @@ export const createSandboxes = (
   };
 
   const openSandbox = async ({ plan }: Job, sandbox: string, signal: AbortSignal) => {
-    const visits = plan.openings.some(({ type }) => type === "read-site" || type === "use-site");
+    const visits = plan.openings.some(({ type }) => ["read-site", "read-file", "use-site"].includes(type));
     if (visits && Object.keys(parts.details()).length === 0) {
       throw new Error("Fill in your details first, so that DeClawter can keep them from leaving unapproved");
     }

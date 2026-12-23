@@ -1,9 +1,11 @@
 import { Type } from "typebox";
-import type { Feature, Work } from "../core/feature.ts";
+import type { Feature, Search, Work } from "../core/feature.ts";
 import { judgeLastPage } from "../core/last-page.ts";
+import { ownDomain } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
-import type { Found } from "../core/types.ts";
+import type { Finding, Found } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
+import { askRegistered, type Broker, fetchRegister, findRegistered, registerFile } from "./register.ts";
 
 const quietDays = 45;
 const removalSite = "suppression.peopleconnect.us";
@@ -20,9 +22,13 @@ const personOnly = [
   { name: "Spokeo", page: "https://www.spokeo.com/optout" },
 ];
 
-const find = (test: TestPlaces | undefined): Found[] => {
+const domainOf = (host: string) => ownDomain(host) ?? host;
+
+const find = (test: TestPlaces | undefined, brokers: Broker[]): Found[] => {
   const site = test?.sites[0] ?? removalSite;
-  const names = personOnly.map(({ name }) => name).join(", ");
+  const registered = new Set(brokers.map(({ host }) => domainOf(host)));
+  const left = personOnly.filter(({ page }) => !registered.has(domainOf(new URL(page).hostname)));
+  const names = left.map(({ name }) => name);
   const seenAt = Date.now();
   return [
     {
@@ -44,12 +50,12 @@ const find = (test: TestPlaces | undefined): Found[] => {
     {
       key: "people-search",
       company: "People-search sites",
-      title: `${personOnly.length} sites that only a person can open`,
-      facts: {},
+      title: `${left.length} sites that only a person can open`,
+      facts: { names },
       plan: {
-        title: `Remove yourself from ${personOnly.length} people-search sites`,
+        title: `Remove yourself from ${left.length} people-search sites`,
         steps: [
-          `DeClawter gives you the link to the removal page of each site: ${names}`,
+          `DeClawter gives you the link to the removal page of each site: ${names.join(", ")}`,
           "You open each page yourself, because these sites refuse programs. DeClawter did not look you up there",
         ],
         openings: [],
@@ -95,32 +101,45 @@ const askPeopleConnect = async (work: Work, start: string): Promise<Result> => {
   };
 };
 
-const handOver = (): Result => ({
+const handOver = ({ facts }: Finding): Result => ({
   status: "needs-person",
   summary: "These sites take a removal only from you",
-  steps: personOnly.map(({ name, page }) => ({ reason: `Remove yourself from ${name}`, link: page })),
+  steps: personOnly
+    .filter(({ name }) => Array.isArray(facts.names) && facts.names.includes(name))
+    .map(({ name, page }) => ({ reason: `Remove yourself from ${name}`, link: page })),
 });
 
-const remove = async (work: Work, test: TestPlaces | undefined): Promise<Result> => {
+const remove = async (work: Work, finding: Finding, test: TestPlaces | undefined): Promise<Result> => {
+  const letters = work.job.plan.openings.find((opening) => opening.type === "gmail-send");
+  if (letters) return askRegistered(work, letters);
   const [opening] = work.job.plan.openings;
-  if (opening?.type !== "use-site") return { ...handOver(), quietDays };
+  if (opening?.type !== "use-site") return { ...handOver(finding), quietDays };
   const scheme = test?.sites.includes(opening.site) ? "http" : "https";
   return { ...(await askPeopleConnect(work, `${scheme}://${opening.site}/login`)), quietDays };
 };
 
-export const createBrokers = (test?: TestPlaces): Feature<Found[]> => ({
+const search = async (work: Work, test: TestPlaces | undefined): Promise<Search> => {
+  const brokers = await fetchRegister(work, test);
+  return {
+    found: [...find(test, brokers), ...findRegistered(brokers)],
+    note: `The register names ${brokers.length} data brokers with an email address`,
+  };
+};
+
+export const createBrokers = (test?: TestPlaces): Feature<Search> => ({
   kind: "broker",
   title: "Data brokers",
   scan: {
     plan: {
       title: "Look for places to remove yourself from data brokers each day",
       steps: [
-        "DeClawter opens no site and shares nothing. It lists where you can be removed and does not look you up, because these sites refuse programs",
+        "Read the public register of data brokers of the state of California. It names an email address for each",
+        "Share nothing. DeClawter does not look you up at any broker",
       ],
-      openings: [],
+      openings: [registerFile(test)],
       details: [],
     },
-    find: async () => find(test),
+    find: (work) => search(work, test),
   },
-  remove: (work) => remove(work, test),
+  remove: (work, finding) => remove(work, finding, test),
 });

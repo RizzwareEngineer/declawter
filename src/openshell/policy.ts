@@ -1,3 +1,4 @@
+import { isAddress } from "../core/common.ts";
 import type { DetailName, Login, Opening } from "../core/types.ts";
 
 type Rule = { allow: { method: string; path: string } };
@@ -111,6 +112,14 @@ const trashRule = (id: string) => {
   return allow("POST", `${mailbox}/messages/${id}/trash`);
 };
 
+const sendRule = (to: string[]) => {
+  if (to.length === 0) throw new Error("There is no address to send a mail to");
+  if (!to.every(isAddress)) throw new Error("An address to send a mail to has an unexpected form");
+  if (new Set(to.map((address) => address.toLowerCase())).size !== to.length)
+    throw new Error("An address to send a mail to is named twice");
+  return allow("POST", `${mailbox}/messages/send`);
+};
+
 const networkRule = (opening: Opening, access: Access, test: TestPlaces | undefined): NetworkRule => {
   const testSites = test?.sites ?? [];
   switch (opening.type) {
@@ -126,6 +135,8 @@ const networkRule = (opening: Opening, access: Access, test: TestPlaces | undefi
     case "gmail-trash":
       if (opening.messages.length === 0) throw new Error("There is no message to trash");
       return mail(opening.messages.map(trashRule), test?.mail);
+    case "gmail-send":
+      return mail([sendRule(opening.to)], test?.mail);
     case "read-site": {
       const { host, port } = address(opening.site, testSites);
       return { binaries: browser, endpoints: [endpoint(host, port, { access: "read-only" })] };
@@ -138,6 +149,13 @@ const networkRule = (opening: Opening, access: Access, test: TestPlaces | undefi
         site.credential_binding = { provider: access.login.name };
       }
       return { binaries: browser, endpoints: [site] };
+    }
+    case "read-file": {
+      const { host, port } = address(opening.site, testSites);
+      return {
+        binaries: requestTool,
+        endpoints: [endpoint(host, port, { rules: [allow("GET", exact(canonicalPath(opening.path)))] })],
+      };
     }
     case "one-request": {
       const { host, port } = address(opening.site, testSites);
@@ -179,7 +197,7 @@ export const networkFor = (access: Access, test?: TestPlaces): Network => {
   );
   const allowed = [...access.details].sort();
   const guards = access.openings.flatMap((opening, index): Middleware[] => {
-    if (!("site" in opening)) return [];
+    if (!("site" in opening) && opening.type !== "gmail-send") return [];
     const include = (rules[index]?.endpoints ?? []).map((site) => site.host);
     const only =
       opening.type === "one-request"
