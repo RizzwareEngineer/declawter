@@ -15,6 +15,7 @@ type NetworkRule = { endpoints?: Endpoint[]; binaries?: { path: string }[] };
 type Only = { path: string; query: string; body: string };
 type Middleware = {
   middleware: string;
+  order: number;
   on_error: "fail_closed" | "fail_open";
   config: { allow: string[]; only?: Only };
   endpoints: { include: string[] };
@@ -185,7 +186,9 @@ export const networkFor = (access: Access, test?: TestPlaces): Network => {
         ? { only: { path: canonicalPath(opening.path), query: opening.query, body: opening.body } }
         : {};
     const config = { allow: allowed, ...only };
-    return [{ middleware: guardName, on_error: "fail_closed", config, endpoints: { include } }];
+    return [
+      { middleware: guardName, order: index + 1, on_error: "fail_closed", config, endpoints: { include } },
+    ];
   });
   return {
     network_policies,

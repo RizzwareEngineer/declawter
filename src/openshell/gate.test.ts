@@ -24,6 +24,17 @@ test("an approval opens its site and its login, and returns the proof", async ()
   assert.deepEqual(shell.state.policy.filesystem_policy.read_write, ["/sandbox", "/tmp"]);
 });
 
+test("an approval opens several sites, each with its own guard", async () => {
+  const shell = fakeOpenShell();
+  const sites = ["example.com", "www.example.com", "account.example.com"];
+  const openings = sites.map((site) => ({ type: "use-site" as const, site }));
+  await createGate(shell.run).open("job-1", { openings, details: ["email"] });
+  assert.deepEqual(
+    Object.values(shell.state.policy.network_middlewares).map(({ endpoints }) => endpoints.include),
+    sites.map((site) => [site]),
+  );
+});
+
 test("closing removes every site and every login", async () => {
   const shell = fakeOpenShell();
   const gate = createGate(shell.run);

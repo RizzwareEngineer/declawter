@@ -81,12 +81,14 @@ test("each site gets the personal data guard, with only the approved details, an
   assert.deepEqual(network.network_middlewares, {
     "personal-details-1": {
       middleware: "declawter-guard",
+      order: 2,
       on_error: "fail_closed",
       config: { allow: ["email", "full name"] },
       endpoints: { include: ["www.example.com"] },
     },
     "personal-details-2": {
       middleware: "declawter-guard",
+      order: 3,
       on_error: "fail_closed",
       config: { allow: ["email", "full name"] },
       endpoints: { include: ["www.example.org"] },

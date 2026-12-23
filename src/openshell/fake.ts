@@ -73,6 +73,9 @@ export const fakeOpenShell = (answers: Answers = {}) => {
       }
       case "openshell policy set": {
         const written = readPolicy(after(argv, "--policy"));
+        const orders = Object.values(written.network_middlewares).map(({ order }) => order);
+        if (new Set(orders).size !== orders.length)
+          return { code: 1, stdout: "", stderr: "use duplicate order" };
         const opens = Object.keys(written.network_policies).length > 0;
         state.policy = answers.onSet && opens ? answers.onSet(written) : written;
         state.version += 1;

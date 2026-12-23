@@ -26,6 +26,7 @@ const reasons: [RegExp, string][] = [
   [/credential/, "It used a login outside its own site"],
 ];
 
+const isCutAtTheEnd = /^L7 tunnel closed .*policy changed/;
 const isUnreachable = /policy_dns_upstream/;
 
 const codeOf = (event: Event) => `${event.status_detail ?? ""} ${event.firewall_rule?.type ?? ""}`;
@@ -33,6 +34,7 @@ const codeOf = (event: Event) => `${event.status_detail ?? ""} ${event.firewall_
 const reasonFor = (event: Event) => {
   const known = reasons.find(([sign]) => sign.test(codeOf(event)))?.[1];
   if (known) return known;
+  if (isCutAtTheEnd.test(event.message ?? "")) return "The approval ended, so this open connection was cut";
   return event.class_uid === request
     ? "The site is approved, but not this request"
     : "The site is not approved";

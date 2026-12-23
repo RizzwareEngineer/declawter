@@ -56,6 +56,15 @@ test("the sandbox log becomes a list of what was allowed and what was blocked, a
   assert.equal(parseLog(line(7, event(4001, "Denied", "opa", {})))[0]?.at, start + 7);
 });
 
+test("a connection that the end of the approval cut says so", () => {
+  const message =
+    "L7 tunnel closed before inspection because policy changed: policy generation is stale [captured_generation:2 current_generation:3]";
+  const dst_endpoint = { domain: "www.example.com", port: 443 };
+  assert.deepEqual(summary(line(0, event(4001, "Denied", "opa", { message, dst_endpoint }))), [
+    ["blocked", "CONNECT", "www.example.com", "The approval ended, so this open connection was cut"],
+  ]);
+});
+
 test("a request that the guard or the login check stops is listed once, as blocked", () => {
   const post = { http_request: http("POST", "/form") };
   const personal = { ...post, status_detail: "middleware_denied:personal-details:personal_data" };

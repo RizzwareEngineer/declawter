@@ -114,11 +114,13 @@ test("the browser of an open site can't send a detail that was not approved, exc
   const [name, email] = [details["full name"]?.[0], details.email?.[0]];
   assert.ok(name && email);
   await gate.open(sandbox, {
-    openings: [{ type: "use-site", site: "www.example.com" }],
+    openings: [
+      { type: "use-site", site: "example.com" },
+      { type: "use-site", site: "www.example.com" },
+    ],
     details: ["email"],
   });
   await run("bash", "/opt/declawter/start-browser.sh");
-  await inBrowser("goto", "https://www.example.com/");
   const send = async (path: string, options: object = {}, cookie = "") => {
     const script = `async () => {
       document.cookie = ${JSON.stringify(`who=${encodeURIComponent(cookie)}`)};
@@ -129,9 +131,12 @@ test("the browser of an open site can't send a detail that was not approved, exc
   };
   const passes = async (...request: Parameters<typeof send>) => ![0, 403].includes(await send(...request));
   const query = (value: string) => `/?q=${encodeURIComponent(value)}`;
-  assert.equal(await passes(query("lamps")), true);
-  assert.equal(await passes(query(email)), true);
-  assert.equal(await passes(query(name)), false);
+  for (const site of ["https://example.com/", "https://www.example.com/"]) {
+    await inBrowser("goto", site);
+    assert.equal(await passes(query("lamps")), true, site);
+    assert.equal(await passes(query(email)), true, site);
+    assert.equal(await passes(query(name)), false, site);
+  }
   assert.equal(await passes("/", { headers: { "X-Note": name } }), false);
   assert.equal(await passes("/", { method: "POST", body: JSON.stringify({ name }) }), false);
   assert.equal(await passes("/", { headers: { Authorization: name } }), true, hidden);
