@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { findComments } from "./comments.ts";
 import { scanSecrets } from "./gitleaks.ts";
 import { missingHeadings } from "./headings.ts";
+import { findInHistory } from "./history.ts";
 import { findPrivate } from "./private.ts";
 import { git } from "./run.ts";
 
@@ -28,6 +29,12 @@ const tracked = git(folder, "ls-files", "-z", "--cached", "--others", "--exclude
   .split("\0")
   .filter((file) => file !== "" && existsSync(join(folder, file)));
 for (const file of tracked) {
+  if (/^\.gitleaks(ignore|\.toml)$/i.test(basename(file))) {
+    problems.push(`${file} could switch off the secret scan`);
+  }
+  for (const { what } of findPrivate(file, terms)) {
+    problems.push(`file name ${JSON.stringify(file)} holds ${what}`);
+  }
   const bytes = readFileSync(join(folder, file));
   if (bytes.includes(0)) continue;
   const text = bytes.toString("utf8");
@@ -36,9 +43,10 @@ for (const file of tracked) {
   for (const { line, what } of findPrivate(text, terms)) problems.push(`${file}:${line} holds ${what}`);
 }
 
+problems.push(...findInHistory(folder, terms));
 const secrets = await scanSecrets(folder);
 if (!secrets.ok) problems.push(secrets.output);
 
 console.log(`${tracked.length} files, ${terms.length} private terms`);
-for (const problem of problems) console.log(problem);
+for (const problem of new Set(problems)) console.log(problem);
 process.exitCode = problems.length === 0 ? 0 : 1;

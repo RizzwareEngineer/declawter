@@ -11,13 +11,18 @@ export interface Change {
 const everything = ["reviewer", "fast simulation"];
 
 export function readChanges(nameStatus: string): Change[] {
-  return nameStatus
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [status = "", ...paths] = line.split("\t");
-      return { status, paths };
-    });
+  const fields = nameStatus.split("\0");
+  if (fields.pop() !== "") throw new Error("git diff: the list of changed files is cut off");
+  const changes: Change[] = [];
+  while (fields.length > 0) {
+    const status = fields.shift() ?? "";
+    if (!/^([AMDT]|[RC]\d+)$/.test(status)) throw new Error(`git diff: unexpected status "${status}"`);
+    const names = /^[RC]/.test(status) ? 2 : 1;
+    const paths = fields.splice(0, names);
+    if (paths.length < names || paths.includes("")) throw new Error(`git diff: no file name after ${status}`);
+    changes.push({ status, paths });
+  }
+  return changes;
 }
 
 export function needsOf(changes: Change[], map: Need[]): string[] {

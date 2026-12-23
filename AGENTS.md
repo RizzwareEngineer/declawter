@@ -11,10 +11,11 @@ An OpenClaw plugin with agents, for one person on their own Linux machine or WSL
 
 ## Build and test
 
-- `npm ci --ignore-scripts`, then `npm run check`: every check, on Node 24, with no network service needed.
+- `npm ci --ignore-scripts`, then `npm run check`: every check, on Node 24. `npm audit` and the first gitleaks download need the network.
 - `npm run format` fixes the format.
 - `node checks/new-tests.ts origin/main` proves that new tests fail on the old code. It reads the pull request text from `PR_BODY`.
-- `node checks/rules.ts .` also reads private words, one on each line, from `~/.declawter/private-terms.txt` when that file exists. They never enter the repo.
+- `node checks/rules.ts .` also reads private words, one on each line, from `~/.declawter/private-terms.txt` when that file exists. They never enter the repo. It reads the whole history, so a shallow clone fails.
+- The author and the committer of each commit use an address at `users.noreply.github.com`, `noreply@github.com` or `noreply@anthropic.com`.
 
 ## Facts for the checks
 

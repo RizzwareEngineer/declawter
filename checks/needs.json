@@ -1,4 +1,5 @@
 [
+  { "match": "^checks/", "needs": ["reviewer", "fast simulation"] },
   { "match": "^(README\\.md|LICENSE)$", "needs": [] },
   { "match": "^src/plugin/page/", "needs": ["fast simulation", "pictures"] },
   { "match": "\\.test\\.ts$", "needs": ["fast simulation"] }
