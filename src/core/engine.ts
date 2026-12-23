@@ -86,7 +86,12 @@ export const createEngine = (parts: EngineParts) => {
     argv: string[],
     options: { input?: string; timeoutMs?: number; env?: Record<string, string> } = {},
   ) => {
-    const env = { HOME: "/sandbox", PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers", ...options.env };
+    const env = {
+      HOME: "/sandbox",
+      PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers",
+      NO_UPDATE_NOTIFIER: "1",
+      ...options.env,
+    };
     return succeed(
       run,
       [
@@ -139,7 +144,7 @@ export const createEngine = (parts: EngineParts) => {
     report: Report | undefined,
   ): Promise<Result> => {
     if (!report) return { status: "failed", summary: "The agent stopped without a result" };
-    const { summary } = report;
+    const summary = report.summary.trim().replace(/\.+$/, "");
     if (report.outcome === "done") return { status: "done", summary };
     if (report.outcome === "needs-person") {
       return {
