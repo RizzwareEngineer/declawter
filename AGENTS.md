@@ -14,7 +14,7 @@ An OpenClaw plugin with agents, for one person on their own Linux machine or WSL
 
 - `npm ci --ignore-scripts`, then `npm run check`: every check, on Node 24, with no network service needed.
 - `npm run format` fixes the format.
-- `node --test src/openshell/gate.live.ts` and `node --test src/core/engine.live.ts` test against the real OpenShell on this computer. They need the guard, a saved test person in `$LIVE_HOME/.declawter/details.json` and the image in `DECLAWTER_IMAGE`.
+- `npm run live` tests against the real OpenShell on this computer. It needs the guard, a saved test person in `$LIVE_HOME/.declawter/details.json` and the image in `DECLAWTER_IMAGE`.
 - `node checks/new-tests.ts origin/main` proves that new tests fail on the old code. It reads the pull request text from `PR_BODY`.
 - `node checks/rules.ts .` also reads private words, one on each line, from `~/.declawter/private-terms.txt` when that file exists. They never enter the repo.
 

@@ -1,5 +1,67 @@
 # DeClawter
 
-An OpenClaw agent that finds what clutters your life, shows it in one list, and gets rid of what you approve. Every approval opens one site for one job in NVIDIA OpenShell, and closes it again.
+An OpenClaw plugin that finds what clutters your life, shows it in one list, and gets rid of what you approve. Each approval opens one site for one job in [NVIDIA OpenShell](https://github.com/ai-openshell/openshell), and closes it again when the job ends.
 
-Work in progress.
+You press approve once. An agent then does the clicking, and only what truly needs you, such as a CAPTCHA, comes back as a step with a link.
+
+## What it finds
+
+| Search | Where it looks | What an approval does |
+|---|---|---|
+| Marketing mail | The last 60 days of your Gmail | Unsubscribes, and moves that sender's mail to the trash |
+| Subscriptions | Receipts in your Gmail | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation |
+| Junk mail on paper | A photo that you add, and the official opt-out list | Asks the sender to stop, or gives you the official page |
+
+The searches run once a day after you approve them.
+
+## What an approval means
+
+Every job runs in its own sandbox, which starts with every site closed.
+
+1. The page shows the plan: the sites it opens, the personal details it may use, and the mails it will trash.
+2. Your approval counts for exactly that plan. If the plan changes, the approval no longer fits.
+3. The gate writes an OpenShell policy from the plan. `openshell-prover` compares the policy that is live in the sandbox with the plan, before the agent starts.
+4. A guard, built as OpenShell middleware, reads each request to an open site. A request with a personal detail that you did not approve is refused.
+5. When the job ends, the site is closed and the sandbox is deleted. The page lists what OpenShell allowed and blocked.
+
+The agent gets two tools: the browser inside the sandbox, and the report that ends its job. It has no shell and can't approve anything. It writes `{{email}}` where a form needs your address, and the real value is filled in on the way, so the model never sees it.
+
+Gmail opens for reading and for trashing the named mails. Sending is closed.
+
+## Set it up
+
+You need Linux with systemd, or Ubuntu in WSL 2, and:
+
+- Node 24 and Docker
+- OpenShell 0.1.12: `curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh | OPENSHELL_VERSION=v0.1.12 sh` (0.1.13 and 0.1.14 came without the Linux packages)
+- OpenClaw 2026.12.18 or newer: `npm install -g openclaw`, then `openclaw onboard` with Anthropic as the model provider, by API key or by a Claude Code login
+
+For Gmail, make your own Google client once, so that your mail passes through nobody else's app:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the Gmail API.
+2. Set up the consent screen as "External", and add your own address as a test user.
+3. Create an OAuth client of the type "Desktop app" and download its JSON file.
+
+Then:
+
+```sh
+npm ci --ignore-scripts
+npm run setup -- --google path/to/client.json
+openclaw gateway run
+```
+
+Setup builds the plugin and the sandbox image, starts the guard as a service of your user, adds the plugin to OpenClaw, and opens the Google sign-in. The Google tokens go to OpenShell and to nowhere else. Open the OpenClaw page and choose DeClawter.
+
+Without `--google`, everything except the two mail searches works.
+
+## What it does not promise
+
+- The guard finds your details in the forms that sites use: in fields, split over fields, encoded, and hashed. It can't find every disguise that someone could invent.
+- OpenShell does not show middleware the `Cookie` and `Authorization` headers, so the guard can't check those two.
+- A site that refuses automated visitors is never tricked. The job then becomes a step for you.
+- An unsubscribe link can hold your address or a token of the sender. Such links are saved in DeClawter's database on your computer.
+- It reads English mail best.
+
+## Work on it
+
+`npm run check` runs every check. `npm run live` tests against the real OpenShell on your computer. [AGENTS.md](AGENTS.md) holds the facts that an agent needs.
