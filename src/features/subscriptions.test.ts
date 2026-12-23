@@ -336,9 +336,11 @@ test("a week counts 52 times, and an unknown rhythm has no yearly cost", async (
   const body = "Thank you for your payment. Lamps Plus, weekly plan.\nCharged on December 3, 2026: $14.99";
   const week = only((await scan([mail("example.com", { body })], () => [{ period: "week" }])).found);
   assert.equal(week.facts.yearly, 779.48);
-  const other = only((await scan([mail("example.com")], () => [{ period: "other" }])).found);
-  assert.equal(other.title, "$14.99, last charged December 3");
-  assert.equal("yearly" in other.facts, false);
+  for (const period of ["other", null]) {
+    const other = only((await scan([mail("example.com")], () => [{ period }])).found);
+    assert.equal(other.title, "$14.99, last charged December 3");
+    assert.equal("yearly" in other.facts, false);
+  }
 });
 
 test("a trial is listed with and without a price", async () => {

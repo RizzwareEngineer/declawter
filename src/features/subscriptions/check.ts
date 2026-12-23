@@ -68,7 +68,7 @@ export const check = (
       isCharged,
       messages,
       place: placeFor(sender, messages, logins, test),
-      period: price && said.period !== "other" ? provenPeriod(messages, price) : "other",
+      period: price && said.period && said.period !== "other" ? provenPeriod(messages, price) : "other",
       price,
       priceBefore: price && provenRise(messages, said.priceBefore, price),
       lastCharge: provenDay(charges, said.lastCharge, chargeRange, true),

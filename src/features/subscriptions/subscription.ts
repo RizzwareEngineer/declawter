@@ -4,7 +4,7 @@ import { confirmsCancellation, saysStarted } from "./cancellation.ts";
 import { chargesOf, tellsOfCharge } from "./charges.ts";
 import type { Place } from "./place.ts";
 import { chargeRange, day, daysIn, inWords, type Price, startOfDay, wordsOf } from "./prices-and-dates.ts";
-import type { Service } from "./question.ts";
+import type { Period } from "./question.ts";
 import type { Sender } from "./senders.ts";
 import { stillAsks } from "./terms.ts";
 
@@ -18,7 +18,7 @@ export type Subscription = {
   isCharged: boolean;
   messages: Message[];
   place: Place;
-  period: Service["period"];
+  period: Period;
   price?: Price | undefined;
   priceBefore?: Price | undefined;
   lastCharge?: number | undefined;

@@ -11,7 +11,7 @@ import {
   trialRange,
   wordsOf,
 } from "./prices-and-dates.ts";
-import type { Service } from "./question.ts";
+import type { Period } from "./question.ts";
 
 const offered = whole(
   "save",
@@ -102,7 +102,7 @@ const rhythm = new RegExp(
   String.raw`(?:(?<!\b(?:days|hours|times) )\b(?:each|every|per) |\b(?=(?:one|1)[ -])|\/ ?)${howMany}(${unit})\b${besideRhythm}|\b(${adverb}|(?:month|year|week|quarter)(?= (?:plan|subscription|membership)))\b${besideRhythm}`,
   "gi",
 );
-const periodFrom = (count: string | undefined, name: string): Service["period"] => {
+const periodFrom = (count: string | undefined, name: string): Period => {
   const word = name.toLowerCase();
   if (/^(?:12|twelve)$/i.test(count ?? "") && word.startsWith("mo")) return "year";
   if (count && !/^(?:1|one)$/i.test(count)) return "other";
@@ -128,7 +128,7 @@ const periodsBeside = ({ words, prices }: Piece, price: Price) => {
   });
 };
 
-export const provenPeriod = (messages: Message[], price: Price): Service["period"] => {
+export const provenPeriod = (messages: Message[], price: Price): Period => {
   const pieces = messages.filter((message) => shows(wordsOf(message), price)).flatMap(piecesOf);
   const isAlone = ({ prices }: Piece) => prices.every((found) => isSame(found, price));
   const readings = [

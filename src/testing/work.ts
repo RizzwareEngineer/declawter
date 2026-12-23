@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { Parse } from "typebox/value";
 import { approvedDetail } from "../core/browser.ts";
 import type { Page, Work } from "../core/feature.ts";
 import type { Result } from "../core/state.ts";
@@ -76,7 +77,7 @@ export const testWork = ({
       if (lastPage === undefined) throw new Error("The browser shows no page");
       return { text: lastPage, links: [] };
     },
-    judge: async ({ data, instructions }) => judge?.(data, instructions) as never,
+    judge: async ({ data, instructions, schema }) => Parse(schema, judge?.(data, instructions)) as never,
     browse: async (task) => {
       browsed.push(task);
       return browse ?? { status: "done", summary: "The page confirmed it" };

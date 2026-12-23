@@ -1,11 +1,11 @@
 import type { Work } from "../../core/feature.ts";
 import type { Found, Plan } from "../../core/types.ts";
 import { inWords, startOfDay } from "./prices-and-dates.ts";
-import type { Service } from "./question.ts";
+import type { Period } from "./question.ts";
 import { fixedPageFor, isSurelyFrom } from "./senders.ts";
 import { type Cancellation, cancellationOf, isChargedAfter, type Subscription } from "./subscription.ts";
 
-const chargesIn: Record<Service["period"], number | undefined> = {
+const chargesIn: Record<Period, number | undefined> = {
   week: 52,
   month: 12,
   year: 1,
