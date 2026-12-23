@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { defineFeaturePlugin } from "openclaw/plugin-sdk/feature-plugin";
 import { app } from "../app.ts";
@@ -45,6 +46,7 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
       const details = () => readDetails(detailsFile);
 
       const start = (folder: string) => {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
         const state = openState(join(folder, "state.sqlite"));
         const pictures = createPictures(join(folder, "pictures"));
         const changed = () => events.emit("changed", {});
