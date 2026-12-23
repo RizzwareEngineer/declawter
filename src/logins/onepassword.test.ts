@@ -219,6 +219,35 @@ test("a login is gone after work that throws, and a failed removal is told next 
   );
 });
 
+test("a failed removal of a login is tried twice more", async () => {
+  for (const [failures, isGone] of [
+    [2, true],
+    [3, false],
+  ] as const) {
+    const busy = { code: 1, stdout: "", stderr: "busy" };
+    const world = setUp({
+      answer: (command, count) =>
+        command === "openshell provider delete" && count <= failures ? busy : undefined,
+    });
+    const login = await loginOf(world);
+    const lent = world.lend(login, async () => "done");
+    if (isGone) assert.equal(await lent, "done");
+    else await assert.rejects(lent, /could not be removed from OpenShell/);
+    assert.equal(world.providers.length, isGone ? 0 : 1);
+    assert.equal(world.count("openshell provider delete"), 3);
+  }
+});
+
+test("a login that a crash left is also tried twice more", async () => {
+  const world = setUp({
+    providers: [{ name: `login-${"a".repeat(24)}`, type: profile }],
+    answer: (command, count) =>
+      command === "openshell provider delete" && count <= 2 ? { code: 1, stdout: "", stderr: "" } : undefined,
+  });
+  await world.removeLeftOvers();
+  assert.deepEqual(world.providers, []);
+});
+
 test("a login that OpenShell took although it reported a failure is removed", async () => {
   const world: ReturnType<typeof setUp> = setUp({
     answer: (command) => {

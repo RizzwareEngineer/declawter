@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Type } from "typebox";
 import { ProgramFailure } from "../openshell/shell.ts";
-import { testMachine } from "../testing/machine.ts";
+import { logLine, testMachine } from "../testing/machine.ts";
+import { readyForPassword } from "./browser.ts";
 import { type AskAgent, createEngine, type EngineParts } from "./engine.ts";
 import type { Feature, Report } from "./feature.ts";
 import { planHash } from "./plan.ts";
@@ -443,10 +444,7 @@ test("a feature can read the page on which the agent stopped, without opening an
   const id = approve();
   await engine.idle();
   assert.equal(state.job(id).summary, "You have no plan");
-  assert.equal(
-    machine.execs.some(({ argv }) => argv.includes("goto")),
-    false,
-  );
+  assert.equal(machine.execs.filter(({ argv }) => argv.includes("goto")).length, 1);
 });
 
 test("the agent gets the approved plan in quotation marks and hears that names are data", async () => {
@@ -498,7 +496,12 @@ test("the agent signs in without the password, and nobody but the page gets the 
   const pages: string[] = [];
   const { engine, state, machine, approve } = setUp({
     plan: signIn,
-    machine: { exec: ({ argv }) => (argv[0] === "printenv" ? placeholder : "Hello lamp.reader") },
+    machine: {
+      exec: ({ argv }) => {
+        if (argv[0] === "printenv") return placeholder;
+        return argv.includes("eval") ? '"password"\n' : `Hello lamp.reader ${placeholder}`;
+      },
+    },
     agent: async (running, sessionKey, message) => {
       pages.push(message);
       for (const text of ["{{username}}", "{{password}}"]) {
@@ -510,17 +513,14 @@ test("the agent signs in without the password, and nobody but the page gets the 
   });
   const id = approve();
   await engine.idle();
-  const typed = machine.execs.map(({ argv }) => argv.slice(4)).filter(([, field]) => field !== undefined);
   assert.deepEqual(
-    typed.filter(([command]) => command === "fill" || command === "eval"),
-    [
-      ["fill", "e7", "lamp.reader"],
-      ["eval", "(field) => field.removeAttribute('maxlength')", "e7"],
-      ["fill", "e7", placeholder],
-    ],
+    machine.execs
+      .map(({ argv }) => argv.slice(4))
+      .filter((words) => words.includes("fill") || words.includes("eval")),
+    [["fill", "e7", "lamp.reader"], readyForPassword("e7"), ["fill", "e7", placeholder]],
   );
   assert.equal(state.job(id).summary, "{{username}} is out");
-  assert.deepEqual(pages.slice(1), ["Hello {{username}}", "Hello {{username}}"]);
+  assert.deepEqual(pages.slice(1), Array(2).fill("Hello {{username}} {{password}}"));
   assert.doesNotMatch(pages[0] ?? "", /lamp\.reader|openshell/);
 });
 
@@ -659,4 +659,397 @@ test("the words of a failed program go to the log and not to the page", async ()
   await engine.idle();
   assert.equal(state.job(id).summary, "Something on this computer failed. The log of OpenClaw says what");
   assert.match(problems.join(), /exit 7/);
+});
+
+const finished = async (setup: ReturnType<typeof setUp>) => {
+  const id = setup.approve();
+  await setup.engine.idle();
+  return setup.state.job(id);
+};
+const doneReport: Report = { outcome: "done", summary: "You are out" };
+
+test("the password goes into no field that is not a password field, and nothing is typed", async () => {
+  const failed = { code: 1, stdout: "", stderr: "### Error\nRef e2 not found in the current page snapshot" };
+  for (const type of ['"text"', "false", "", '"password" ', failed]) {
+    const isPassword = type === '"password" ';
+    const setup = setUp({
+      plan: signIn,
+      machine: {
+        exec: ({ argv }) => {
+          if (argv[0] === "printenv") return "openshell:resolve:env:v1_DECLAWTER_PASSWORD";
+          return argv.includes("eval") ? type : "No account named x";
+        },
+      },
+      agent: async (engine, sessionKey) => {
+        const typed = engine.useBrowser(sessionKey, {
+          command: "fill",
+          target: "e2",
+          text: "{{ Password }}",
+        });
+        if (isPassword) await typed;
+        else await assert.rejects(typed, /no password field.*report "needs-person"/s);
+        engine.takeReport(sessionKey, doneReport);
+      },
+      logins: lending((_login, use) => use("lamp.reader")),
+    });
+    assert.equal((await finished(setup)).status, "done");
+    assert.equal(
+      setup.machine.execs.some(({ argv }) => argv.includes("fill")),
+      isPassword,
+      JSON.stringify(type),
+    );
+  }
+});
+
+test("the start page is open before the agent starts, and its link stays unknown to the agent", async () => {
+  for (const address of ["marisol@example.com", "marisol%40example.com"]) {
+    const start = `https://www.example.com/leave?e=${address}`;
+    const seen: string[] = [];
+    const setup = setUp({
+      plan: { ...leave, title: "Leave the shop for marisol@example.com" },
+      feature: {
+        remove: (work) => work.browse({ goal: 'Unsubscribe "marisol@example.com"', start }),
+      },
+      machine: { exec: ({ argv }) => (argv.includes("snapshot") ? `- Page URL: ${start}\n- text: Bye` : "") },
+      agent: async (engine, sessionKey, message) => {
+        assert.deepEqual(setup.machine.execs.at(-1)?.argv.slice(4), ["goto", start]);
+        seen.push(message);
+        for (const target of ["{{start}}", "{{ Start }}"])
+          seen.push(await engine.useBrowser(sessionKey, { command: "goto", target }));
+        assert.deepEqual(setup.machine.execs.at(-2)?.argv.slice(4), ["goto", start]);
+        for (const command of [
+          { command: "goto", target: "{{start}}&x=1" },
+          { command: "fill", target: "e1", text: "{{start}}" },
+        ] as const)
+          await assert.rejects(engine.useBrowser(sessionKey, command), /Only web|no personal detail/);
+        engine.takeReport(sessionKey, doneReport);
+      },
+    });
+    assert.equal((await finished(setup)).status, "done");
+    assert.match(seen[0] ?? "", /start page is open\..*goto.*\{\{start\}\}/);
+    assert.match(seen[0] ?? "", /Goal: Unsubscribe "\{\{email\}\}"/);
+    assert.doesNotMatch(seen.join(), /marisol|leave\?e=/);
+    assert.deepEqual(seen.slice(1), Array(2).fill("- Page URL: {{start}}\n- text: Bye"));
+  }
+});
+
+test("a start page that does not open ends the job, and no agent runs", async () => {
+  const setup = setUp({
+    machine: {
+      exec: ({ argv }) => (argv.includes("goto") ? { code: 1, stdout: "", stderr: "### Error" } : ""),
+    },
+    agent: async () => assert.fail("must not run"),
+  });
+  const { status, summary } = await finished(setup);
+  assert.deepEqual([status, summary], ["failed", "www.example.com did not open"]);
+});
+
+test("a stop while the start page opens starts no agent", async () => {
+  const opening = Promise.withResolvers<void>();
+  const opened = Promise.withResolvers<string>();
+  let asked = 0;
+  const setup = setUp({
+    machine: {
+      exec: ({ argv }) => {
+        if (!argv.includes("goto")) return "";
+        opening.resolve();
+        return opened.promise;
+      },
+    },
+    agent: async () => {
+      asked += 1;
+    },
+  });
+  const id = setup.approve();
+  await opening.promise;
+  const stopped = setup.engine.stop();
+  opened.resolve("");
+  await stopped;
+  await new Promise((settle) => setTimeout(settle, 20));
+  assert.equal(asked, 0);
+  assert.equal(setup.state.job(id).summary, "DeClawter stopped before this was finished");
+  assert.equal(setup.machine.sandboxes.size, 0);
+});
+
+test("an error is covered before it is cut, wherever the cut falls", async () => {
+  for (const length of [40, 582, 590, 1480, 1490]) {
+    const failed = { code: 1, stdout: "", stderr: `### Error marisol@example.com ${"y".repeat(length)}` };
+    const answers: string[] = [];
+    const setup = setUp({
+      machine: {
+        exec: ({ argv }) => (argv.includes("click") || argv.includes("snapshot") ? failed : ""),
+      },
+      agent: async (engine, sessionKey) => {
+        for (const command of ["click", "snapshot"] as const)
+          answers.push(await engine.useBrowser(sessionKey, { command, target: "e1" }));
+      },
+    });
+    await finished(setup);
+    assert.equal(answers.length, 2);
+    for (const answer of answers) {
+      assert.match(answer, /y{40}/);
+      assert.doesNotMatch(answer, /marisol|example\.com/, String(length));
+    }
+  }
+});
+
+test("details that can't be read end every job, and the waiting one gets its place", async () => {
+  let works = true;
+  let running = 0;
+  const go = Promise.withResolvers<void>();
+  const problems: string[] = [];
+  const setup = setUp({
+    details: () => {
+      if (!works) throw new Error("The details file is not JSON");
+      return details;
+    },
+    feature: {
+      remove: async () => {
+        running += 1;
+        if (running === 3) go.resolve();
+        await go.promise;
+        works = false;
+        return { status: "done", summary: "marisol@example.com is out" };
+      },
+    },
+    onProblem: (problem) => problems.push(String(problem)),
+  });
+  const { state, engine } = setup;
+  const item = { company: "Shop", title: "", facts: {}, plan: leave, seenAt: 1 };
+  state.record(
+    "inbox",
+    ["a", "b", "c", "d"].map((key) => ({ ...item, key })),
+  );
+  for (const { id } of state.findings()) state.approve(id, planHash(leave));
+  engine.tick();
+  await engine.idle();
+  for (const { status, summary, proof } of state.jobs()) {
+    assert.equal(status, "failed");
+    assert.match(summary, /^Your saved details could not be read/);
+    assert.deepEqual([proof.closed, proof.partRecord], [true, undefined]);
+  }
+  assert.equal(state.jobs().length, 4);
+  assert.match(problems.join(), /not JSON/);
+  works = true;
+  state.record("inbox", [{ ...item, key: "e" }]);
+  const next = state.findings().find(({ id }) => !state.jobs().some(({ findingId }) => findingId === id));
+  assert.ok(next);
+  const { id } = state.approve(next.id, planHash(leave));
+  engine.tick();
+  await new Promise((settle) => setTimeout(settle, 20));
+  assert.notEqual(state.job(id).status, "waiting");
+});
+
+test("a start tries each left sandbox by itself, closes what it can't delete, and always goes on", async () => {
+  const problems: string[] = [];
+  const [stuck, open, gone] = ["dcjob-aaaaaaaaaaaa", "dcjob-bbbbbbbbbbbb", "dcjob-cccccccccccc"] as const;
+  let loginsCleaned = 0;
+  const { engine, state, machine } = setUp({
+    machine: {
+      sandboxes: [stuck, open, gone, "dc-of-someone", "dcother"],
+      fails: (command, argv) =>
+        command === "openshell sandbox delete" && [stuck, open].some((name) => argv.includes(name)),
+      closes: (sandbox) => {
+        if (sandbox === stuck) throw new Error("It did not close");
+      },
+    },
+    logins: lending(
+      (_login, use) => use("lamp.reader"),
+      async () => {
+        loginsCleaned += 1;
+      },
+    ),
+    onProblem: (problem) => problems.push(String(problem)),
+  });
+  state.approveScan("inbox", search, planHash(search));
+  await engine.start();
+  await engine.idle();
+  assert.deepEqual([...machine.sandboxes], [stuck, open, "dc-of-someone", "dcother"]);
+  assert.ok(machine.closed.includes(open));
+  assert.equal(loginsCleaned, 1);
+  assert.equal(state.jobs()[0]?.status, "done");
+  assert.equal(problems.filter((problem) => /sandbox delete failed/.test(problem)).length, 2);
+  assert.equal(problems.filter((problem) => /did not close/.test(problem)).length, 1);
+});
+
+test("a start goes on when the list of sandboxes can't be read", async () => {
+  const problems: unknown[] = [];
+  const { engine, state } = setUp({
+    machine: { fails: (command) => command === "openshell sandbox list" },
+    onProblem: (problem) => problems.push(problem),
+  });
+  state.approveScan("inbox", search, planHash(search));
+  await engine.start();
+  await engine.idle();
+  assert.equal(state.jobs()[0]?.status, "done");
+  assert.equal(problems.length, 1);
+});
+
+test("a job closes its sites first, then reads the log, then deletes the sandbox", async () => {
+  const setup = setUp({ agent: reports(doneReport) });
+  await finished(setup);
+  assert.deepEqual(setup.machine.events, [
+    "openshell sandbox create",
+    "gate close",
+    "docker ps",
+    "docker logs",
+    "openshell sandbox delete",
+  ]);
+});
+
+test("a job whose time ends while the log is read keeps its result and is closed already", async () => {
+  const setup = setUp({
+    longestJob: 60,
+    machine: {
+      log: async () => {
+        assert.equal(setup.machine.closed.length, 1);
+        await new Promise((settle) => setTimeout(settle, 120));
+        return logLine("ads.example.org", "Denied");
+      },
+    },
+    agent: reports(doneReport),
+  });
+  const { id, status, proof } = await finished(setup);
+  assert.deepEqual([status, proof.closed, proof.partRecord], ["done", true, undefined]);
+  assert.equal(setup.state.activity(id).length, 1);
+});
+
+test("a stopped job closes although the log is slow, also when it was reading the log itself", async () => {
+  let reads = 0;
+  const setup = setUp({
+    longestJob: 60,
+    machine: {
+      log: async () => {
+        reads += 1;
+        if (reads === 1) await new Promise((settle) => setTimeout(settle, 200));
+        else assert.equal(setup.machine.closed.length, 1);
+        return logLine("sso.example.net", "Denied");
+      },
+    },
+    agent: reports({ outcome: "needs-site", summary: "Elsewhere", site: "sso.example.net" }),
+  });
+  const { summary, proof } = await finished(setup);
+  assert.deepEqual([summary, proof.closed], ["It took too long and was stopped", true]);
+});
+
+test("the record keeps the lines that can be read, and the proof says when a part is missing", async () => {
+  const good = logLine("ads.example.org", "Denied");
+  const cases: [string, string, number][] = [
+    ["a cut line", `${good}\n${good.slice(0, 70)}`, 1],
+    ["an unknown action", `${good}\n${logLine("www.example.com", "Dropped", 4002)}`, 1],
+    ["no events", "", 0],
+  ];
+  for (const [what, log, kept] of cases) {
+    const problems: unknown[] = [];
+    const setup = setUp({
+      machine: { log: () => log },
+      agent: reports(doneReport),
+      onProblem: (problem) => problems.push(problem),
+    });
+    const { id, status, proof } = await finished(setup);
+    assert.deepEqual([status, proof.partRecord], ["done", true], what);
+    assert.equal(setup.state.activity(id).length, kept, what);
+    assert.equal(problems.length, 1, what);
+  }
+  const setup = setUp({
+    machine: { fails: (command) => command === "docker logs" },
+    agent: reports(doneReport),
+  });
+  assert.equal((await finished(setup)).proof.partRecord, true);
+});
+
+test("a failed closing is tried twice more, and a deleted sandbox needs no warning", async () => {
+  for (const failures of [2, 9]) {
+    let tries = 0;
+    const setup = setUp({
+      machine: {
+        closes: () => {
+          tries += 1;
+          if (tries <= failures) throw new Error("no answer");
+        },
+      },
+      agent: reports(doneReport),
+    });
+    const { summary, proof } = await finished(setup);
+    assert.equal(tries, 3);
+    assert.deepEqual([summary, proof.closed], ["You are out", true]);
+  }
+});
+
+test("a site that can't open is not offered, and the result says why", async () => {
+  const cases = [
+    ["www.example.com", "An approval opens each site once"],
+    ["10.0.0.5", "10.0.0.5 is not a public site name"],
+    ["printer.lan", "printer.lan is not a public site name"],
+    ["sso.example.net:8443", "sso.example.net:8443 is not a public site name"],
+  ] as const;
+  for (const [site, reason] of cases) {
+    const setup = setUp({
+      machine: { blocked: [site] },
+      agent: reports({ outcome: "needs-site", summary: "Elsewhere", site }),
+    });
+    const { status, summary } = await finished(setup);
+    assert.deepEqual([status, summary], ["failed", `It also needs ${site}. ${reason}`]);
+    assert.deepEqual(setup.state.findings()[0]?.plan, leave);
+  }
+});
+
+test("a site that was allowed is not offered as if it was blocked", async () => {
+  const setup = setUp({
+    machine: { log: () => logLine("sso.example.net", "Allowed", 4002) },
+    agent: reports({ outcome: "needs-site", summary: "Elsewhere", site: "sso.example.net" }),
+  });
+  const { id, summary } = await finished(setup);
+  assert.equal(summary, "Elsewhere");
+  assert.equal(setup.state.activity(id)[0]?.verdict, "allowed");
+  assert.deepEqual(setup.state.findings()[0]?.plan, leave);
+});
+
+test("the reason of a step holds no detail", async () => {
+  const setup = setUp({
+    agent: reports({ outcome: "needs-person", summary: "x", reason: "Tell marisol@example.com" }),
+  });
+  await finished(setup);
+  assert.equal(setup.state.steps()[0]?.reason, "Tell {{email}}");
+});
+
+test("a stop while the sandbox is made opens nothing", async () => {
+  const setup = setUp({
+    machine: {
+      fails: (command) => {
+        if (command === "openshell sandbox create") void setup.engine.stop();
+        return false;
+      },
+    },
+  });
+  const { summary } = await finished(setup);
+  assert.equal(summary, "DeClawter stopped before this was finished");
+  assert.deepEqual(setup.machine.opened, []);
+  assert.equal(setup.machine.sandboxes.size, 0);
+});
+
+test("a site that is only read also needs the saved details first", async () => {
+  const { engine, state, machine } = setUp({ details: () => ({}) });
+  state.approveScan("inbox", search, planHash(search));
+  const { id } = engine.startScan("inbox");
+  await engine.idle();
+  assert.match(state.job(id).summary, /Fill in your details first/);
+  assert.deepEqual(machine.opened, []);
+});
+
+test("the browser is out of reach when the agent has ended without a report", async () => {
+  let key = "";
+  const setup = setUp({
+    agent: async (_engine, sessionKey) => {
+      key = sessionKey;
+    },
+    feature: {
+      remove: async (work) => {
+        const result = await work.browse({ goal: "Leave", start: "https://www.example.com/" });
+        await assert.rejects(setup.engine.useBrowser(key, { command: "snapshot" }), /No job is running/);
+        return result;
+      },
+    },
+  });
+  assert.equal((await finished(setup)).summary, "The agent stopped without a result");
 });

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { createServer, get } from "node:http";
+import { type AddressInfo, connect } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mailScope, readClient, signIn } from "./google.ts";
@@ -35,6 +35,21 @@ const start = (places: { signIn: string; token: string }, timeoutMs?: number) =>
   return { shown: shown.then((address) => new URL(address)), token };
 };
 
+const reach = (host: string, port: string) =>
+  new Promise<void>((settle, fail) => {
+    const socket = connect({ host, port: Number(port), timeout: 1000 });
+    const end = (how: () => void) => () => {
+      socket.destroy();
+      how();
+    };
+    socket.on("connect", end(settle));
+    for (const event of ["error", "timeout"])
+      socket.on(
+        event,
+        end(() => fail(new Error("closed"))),
+      );
+  });
+
 const comeBack = (address: URL, answer: Record<string, string>) => {
   const back = new URL(address.searchParams.get("redirect_uri") ?? "");
   back.search = new URLSearchParams({ state: address.searchParams.get("state") ?? "", ...answer }).toString();
@@ -66,6 +81,40 @@ test("an answer that this sign-in did not ask for is ignored", async (t) => {
   assert.equal(asked.length, 0);
   await comeBack(address, { code: "one-time" });
   assert.equal(await token, "lasting");
+});
+
+test("a broken request does not end the sign-in", async (t) => {
+  const { places } = await google(t, { body: { refresh_token: "lasting", scope: mailScope } });
+  const { shown, token } = start(places, 3000);
+  const address = await shown;
+  const { port } = new URL(address.searchParams.get("redirect_uri") ?? "");
+  const status = await new Promise((settle, fail) => {
+    get({ host: "127.0.0.1", port, path: "//" }, (answer) => settle(answer.resume().statusCode)).on(
+      "error",
+      fail,
+    );
+  });
+  assert.equal(status, 404);
+  await comeBack(address, { code: "one-time" });
+  assert.equal(await token, "lasting");
+});
+
+test("the sign-in listens for this computer alone", async (t) => {
+  const { places } = await google(t, { body: { refresh_token: "lasting", scope: mailScope } });
+  const { shown, token } = start(places, 3000);
+  const address = await shown;
+  const { port } = new URL(address.searchParams.get("redirect_uri") ?? "");
+  const others = Object.values(networkInterfaces()).flatMap((all) =>
+    (all ?? []).filter(({ family, internal }) => family === "IPv4" && !internal),
+  );
+  const hosts = [...(process.platform === "linux" ? ["127.0.0.2"] : []), ...others.map((own) => own.address)];
+  const answers = await Promise.allSettled(hosts.map((host) => reach(host, port)));
+  await comeBack(address, { code: "one-time" });
+  await token;
+  assert.deepEqual(
+    hosts.filter((_host, index) => answers[index]?.status === "fulfilled"),
+    [],
+  );
 });
 
 test("a refusal, a missing permission and a failed exchange give no token and no secret", async (t) => {

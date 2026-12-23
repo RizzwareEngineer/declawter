@@ -54,11 +54,10 @@ const problems: unknown[] = [];
 const pictures: Buffer[] = [];
 const details = () => readDetails(join(process.env.LIVE_HOME ?? homedir(), ".declawter", "details.json"));
 
-const askAgent: AskAgent = async ({ sessionKey, message }) => {
-  const start = /Start at: (\S+)/.exec(message)?.[1] ?? "";
+const askAgent: AskAgent = async ({ sessionKey }) => {
   const use = (command: Parameters<typeof engine.useBrowser>[1]) => engine.useBrowser(sessionKey, command);
   const ref = (page: string, sign: RegExp) => /\[ref=(\w+)\]/.exec(sign.exec(page)?.[0] ?? "")?.[1] ?? "";
-  const page = await use({ command: "goto", target: start });
+  const page = await use({ command: "goto", target: "{{start}}" });
   await use({ command: "fill", target: ref(page, /textbox.*/), text: "{{email}}" });
   await use({ command: "click", target: ref(page, /radio "Send me nothing".*/) });
   const end = await use({ command: "click", target: ref(page, /button.*/) });

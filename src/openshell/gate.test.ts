@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { closedPolicy, fakeOpenShell } from "./fake.ts";
 import { createGate } from "./gate.ts";
@@ -298,4 +298,30 @@ test("no policy file is left on the disk", async () => {
     files.filter((file) => existsSync(file)),
     [],
   );
+});
+
+test("a policy file is for this user alone while it lies on the disk", async () => {
+  const shell = fakeOpenShell();
+  const modes: number[] = [];
+  const run: typeof shell.run = (argv) => {
+    for (const file of argv.filter((word) => word.endsWith(".json"))) modes.push(statSync(file).mode & 0o777);
+    return shell.run(argv);
+  };
+  await createGate(run).open("job-1", shop);
+  assert.equal(modes.length, 3);
+  if (process.platform !== "win32") assert.deepEqual([...new Set(modes)], [0o600]);
+});
+
+test("a sandbox starts with every site closed, and its folder rules hold or it does not start", () => {
+  const closed = JSON.parse(readFileSync(new URL("../../sandbox/closed.json", import.meta.url), "utf8"));
+  assert.deepEqual(closed, {
+    version: 1,
+    filesystem_policy: {
+      include_workdir: false,
+      read_only: ["/usr", "/lib", "/lib64", "/bin", "/etc", "/opt", "/proc", "/dev/urandom"],
+      read_write: ["/sandbox", "/agent", "/tmp", "/dev/null", "/dev/shm"],
+    },
+    landlock: { compatibility: "hard_requirement" },
+    network_policies: {},
+  });
 });

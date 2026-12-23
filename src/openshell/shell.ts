@@ -38,14 +38,29 @@ export const shell: Shell = ([program = "", ...args], { input = "", timeoutMs = 
     child.stdin.end(input);
   });
 
-export class ProgramFailure extends Error {}
+export class ProgramFailure extends Error {
+  readonly output: string;
+  constructor(message: string, output = message) {
+    super(message);
+    this.output = output;
+  }
+}
 
 export const succeed = async (run: Shell, argv: string[], options?: Parameters<Shell>[1]) => {
   const answer = await run(argv, options);
   if (answer.code !== 0) {
-    throw new ProgramFailure(
-      `${argv.slice(0, 3).join(" ")} failed: ${(answer.stderr || answer.stdout).trim().slice(-600)}`,
-    );
+    const output = (answer.stderr || answer.stdout).trim();
+    const words = `${argv.slice(0, 3).join(" ")} failed: `;
+    throw new ProgramFailure(`${words}${output.slice(-600)}`, `${words}${output}`);
   }
   return answer.stdout;
+};
+
+export const inTries = async <T>(work: () => Promise<T>, tries = 3): Promise<T> => {
+  try {
+    return await work();
+  } catch (problem) {
+    if (tries <= 1) throw problem;
+    return inTries(work, tries - 1);
+  }
 };

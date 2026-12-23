@@ -72,7 +72,7 @@ const askAgent: AskAgent = async ({ sessionKey, message }) => {
     return page;
   };
   const ref = (page: string, sign: RegExp) => /\[ref=(\w+)\]/.exec(sign.exec(page)?.[0] ?? "")?.[1] ?? "";
-  const first = await use({ command: "goto", target: `http://${site}/sign-in` });
+  const first = await use({ command: "goto", target: "{{start}}" });
   await use({ command: "fill", target: ref(first, /textbox "User name".*/), text: "{{username}}" });
   await use({ command: "fill", target: ref(first, /textbox "Password".*/), text: "{{password}}" });
   const inside = await use({ command: "click", target: ref(first, /button "Sign in".*/) });

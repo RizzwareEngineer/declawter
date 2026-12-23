@@ -68,10 +68,10 @@ export const signIn = ({ client, show, places = google, timeoutMs = 15 * 60_000 
   const state = randomBytes(16).toString("hex");
   return new Promise<string>((settle, fail) => {
     const server = createServer(async (request, answer) => {
-      const url = new URL(request.url ?? "", redirect());
-      const code = url.searchParams.get("code");
-      const refused = url.searchParams.get("error");
-      if (url.pathname !== "/" || url.searchParams.get("state") !== state || !(code || refused)) {
+      const url = URL.parse(request.url ?? "", redirect());
+      const code = url?.searchParams.get("code");
+      const refused = url?.searchParams.get("error");
+      if (url?.pathname !== "/" || url.searchParams.get("state") !== state || !(code || refused)) {
         answer.writeHead(404).end();
         return;
       }

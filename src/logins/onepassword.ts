@@ -6,7 +6,7 @@ import { Parse } from "typebox/value";
 import { canOpen } from "../core/sites.ts";
 import type { Login } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
-import type { Shell } from "../openshell/shell.ts";
+import { inTries, type Shell } from "../openshell/shell.ts";
 
 const Item = Type.Object({
   id: Type.String({ pattern: "^[A-Za-z0-9]+$" }),
@@ -146,13 +146,15 @@ export const createLogins = ({ run, tokenFile, vault, test }: Parts) => {
   const remove = (name: string, problem: string) =>
     quietly(["openshell", "provider", "delete", name], problem);
 
-  const takeBack = async ({ name, site }: Login) => {
+  const takeBack = ({ name, site }: Login) => {
     const problem = `The login for ${site} could not be removed from OpenShell`;
-    try {
-      await remove(name, problem);
-    } catch (failure) {
-      if (await find(name, problem)) throw failure;
-    }
+    return inTries(async () => {
+      try {
+        await remove(name, problem);
+      } catch (failure) {
+        if (await find(name, problem)) throw failure;
+      }
+    });
   };
 
   const addProfile = async (problem: string) => {
@@ -218,7 +220,7 @@ export const createLogins = ({ run, tokenFile, vault, test }: Parts) => {
       const { providers: known, next_page_token: next } = await providers(problem);
       const left = known.filter(({ name, type }) => type === profile && madeHere.test(name));
       for (const { name } of left) {
-        if (!turns.has(name)) await remove(name, problem).catch(() => (failed = true));
+        if (!turns.has(name)) await inTries(() => remove(name, problem)).catch(() => (failed = true));
       }
       if (failed || (next && left.every(({ name }) => turns.has(name)))) throw new Error(problem);
       more = next !== "";

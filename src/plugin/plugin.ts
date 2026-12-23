@@ -18,7 +18,7 @@ import type { TestPlaces } from "../openshell/policy.ts";
 import { shell } from "../openshell/shell.ts";
 import { createModel } from "./agent.ts";
 import { contract } from "./contract.ts";
-import { createPictures, photoFrom, saveDetails } from "./files.ts";
+import { createPictures, photoFrom, recoverDetails, saveDetails } from "./files.ts";
 import { pageFrom } from "./limits.ts";
 import { partOf } from "./split.ts";
 import { createViews } from "./views.ts";
@@ -60,6 +60,14 @@ export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test
       ];
       const judge = createJudge(model.complete);
       const details = () => readDetails(detailsFile);
+      const shownDetails = () => {
+        try {
+          return details();
+        } catch (problem) {
+          logProblem(problem);
+          return {};
+        }
+      };
 
       const start = (folder: string) => {
         mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -82,7 +90,7 @@ export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test
           onProblem: logProblem,
           ...(test ? { test } : {}),
         });
-        const views = createViews({ state, features, details, hasPicture: pictures.has });
+        const views = createViews({ state, features, details: shownDetails, hasPicture: pictures.has });
         return { state, pictures, engine, changed, views };
       };
 
@@ -166,7 +174,7 @@ export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test
           return {};
         },
         "save-details": ({ details: more }) => {
-          saveDetails(detailsFile, details(), more);
+          saveDetails(detailsFile, recoverDetails(detailsFile), more);
           now().changed();
           return {};
         },

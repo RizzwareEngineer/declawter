@@ -3,14 +3,16 @@ import type { Opening } from "./types.ts";
 
 export const isWithin = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 
-export const canOpen = (access: Access, test?: TestPlaces) => {
+export const whyClosed = (access: Access, test?: TestPlaces) => {
   try {
     networkFor(access, test);
-    return true;
-  } catch {
-    return false;
+    return undefined;
+  } catch (problem) {
+    return problem instanceof Error ? problem.message : String(problem);
   }
 };
+
+export const canOpen = (access: Access, test?: TestPlaces) => whyClosed(access, test) === undefined;
 
 export const isOnApprovedSite = (link: string | undefined, openings: Opening[], test?: TestPlaces) => {
   const url = URL.parse(link ?? "");

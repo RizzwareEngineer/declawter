@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Details } from "../core/types.ts";
+import { readDetails } from "../guard/details.ts";
 import { prepare } from "../guard/rules.ts";
 
 const pngStart = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
@@ -42,6 +43,15 @@ const trimmed = (details: Details): Details =>
   Object.fromEntries(
     Object.entries(details).map(([name, values]) => [name, values.map((value) => value.trim())]),
   );
+
+export const recoverDetails = (file: string): Details => {
+  try {
+    if (existsSync(file)) chmodSync(file, 0o600);
+    return readDetails(file);
+  } catch {
+    return {};
+  }
+};
 
 export const saveDetails = (file: string, known: Details, more: Details) => {
   const details = { ...known, ...trimmed(more) };

@@ -189,6 +189,7 @@ test("a link is allowed as it is read, and one with a hidden step or a pattern i
 
 test("a message id is a short row of hex characters and nothing else", () => {
   const ids = ["18c1f0aa22b3c4d5/", "18c1f0aa.22b3c4", "18C1F0AA22B3C4D5", "1".repeat(33), "1234567"];
+  ids.push("*".repeat(16), "18c1f0aa*", "*18c1f0aa22b3c4d5");
   for (const id of ids) {
     assert.throws(() => networkFor(access({ type: "gmail-trash", messages: [id] })), /unexpected form/, id);
   }

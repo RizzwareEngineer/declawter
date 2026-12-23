@@ -145,7 +145,13 @@ test("an event is read whatever the length of its time, and one without a site i
   ]) {
     assert.equal(summary(`${time} OCSF-JSON ${body}\r`).length, 1, time);
   }
-  assert.throws(() => summary(line(0, { class_uid: 4001, action: "Denied" })), /without its site/);
+  const unread: string[] = [];
+  const nowhere = line(0, { class_uid: 4001, action: "Denied" });
+  assert.deepEqual(
+    parseLog(nowhere, (problem) => unread.push(problem.message)),
+    [],
+  );
+  assert.equal(unread.length, 1);
 });
 
 test("a very long address is cut", () => {
@@ -157,7 +163,39 @@ test("text that a program wrote is not read as an event, and a broken event is n
   const real = line(0, event(4002, "Allowed", "l7", { http_request: http("GET", "/") }));
   const forged = `x${line(1, event(4002, "Allowed", "l7", { http_request: http("GET", "/forged") }))}`;
   assert.equal(summary(real, forged).length, 1);
-  assert.throws(() => summary(real, `${real.slice(0, 60)}`));
+  for (const cut of [60, 40, 38, 33]) {
+    const unread: string[] = [];
+    const kept = parseLog([real.slice(0, cut), real].join("\n"), ({ message }) => unread.push(message));
+    assert.equal(kept.length, 1);
+    assert.deepEqual(unread, ["1 of 2 events of OpenShell could not be read"], String(cut));
+  }
+});
+
+test("only the known words count as allowed or blocked, and any other word is told", () => {
+  const get = { http_request: http("GET", "/") };
+  const words = ["Blocked", "Dropped", "Unknown", "allowed", ""];
+  const lines = words.map((word, index) => line(index, event(4002, word, "l7", get)));
+  const strange = [
+    line(6, event(4001, "Dropped", "opa", {})),
+    line(7, event(4002, "Allowed", "l7", { ...get, time: "soon" })),
+    `${new Date(start).toISOString()} OCSF-JSON null`,
+    `${new Date(start).toISOString()} OCSF-JSON {}`,
+  ];
+  const real = line(9, event(4002, "Allowed", "l7", get));
+  for (const odd of [...lines, ...strange]) {
+    const unread: Error[] = [];
+    const kept = parseLog([odd, real].join("\n"), (problem) => unread.push(problem));
+    assert.deepEqual(
+      kept.map(({ at, verdict }) => [at, verdict]),
+      [[start + 9, "allowed"]],
+      odd,
+    );
+    assert.equal(unread.length, 1, odd);
+  }
+  const quiet: Error[] = [];
+  const opened = line(1, { class_uid: 4001, dst_endpoint: site });
+  parseLog([opened, real].join("\n"), (problem) => quiet.push(problem));
+  assert.deepEqual(quiet, []);
 });
 
 test("a log without events is a problem, not an empty report", () => {

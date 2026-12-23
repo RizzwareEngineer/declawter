@@ -48,9 +48,17 @@ const approvedPart = (name: "first name" | "last name", plan: Plan, details: Det
   );
 };
 
+const braces = /\{\{([^{}]*)\}\}/g;
+const nameOf = (inner: string) => inner.trim().toLowerCase();
+
+export const isOnly = (name: string, text = "") => {
+  const [, inner] = /^\{\{([^{}]*)\}\}$/.exec(text) ?? [];
+  return inner !== undefined && nameOf(inner) === name;
+};
+
 export const fillIn = (text: string, plan: Plan, details: Details, signIn?: SignIn) =>
-  text.replace(/\{\{([^{}]*)\}\}/g, (_all, inner: string) => {
-    const name = inner.trim().toLowerCase();
+  text.replace(braces, (_all, inner: string) => {
+    const name = nameOf(inner);
     if (name === "username" || name === "password") {
       if (!signIn) throw new Error("This job has no approved login");
       return signIn[name];
@@ -110,13 +118,20 @@ const plain = (value: string | undefined, what: string) => {
   return value;
 };
 
-export const argumentsFor = (
-  { command, target, text }: Command,
-  plan: Plan,
-  details: Details,
-  signIn?: SignIn,
-) => {
+const refuseLoosePassword = ({ command, target = "", text = "" }: Command) => {
+  if (/openshell(?::|%3a)resolve/i.test(`${target} ${text}`)) {
+    throw new Error("Only {{password}} stands for a password. Never copy what a page shows in its place");
+  }
+  const asksForIt = [...text.matchAll(braces)].some(([, inner = ""]) => nameOf(inner) === "password");
+  if (asksForIt && !(command === "fill" && isOnly("password", text))) {
+    throw new Error("{{password}} works only with fill, alone, in a password field");
+  }
+};
+
+export const argumentsFor = (request: Command, plan: Plan, details: Details, signIn?: SignIn) => {
+  const { command, target, text } = request;
   if (!commands.includes(command)) throw new Error(`There is no command ${command}`);
+  refuseLoosePassword(request);
   const values: string[] = [];
   if (takesTarget.has(command)) values.push(plain(target, "target"));
   if (takesText.has(command)) values.push(fillIn(plain(text, "text"), plan, details, signIn));
@@ -134,11 +149,18 @@ export const readPage = `() => JSON.stringify({
   links: [...document.links].map((link) => ({ text: link.innerText.trim().slice(0, 200), url: link.href })),
 })`;
 
-export const withoutLimit = (target: string) => [
+export const readyForPassword = (target: string) => [
+  "--raw",
   "eval",
-  "(field) => field.removeAttribute('maxlength')",
+  "(field) => field.matches('input[type=password]') && (field.removeAttribute('maxlength'), field.type)",
   target,
 ];
+
+export const coverLinks = (page: string, start: string, password = "") => {
+  const links = [...new Set([start, new URL(start).href])].map(escaped).join("|");
+  const covered = page.replace(new RegExp(`(?:${links})(?![^\\s"'<>)\\]])`, "g"), "{{start}}");
+  return password ? covered.replaceAll(password, "{{password}}") : covered;
+};
 
 export const shorten = (page: string) =>
   page.length <= longestPage

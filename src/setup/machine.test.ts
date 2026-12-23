@@ -6,6 +6,7 @@ test("the gateway settings get the guard once and keep what stands there", () =>
   const fresh = withGuard(undefined);
   assert.match(fresh, /^\[openshell\]\nversion = 2\n/);
   assert.match(fresh, /name = "declawter-guard"\ngrpc_endpoint = "http:\/\/127\.0\.0\.1:50551"/);
+  assert.match(fresh, /^timeout = "5s"$/m);
   assert.equal(withGuard(fresh), fresh);
   const own = '[openshell]\nversion = 2\n\n[openshell.gateway]\nname = "mine"\n';
   const both = withGuard(own);
@@ -24,6 +25,7 @@ test("the browsing agent gets its two tools and nothing else, and other agents s
   assert.deepEqual(openclawSettings.agents.entries.declawter.tools, {
     allow: ["declawter_browser", "declawter_report"],
   });
+  assert.deepEqual(openclawSettings.agents.entries.declawter.sandbox, { mode: "off" });
   assert.deepEqual(Object.keys(openclawSettings), ["plugins", "agents"]);
   assert.deepEqual(Object.keys(openclawSettings.agents), ["entries"]);
 });

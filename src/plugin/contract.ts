@@ -223,7 +223,7 @@ export const contract = defineFeatureContract({
     },
     browser: {
       kind: "action",
-      description: `Use the browser of your task. Each answer shows the page with a [ref=e12] on each part. Commands: "goto" with target = an address; "click", "check", "uncheck" and "hover" with target = a ref such as e12; "fill" and "select" with target = a ref and text = the value; "press" with text = a key such as Enter; "find" with text = words to look for on the page; "snapshot", "go-back", "reload", "dialog-accept", "dialog-dismiss" and "tab-list" alone; "tab-select" with target = the number of a tab.`,
+      description: `Use the browser of your task. Each answer shows the page with a [ref=e12] on each part. Commands: "goto" with target = an address, or {{start}} for the start page; "click", "check", "uncheck" and "hover" with target = a ref such as e12; "fill" and "select" with target = a ref and text = the value; "press" with text = a key such as Enter; "find" with text = words to look for on the page; "snapshot", "go-back", "reload", "dialog-accept", "dialog-dismiss" and "tab-list" alone; "tab-select" with target = the number of a tab.`,
       input: Type.Object({
         command: oneOf(commands),
         target: maybe(Type.String({ maxLength: 2000 })),

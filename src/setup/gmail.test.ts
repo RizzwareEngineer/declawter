@@ -30,6 +30,13 @@ test("a new computer gets the profile, the provider and a token that renews itse
     "provider refresh configure",
     "provider refresh rotate",
   ]);
+  assert.deepEqual(calls.at(-2)?.argv, [
+    ...["openshell", "provider", "refresh", "configure", mailProvider],
+    ...["--credential-key", "DECLAWTER_GMAIL_TOKEN", "--strategy", "oauth2-refresh-token"],
+    ...["--material", "client_id=the-client"],
+    ...["--secret-material-env", "client_secret=DECLAWTER_CLIENT_SECRET"],
+    ...["--secret-material-env", "refresh_token=DECLAWTER_REFRESH_TOKEN"],
+  ]);
   assert.doesNotMatch(JSON.stringify(calls.map(({ argv }) => argv)), /the-client-secret|the-refresh-token/);
   assert.deepEqual(
     calls.flatMap(({ env }) => (env ? [Object.values(env).sort()] : [])),

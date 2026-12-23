@@ -13,7 +13,7 @@ type Event = {
   firewall_rule?: { type?: string };
 };
 
-const structured = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d) OCSF-JSON (.*)$/;
+const structured = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d) OCSF-(?:JSON )?(.*)$/;
 const connection = 4001;
 const request = 4002;
 const longestTarget = 300;
@@ -45,18 +45,22 @@ const place = (host: string, port: number | undefined, path = "") =>
   );
 
 const toEntry = (event: Event): Entry | undefined => {
-  const blocked = event.action === "Denied";
-  if (event.class_uid === connection && !blocked) return undefined;
+  if (!Number.isInteger(event.class_uid)) throw new Error("OpenShell reported an event without its kind");
   if (event.class_uid !== connection && event.class_uid !== request) return undefined;
+  if (event.class_uid === connection && event.action === undefined) return undefined;
+  const blocked = event.action === "Denied";
+  if (!blocked && event.action !== "Allowed") throw new Error("OpenShell reported an unknown action");
+  if (event.class_uid === connection && !blocked) return undefined;
   if (!blocked && event.firewall_rule?.type === "middleware") return undefined;
   if (blocked && isUnreachable.test(codeOf(event))) return undefined;
   const { http_request: http, dst_endpoint: end } = event;
   const host = http?.url?.hostname ?? end?.domain ?? end?.ip;
-  if (!host || !event.action) throw new Error("OpenShell reported an event without its site");
+  if (!host) throw new Error("OpenShell reported an event without its site");
+  if (!Number.isSafeInteger(event.time)) throw new Error("OpenShell reported an event without its time");
   return {
     at: event.time,
     verdict: blocked ? "blocked" : "allowed",
-    method: event.class_uid === request ? (http?.http_method ?? "?") : "CONNECT",
+    method: event.class_uid === request ? String(http?.http_method ?? "?") : "CONNECT",
     target: place(host, http?.url?.port ?? end?.port, http?.url?.path),
     reason: blocked ? reasonFor(event) : "",
   };
@@ -87,15 +91,25 @@ const firstAllowed = (entry: Entry, hasPath: boolean, entries: Entry[]) => {
   return hasPath || fitting.length === 1 ? fitting.at(-1) : undefined;
 };
 
-export const parseLog = (text: string): Entry[] => {
-  const events = text.split("\n").flatMap((line) => {
-    const [, event] = structured.exec(line.trimEnd()) ?? [];
-    return event === undefined ? [] : [JSON.parse(event) as Event];
-  });
-  if (events.length === 0) throw new Error("OpenShell wrote no structured events for this sandbox");
+type OnUnread = (problem: Error) => void;
+
+const read = (line: string) => {
+  try {
+    const event = JSON.parse(line) as Event;
+    return { event, entry: toEntry(event) };
+  } catch {
+    return undefined;
+  }
+};
+
+export const parseLog = (text: string, onUnread?: OnUnread): Entry[] => {
+  const lines = text.split("\n").flatMap((line) => structured.exec(line.trimEnd())?.slice(1) ?? []);
+  if (lines.length === 0) throw new Error("OpenShell wrote no structured events for this sandbox");
+  const known = lines.flatMap((line) => read(line) ?? []);
+  const unread = lines.length - known.length;
+  if (unread > 0) onUnread?.(new Error(`${unread} of ${lines.length} events of OpenShell could not be read`));
   const entries: Entry[] = [];
-  for (const event of events) {
-    const entry = toEntry(event);
+  for (const { event, entry } of known) {
     if (!entry) continue;
     const hasPath = event.http_request?.url?.path !== undefined;
     const allowed = comesAfterAllowing(event) ? firstAllowed(entry, hasPath, entries) : undefined;
@@ -105,7 +119,7 @@ export const parseLog = (text: string): Entry[] => {
   return entries;
 };
 
-export const readLog = async (run: Shell, sandbox: string) => {
+export const readLog = async (run: Shell, sandbox: string, onUnread?: OnUnread) => {
   const found = await run([
     "docker",
     "ps",
@@ -122,5 +136,5 @@ export const readLog = async (run: Shell, sandbox: string) => {
   }
   const { code, stdout, stderr } = await run(["docker", "logs", container]);
   if (code !== 0) throw new Error(`The log of ${sandbox} could not be read`);
-  return parseLog(`${stdout}\n${stderr}`);
+  return parseLog(`${stdout}\n${stderr}`, onUnread);
 };

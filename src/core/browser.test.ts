@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { argumentsFor, type Command, cover, coverAll, fillIn, shorten } from "./browser.ts";
+import { argumentsFor, type Command, cover, coverAll, coverLinks, fillIn, shorten } from "./browser.ts";
 import type { Details, Plan } from "./types.ts";
 
 const plan: Plan = { title: "", steps: [], openings: [], details: ["email", "full name", "city"] };
@@ -10,7 +10,9 @@ test("approved words are filled in, and every other word is refused", () => {
   assert.equal(fillIn("{{ Full Name }} <{{email}}>", plan, details), "Marisol Tenley <m@example.com>");
   assert.throws(() => fillIn("{{phone}}", plan, details), /did not approve sharing their phone/);
   assert.throws(() => fillIn("{{city}}", plan, details), /has not filled in their city/);
-  assert.throws(() => fillIn("{{social security}}", plan, details), /no personal detail/);
+  for (const other of ["social security", "email-anything", "my email", "start"]) {
+    assert.throws(() => fillIn(`{{${other}}}`, plan, details), /no personal detail/, other);
+  }
   assert.throws(() => fillIn("{{password}}", plan, details), /no approved login/);
 });
 
@@ -40,6 +42,36 @@ test("a login is typed only from what the job was lent, and its user name is cov
   assert.throws(() => fillIn("{{username}}", plan, {}), /no approved login/);
   assert.equal(cover("Hi Lamp.Reader, lamp-reader", {}, "lamp.reader"), "Hi {{username}}, lamp-reader");
   assert.deepEqual(coverAll({ text: ["lamp.reader"] }, {}, "lamp.reader"), { text: ["{{username}}"] });
+});
+
+test("the password goes only into fill and only alone, and its placeholder is never taken as text", () => {
+  const signIn = { username: "lamp.reader", password: "openshell:resolve:env:v1_DECLAWTER_PASSWORD" };
+  const make = (command: Command) => argumentsFor(command, plan, details, signIn);
+  for (const text of ["{{password}}", "{{ Password }}"]) {
+    assert.deepEqual(make({ command: "fill", target: "e2", text }), ["fill", "e2", signIn.password]);
+  }
+  for (const command of ["find", "select", "press"] as const) {
+    assert.throws(() => make({ command, target: "e2", text: "{{password}}" }), /only with fill/, command);
+  }
+  for (const text of ["my name is {{password}}", "{{ Password }} ", "{{username}}{{PASSWORD}}"]) {
+    assert.throws(() => make({ command: "fill", target: "e2", text }), /only with fill/, text);
+  }
+  const copies: Command[] = [
+    { command: "fill", target: "e2", text: `I am ${signIn.password}` },
+    { command: "fill", target: "e2", text: "OPENSHELL:RESOLVE:env:DECLAWTER_PASSWORD" },
+    { command: "goto", target: `https://www.example.com/?q=${signIn.password}` },
+    { command: "goto", target: `https://www.example.com/?q=${encodeURIComponent(signIn.password)}` },
+  ];
+  for (const command of copies) assert.throws(() => make(command), /Never copy/, JSON.stringify(command));
+});
+
+test("the start link is shown as its name, and a longer link that begins like it stays whole", () => {
+  const start = "https://www.example.com";
+  const page = `- Page URL: ${start}/\n- /url: ${start}/plans\n"${start}" (${start}/)`;
+  assert.equal(
+    coverLinks(page, start),
+    `- Page URL: {{start}}\n- /url: ${start}/plans\n"{{start}}" ({{start}})`,
+  );
 });
 
 test("page text shows the names of the details and not their values", () => {
