@@ -4,7 +4,6 @@ import type { Page } from "../core/feature.ts";
 import type { Result } from "../core/state.ts";
 import type { Details, Plan } from "../core/types.ts";
 import { networkFor } from "../openshell/policy.ts";
-import { findingFrom, jobWith, testWork } from "../testing/work.ts";
 import {
   bought,
   caseListUrl,
@@ -31,7 +30,8 @@ import {
   site,
   tofurky,
   tofurkyUrl,
-} from "./settlements/samples.ts";
+} from "../testing/settlements.ts";
+import { findingFrom, jobWith, testWork } from "../testing/work.ts";
 import { createSettlements } from "./settlements.ts";
 
 const feature = createSettlements();

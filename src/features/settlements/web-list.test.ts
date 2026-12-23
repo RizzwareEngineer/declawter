@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { jobWith } from "../../testing/work.ts";
 import {
   bought,
   caseListUrl,
@@ -14,7 +13,8 @@ import {
   only,
   plan,
   scan,
-} from "./samples.ts";
+} from "../../testing/settlements.ts";
+import { jobWith } from "../../testing/work.ts";
 
 beforeEach(() => {
   mock.timers.reset();

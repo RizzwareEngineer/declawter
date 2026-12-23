@@ -1,8 +1,8 @@
-import type { Page, Search } from "../../core/feature.ts";
-import { createJudge } from "../../core/judge.ts";
-import type { Found, Job } from "../../core/types.ts";
-import { testWork } from "../../testing/work.ts";
-import { createSettlements } from "../settlements.ts";
+import type { Page, Search } from "../core/feature.ts";
+import { createJudge } from "../core/judge.ts";
+import type { Found, Job } from "../core/types.ts";
+import { createSettlements } from "../features/settlements.ts";
+import { testWork } from "./work.ts";
 
 export const site = "https://openclassactions.com";
 export const listUrl = `${site}/llms.txt`;
