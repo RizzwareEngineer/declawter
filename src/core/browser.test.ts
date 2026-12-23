@@ -65,6 +65,16 @@ test("page text shows the names of the details and not their values", () => {
   assert.equal(coverAll("Hi, Marisol.", {}), "Hi, Marisol.");
 });
 
+test("a detail that holds a shorter one is covered whole", () => {
+  assert.equal(
+    cover("Marisol Tenley, 12 Lakeside Way", {
+      "full name": ["Marisol", "Marisol Tenley"],
+      "street address": ["12 Lakeside", "12 Lakeside Way"],
+    }),
+    "{{full name}}, {{street address}}",
+  );
+});
+
 test("a command can't carry an option or leave the web", () => {
   const refused: [Command, RegExp][] = [
     [{ command: "click", target: "--config=/tmp/x" }, /start with a dash/],
