@@ -18,6 +18,7 @@ const columns = {
 const mostInOne = 100;
 const quietDays = 365;
 const longestName = 80;
+const mostRefused = 10;
 const longestSending = 10 * 60_000;
 const day = 24 * 60 * 60_000;
 const path = "/data_broker_registry/registry.csv";
@@ -206,7 +207,7 @@ export const askRegistered = async (
     };
   }
   if (refused.length === 0) return { status: "done", summary: went };
-  if (refused.length > 1 && refused.length === opening.to.length) {
+  if (refused.length > mostRefused && refused.length === opening.to.length) {
     return {
       status: "failed",
       summary:
@@ -218,7 +219,7 @@ export const askRegistered = async (
     summary: went,
     asked: refused.map(({ address }) => address),
     steps: refused.map(({ name, address }) => ({
-      reason: `Ask ${name} yourself. Its address holds a word from your details that you did not approve, so the guard stopped the email`,
+      reason: `Ask ${name} yourself. Its address or the email holds a word from your details that you did not approve, so the guard stopped it`,
       link: `mailto:${encodeURIComponent(address).replace("%40", "@")}?subject=${encodeURIComponent(opening.subject)}`,
     })),
   };

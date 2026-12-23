@@ -19,7 +19,7 @@ const details: Details = {
 };
 const nobody = { asked: () => new Map<string, number>(), known: () => [] };
 const day = 24 * 60 * 60_000;
-const denied = { code: 403, body: { error: "middleware_denied" } };
+const denied = { code: 403, body: { error: "middleware_denied", reason_code: "personal_data" } };
 const five = () => {
   const [found] = findRegistered(readRegister(registerCsv(5)).brokers, nobody).found;
   assert.ok(found);
@@ -377,7 +377,9 @@ test("a broker gets no second email when the sent one was deleted", async () => 
 test("an email that the guard stops holds back no other broker, and the person gets it as a step", async () => {
   await withWorld([], async (world) => {
     world.sendAnswers.push(undefined, denied);
-    const result = await approve(five(), world.port);
+    const asked = new Map<string, number>();
+    const result = await approve(five(), world.port, details, asked);
+    assert.ok(!asked.has(addressOf(2)));
     assert.equal(result.status, "needs-person");
     assert.equal(result.summary, "The request went to 4 data brokers. The guard stopped 1");
     assert.deepEqual(recipients(world.sent), [1, 3, 4, 5].map(addressOf));
@@ -392,16 +394,33 @@ test("an email that the guard stops holds back no other broker, and the person g
 });
 
 test("a guard that fails to check an email leaves its broker and the others still to ask", async () => {
+  const failures = [
+    { error: "middleware_failed" },
+    { error: "middleware_denied", reason_code: "cannot_inspect" },
+  ];
+  for (const body of failures)
+    await withWorld([], async (world) => {
+      world.sendAnswers.push(undefined, { code: 403, body });
+      const result = await approve(five(), world.port);
+      assert.equal(result.status, "failed");
+      assert.match(
+        result.summary,
+        /went to 1 data broker\. Still to ask: 4 \(OpenShell answered middleware_\w+\)/,
+      );
+      assert.equal(result.asked, undefined);
+      assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 2);
+    });
+});
+
+test("a small group in which the guard stops every email becomes steps with links that keep the address", async () => {
   await withWorld([], async (world) => {
-    world.sendAnswers.push(undefined, { code: 403, body: { error: "middleware_failed" } });
-    const result = await approve(five(), world.port);
-    assert.equal(result.status, "failed");
-    assert.match(
-      result.summary,
-      /went to 1 data broker\. Still to ask: 4 \(OpenShell answered middleware_failed\)/,
-    );
-    assert.equal(result.asked, undefined);
-    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 2);
+    world.sendAnswers.push(denied);
+    const csv = registerWith("1,Odd,https://odd.example.org,a&b?c%40d@odd.example.org,9,1");
+    const [found] = findRegistered(readRegister(csv).brokers, nobody).found;
+    assert.ok(found);
+    const { steps } = await approve(found, world.port);
+    assert.equal(steps?.length, 1);
+    assert.equal(decodeURIComponent(new URL(steps?.[0]?.link ?? "").pathname), "a&b?c%40d@odd.example.org");
   });
 });
 
@@ -418,8 +437,10 @@ test("many stopped emails at the head of a group hold back nobody behind them", 
 
 test("when the guard stops every email, the email is named as the cause and nobody counts as asked", async () => {
   await withWorld([], async (world) => {
-    world.sendAnswers.push(...Array.from({ length: 5 }, () => denied));
-    const result = await approve(five(), world.port);
+    world.sendAnswers.push(...Array.from({ length: 11 }, () => denied));
+    const [found] = findRegistered(readRegister(registerCsv(11)).brokers, nobody).found;
+    assert.ok(found);
+    const result = await approve(found, world.port);
     assert.equal(result.status, "failed");
     assert.match(result.summary, /stopped every email, so nothing was sent\. The email itself holds a word/);
     assert.deepEqual([result.asked, result.steps], [undefined, undefined]);

@@ -191,10 +191,10 @@ const send = async (letter) => {
     signal: AbortSignal.timeout(30_000),
   }).catch(() => undefined);
   if (!answer) return { problem: "Gmail did not answer" };
-  const { id, error } = await answer.json().catch(() => ({}));
+  const { id, error, reason_code: reason } = await answer.json().catch(() => ({}));
   if (answer.ok) return id ? {} : { problem: "Gmail did not confirm an email" };
   if (answer.status === 429) return { problem: "Gmail takes no more email today", isLast: true };
-  if (error === "middleware_denied") return { isRefused: true };
+  if (error === "middleware_denied" && reason === "personal_data") return { isRefused: true };
   if (typeof error === "string") return { problem: `OpenShell answered ${error}`, isLast: true };
   return { problem: `Gmail answered ${answer.status}`, isLast: [401, 403].includes(answer.status) };
 };

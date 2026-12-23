@@ -933,7 +933,7 @@ test("details that can't be read end every job, and the waiting one gets its pla
         if (running === 3) go.resolve();
         await go.promise;
         works = false;
-        return { status: "done", summary: "marisol@example.com is out" };
+        return { status: "done", summary: "marisol@example.com is out", asked: ["privacy@example.org"] };
       },
     },
     onProblem: (problem) => problems.push(String(problem)),
@@ -953,6 +953,7 @@ test("details that can't be read end every job, and the waiting one gets its pla
     assert.deepEqual([proof.closed, proof.partRecord], [true, undefined]);
   }
   assert.equal(state.jobs().length, 4);
+  assert.equal(state.asked().size, 0);
   assert.match(problems.join(), /not JSON/);
   works = true;
   state.record("inbox", [{ ...item, key: "e" }]);
