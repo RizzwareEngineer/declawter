@@ -1,7 +1,7 @@
 import type { ControlUiView } from "openclaw/plugin-sdk/control-ui";
 import { createFeatureClient } from "openclaw/plugin-sdk/feature-contract";
 import { type ComponentChildren, h, render } from "preact";
-import { inBatches, messageOf } from "../../core/common.ts";
+import { inBatches } from "../../core/common.ts";
 import type { FindingView, Overview } from "../contract.ts";
 import { browserContract, type Contract } from "./client.ts";
 import { arrange, isFirstVisit, onList, removed, standing, stateOf } from "./list.ts";
@@ -15,7 +15,7 @@ import { type Review, reviewView } from "./review-view.ts";
 import type { Acts, Screen } from "./screen.ts";
 import { detailFields, detailsIn, startView, whyDetails } from "./start-view.ts";
 import { style } from "./style.ts";
-import { approvalsFor, askWords, count, when } from "./words.ts";
+import { approvalsFor, askWords, count, problemWords, when } from "./words.ts";
 
 const retryAfter = 3000;
 const mostApprovals = 200;
@@ -98,7 +98,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
       await work();
       return true;
     } catch (problem) {
-      if (!signal.aborted) tell(messageOf(problem), "error");
+      if (!signal.aborted) tell(problemWords(problem), "error");
       return false;
     } finally {
       set({ busy: new Set([...screen.busy].filter((other) => other !== key)) });
@@ -173,7 +173,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
         set({ requests: new Map([...screen.requests, [id, { count: allowed + blocked, entries }]]) });
       }
     } catch (problem) {
-      if (!signal.aborted) tell(messageOf(problem), "error");
+      if (!signal.aborted) tell(problemWords(problem), "error");
     } finally {
       isReading = false;
     }
@@ -197,7 +197,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
     }
   };
   const fail = (problem: unknown) => {
-    set({ problem: messageOf(problem) });
+    set({ problem: problemWords(problem) });
     setTimeout(() => {
       if (!signal.aborted && screen.problem) watch();
     }, retryAfter);
@@ -268,7 +268,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
             focusOn(root.querySelector<HTMLElement>("h1"), false);
           } catch (reason) {
             busy = false;
-            problem = messageOf(reason);
+            problem = problemWords(reason);
             dialog.draw();
           }
         },
@@ -379,7 +379,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
         awaited = id;
         watch();
       } catch (problem) {
-        set({ letter: { status: "failed", message: messageOf(problem) } });
+        set({ letter: { status: "failed", message: problemWords(problem) } });
       }
     },
     editDetails: () => {
@@ -452,7 +452,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
         if (!/^[A-Za-z0-9+/=]+$/.test(png)) throw new Error("This picture can't be shown");
         put("shown", png);
       } catch (problem) {
-        put("failed", messageOf(problem));
+        put("failed", problemWords(problem));
       }
     },
     retry: watch,

@@ -105,6 +105,17 @@ test("yearly sums stay apart per currency and count only what has a yearly price
   assert.equal(without, 3);
 });
 
+test("a trial counts in no sum, whether its end or its later price is known or not", () => {
+  const all = [
+    finding("paid", { facts: usd(120) }),
+    finding("paid after a trial", { facts: usd(60, { trialEnds: 5, lastCharge: 9 }) }),
+    finding("trial", { facts: usd(99, { trialEnds: 5 }) }),
+    finding("trial without a price", { facts: { trialEnds: 5 } }),
+    finding("trial without an end", { title: "Trial, then $99.00 a year", facts: usd(99) }),
+  ];
+  assert.deepEqual(yearlyOf(all), { sums: [{ currency: "USD", amount: 180 }], without: 0 });
+});
+
 test("only a subscription that is gone after a finished job counts as cancelled", () => {
   const all = [
     finding("gone", { status: "gone", facts: usd(100), job: job("done") }),

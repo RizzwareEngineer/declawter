@@ -10,6 +10,7 @@ import {
   marksOf,
   money,
   planWords,
+  problemWords,
   reachWords,
   rowText,
   searchWords,
@@ -279,6 +280,26 @@ test("a newsletter is marked, and a broker that is due again does not claim that
   assert.deepEqual(marksOf(finding({ kind: "inbox", facts: { kind: "newsletter" } }), now), ["Newsletter"]);
   assert.deepEqual(marksOf(finding({ kind: "inbox", facts: { kind: "marketing" } }), now), []);
   assert.deepEqual(marksOf(finding({ kind: "broker", cameBack: true }), now), ["Time to ask again"]);
+});
+
+test("a lost connection is told in plain words, and any other problem as it is", () => {
+  const lost = "DeClawter does not answer. Check that OpenClaw runs, then try again";
+  for (const message of [
+    "Failed to fetch",
+    "NetworkError when attempting to fetch resource.",
+    "Load failed",
+    "gateway not connected",
+    "gateway closed (1006): ",
+    "gateway client stopped",
+  ])
+    assert.equal(problemWords(new TypeError(message)), lost, message);
+  assert.equal(problemWords(new Error("The picture failed to load")), "The picture failed to load");
+  assert.equal(problemWords("odd"), "odd");
+});
+
+test("a claim that only may fit is marked", () => {
+  const marks = (match: string) => marksOf(finding({ kind: "settlement", facts: { match } }), now);
+  assert.deepEqual([marks("maybe"), marks("yes")], [["May fit"], []]);
 });
 
 test("a finding that left without a finished job is not called done", () => {

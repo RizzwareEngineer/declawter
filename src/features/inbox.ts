@@ -13,6 +13,7 @@ const mostMessages = 800;
 const mostForOneSender = 100;
 const sendersAtOnce = 12;
 const quietDays = 10;
+const notThere = "Gmail answered 404";
 
 type Leave = { opening?: Opening; start?: string };
 type Sender = {
@@ -118,9 +119,9 @@ const sort = async (work: Work, senders: Sender[]) => {
   });
   return senders.flatMap((sender, index) => {
     const verdict = verdicts.find((candidate) => candidate.sender === index);
-    if (!verdict || verdict.kind === "useful") return [];
+    if (!verdict) return [];
     const messages = sender.messages.filter((_message, number) => !verdict.keep.includes(number));
-    return messages.length > 0 ? [{ ...sender, messages, kind: verdict.kind }] : [];
+    return [{ ...sender, messages, kept: sender.messages.length - messages.length, kind: verdict.kind }];
   });
 };
 
@@ -134,12 +135,22 @@ const leaveStep = ({ opening, start }: Leave) => {
   return "Leave the subscription as it is, because these emails show no safe way to unsubscribe";
 };
 
-const planFor = ({ name, leave, messages }: Sender): Plan => {
+const keepStep = (name: string, kept: number, leaves: boolean) => {
+  const what = `Keeps ${mails(kept)} that ${kept === 1 ? "is" : "are"} not marketing`;
+  return leaves ? `${what}. After this, ${name} may stop sending you those too` : what;
+};
+
+const planFor = ({ name, leave, messages, kept }: Sender & { kept: number }): Plan => {
   const { opening, start } = leave;
   const amount = mails(messages.length);
+  const leaves = opening !== undefined || start !== undefined;
   return {
-    title: opening || start ? `Unsubscribe from ${name} and trash ${amount}` : `Trash ${amount} from ${name}`,
-    steps: [leaveStep(leave), `Move ${amount} to the trash. Gmail keeps them there for 30 days`],
+    title: leaves ? `Unsubscribe from ${name} and trash ${amount}` : `Trash ${amount} from ${name}`,
+    steps: [
+      leaveStep(leave),
+      `Move ${amount} to the trash. Gmail keeps them there for 30 days`,
+      ...(kept > 0 ? [keepStep(name, kept, leaves)] : []),
+    ],
     openings: [
       ...(opening ? [opening] : []),
       { type: "gmail-trash", messages: messages.map(({ id }) => id) },
@@ -160,13 +171,17 @@ const find = async (work: Work, test: TestPlaces | undefined): Promise<Search> =
     most: mostMessages,
   });
   const senders = groupBySender(messages, test);
-  const sorted = (
+  const judged = (
     await Promise.all(inBatches(senders, sendersAtOnce).map((batch) => sort(work, batch)))
   ).flat();
-  const offered = new Set(sorted.map(({ key }) => key));
+  const isClutter = ({ kind, messages: left }: (typeof judged)[number]) =>
+    kind !== "useful" && left.length > 0;
+  const offered = judged.filter(isClutter);
+  const kept = judged.filter((sender) => !isClutter(sender)).map(({ key }) => key);
+  const bulk = new Set(senders.map(({ key }) => key));
   const read = new Set(messages.map((message) => senderOf(message).address).filter(Boolean));
   return {
-    found: sorted.map((sender) => {
+    found: offered.map((sender) => {
       const unread = sender.messages.filter(({ labels }) => labels.includes("UNREAD")).length;
       return {
         key: sender.key,
@@ -183,7 +198,7 @@ const find = async (work: Work, test: TestPlaces | undefined): Promise<Search> =
         seenAt: sender.messages[0]?.at ?? 0,
       };
     }),
-    over: [...read].filter((address) => !offered.has(address)),
+    over: [...[...read].filter((address) => !bulk.has(address)), ...kept],
     ...(more ? { note: `Only the newest ${mostMessages} emails were read, so a sender can be missing` } : {}),
   };
 };
@@ -233,11 +248,13 @@ const remove = async (work: Work, finding: Finding, test: TestPlaces | undefined
   );
   const { trashed, problem } = await trashMail(work, ids);
   const summary = [left?.summary, `${mails(trashed)} moved to the trash`].filter(Boolean).join(". ");
-  if (trashed < ids.length) {
+  const others = ids.length - trashed;
+  if (others > 0 && problem !== notThere) {
     const why = problem ? ` (${problem})` : "";
-    return { ...left, status: "failed", summary: `${summary}, ${ids.length - trashed} not${why}` };
+    return { ...left, status: "failed", summary: `${summary}, ${others} not${why}` };
   }
-  return { status: "done", ...left, summary, quietDays };
+  const gone = others > 0 ? `, ${others} gone already` : "";
+  return { status: "done", ...left, summary: `${summary}${gone}`, quietDays };
 };
 
 export const createInbox = (test?: TestPlaces): Feature<Search> => ({

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, openSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { findingId, planHash } from "./plan.ts";
-import type { Activity, Finding, Found, Job, JobStatus, Kind, Plan, Step } from "./types.ts";
+import type { Activity, Finding, Found, Job, JobStatus, Kind, Opening, Plan, Step } from "./types.ts";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -52,6 +53,7 @@ create unique index if not exists one_job_per_finding on job (finding_id)
   where status in ('waiting', 'running', 'needs-person') and finding_id is not null;
 create unique index if not exists one_scan_per_kind on job (kind)
   where status in ('waiting', 'running') and finding_id is null;
+create index if not exists jobs_of_finding on job (finding_id);
 create table if not exists step (
   id text primary key,
   job_id text not null references job (id),
@@ -107,6 +109,28 @@ export type Result = {
   nextPlan?: Plan;
 };
 
+type Wider = { ownPlan: Plan; nextPlan: Plan };
+
+const isSite = ({ type }: Opening) => type === "read-site" || type === "use-site";
+const withoutSites = (plan: Plan) => ({
+  ...plan,
+  openings: plan.openings.filter((opening) => !isSite(opening)),
+});
+const notIn = ({ openings: known }: Plan, openings: Opening[]) =>
+  openings.filter((opening) => !known.some((other) => isDeepStrictEqual(other, opening)));
+const addedBy = ({ ownPlan, nextPlan }: Wider) => notIn(ownPlan, nextPlan.openings);
+
+const widen = (plan: Plan, wider: Wider): Plan => {
+  const added = notIn(plan, addedBy(wider));
+  if (added.length === 0 || planHash(withoutSites(plan)) !== planHash(withoutSites(wider.ownPlan)))
+    return plan;
+  return {
+    ...plan,
+    steps: [...plan.steps, ...wider.nextPlan.steps.slice(wider.ownPlan.steps.length)],
+    openings: [...plan.openings, ...added],
+  };
+};
+
 const keepPrivate = (file: string) => {
   closeSync(openSync(file, "a", 0o600));
   chmodSync(file, 0o600);
@@ -143,10 +167,19 @@ export const openState = (file: string, now: () => number = Date.now) => {
     if (!row) throw new Error("This job does not exist");
     return toJob(row);
   };
+  const widerFor = ({ id, status, plan }: Finding): Wider | undefined => {
+    const row = one("select status, proof from job where finding_id = ? order by rowid desc limit 1", id);
+    if (status === "dismissed" || row?.status !== "failed") return undefined;
+    const { ownPlan, nextPlan } = parse<Partial<Wider>>(row.proof);
+    if (!ownPlan || !nextPlan) return undefined;
+    const wider = { ownPlan, nextPlan };
+    return notIn(plan, addedBy(wider)).length === 0 ? wider : undefined;
+  };
   const addJob = (approvalId: string, kind: Kind, plan: Plan, subject?: Finding) => {
+    const ownPlan = subject && widerFor(subject)?.ownPlan;
     const id = randomUUID();
     run(
-      "insert into job (id, approval_id, kind, finding_id, company, facts, plan, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
+      "insert into job (id, approval_id, kind, finding_id, company, facts, plan, proof, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       approvalId,
       kind,
@@ -154,6 +187,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
       subject?.company ?? "",
       JSON.stringify(subject?.facts ?? {}),
       JSON.stringify(plan),
+      JSON.stringify(ownPlan ? { ownPlan } : {}),
       now(),
     );
     return job(id);
@@ -167,6 +201,9 @@ export const openState = (file: string, now: () => number = Date.now) => {
   const record = (kind: Kind, found: Found[], over: string[] = []) =>
     together(() => {
       for (const item of found) {
+        const id = findingId(kind, item.key);
+        const known = one("select * from finding where id = ?", id);
+        const wider = known && widerFor(toFinding(known));
         run(
           `insert into finding (id, kind, company, title, facts, plan, seen_at) values (?, ?, ?, ?, ?, ?, ?)
            on conflict (id) do update set
@@ -174,12 +211,12 @@ export const openState = (file: string, now: () => number = Date.now) => {
              plan = excluded.plan, seen_at = excluded.seen_at,
              came_back = came_back or (status = 'gone' and excluded.seen_at > quiet_until),
              status = iif(status = 'gone' and excluded.seen_at > quiet_until, 'open', status)`,
-          findingId(kind, item.key),
+          id,
           kind,
           item.company,
           item.title,
           JSON.stringify(item.facts),
-          JSON.stringify(item.plan),
+          JSON.stringify(wider ? widen(item.plan, wider) : item.plan),
           item.seenAt,
         );
       }
@@ -302,16 +339,18 @@ export const openState = (file: string, now: () => number = Date.now) => {
 
   const finish = (id: string, result: Result) =>
     together(() => {
+      const { findingId: subject, plan, proof } = job(id);
+      const { nextPlan } = result;
+      const wider = nextPlan && { ownPlan: proof.ownPlan ?? plan, nextPlan };
       const changed = run(
         "update job set status = ?, summary = ?, proof = ?, ended_at = ? where id = ? and status = 'running'",
         result.status,
         result.summary,
-        JSON.stringify({ ...result.proof, quietDays: result.quietDays ?? 0 }),
+        JSON.stringify({ ...result.proof, quietDays: result.quietDays ?? 0, ...wider }),
         now(),
         id,
       );
       if (changed === 0) throw new Error("This job is not running");
-      const { findingId: subject } = job(id);
       for (const step of result.steps ?? []) {
         run(
           "insert into step (id, job_id, reason, link) values (?, ?, ?, ?)",
@@ -322,8 +361,8 @@ export const openState = (file: string, now: () => number = Date.now) => {
         );
       }
       if (subject && result.status === "done") goneSince(subject, result.quietDays ?? 0);
-      if (subject && result.nextPlan) {
-        run("update finding set plan = ? where id = ?", JSON.stringify(result.nextPlan), subject);
+      if (subject && nextPlan) {
+        run("update finding set plan = ? where id = ?", JSON.stringify(nextPlan), subject);
       }
     });
 
@@ -405,7 +444,12 @@ export const openState = (file: string, now: () => number = Date.now) => {
     finish,
     finishStep,
     steps: () =>
-      all("select * from step where done_at is null order by rowid").map(
+      all(
+        `select step.* from step join job on job.id = job_id where done_at is null
+         and not exists (select 1 from job as newer where newer.finding_id = job.finding_id
+           and newer.rowid > job.rowid and newer.started_at is not null)
+         order by step.rowid`,
+      ).map(
         (row): Step => ({
           id: String(row.id),
           jobId: String(row.job_id),

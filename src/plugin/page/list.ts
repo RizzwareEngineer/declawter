@@ -127,11 +127,15 @@ export const sectionsOf = (searches: SearchView[], findings: FindingView[]): Sec
     return [{ kind, title: kindTitles[kind], findings: own, ...(search ? { search } : {}) }];
   });
 
+const isTrial = ({ title, facts }: FindingView) =>
+  title.startsWith("Trial") || (Number.isFinite(facts.trialEnds) && !Number.isFinite(facts.lastCharge));
+
 export const yearlyOf = (findings: FindingView[]): { sums: Money[]; without: number } => {
   const cents = new Map<string, number>();
   let without = 0;
-  for (const { facts } of findings) {
-    const { yearly, currency } = readFacts(facts);
+  for (const finding of findings) {
+    if (isTrial(finding)) continue;
+    const { yearly, currency } = readFacts(finding.facts);
     if (yearly === undefined || !currency) without += 1;
     else cents.set(currency, (cents.get(currency) ?? 0) + Math.round(yearly * 100));
   }

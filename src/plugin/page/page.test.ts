@@ -97,6 +97,7 @@ const open = async (start: Partial<World> = {}, answers: Record<string, Answer> 
   const sent: Sent[] = [];
   const toasts: { message: string; severity?: string | undefined }[] = [];
   const events = new Set<(payload: unknown) => void>();
+  const listeners = new Set<() => void>();
   const all = (items: unknown[]) => ({ items, version: "1" });
   const usual: Record<string, Answer> = {
     overview: () => world.overview,
@@ -119,6 +120,7 @@ const open = async (start: Partial<World> = {}, answers: Record<string, Answer> 
       assert.ok(Check(output, result), `${actionId} does not answer like that`);
       return { ok: true, result };
     } catch (problem) {
+      if (problem instanceof TypeError) throw problem;
       return { ok: false, error: (problem as Error).message };
     }
   };
@@ -134,7 +136,10 @@ const open = async (start: Partial<World> = {}, answers: Record<string, Answer> 
       events.add(tell);
       return () => events.delete(tell);
     },
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     components: {
       mountDialog: (_place: HTMLElement, { content }: { content: HTMLElement }) => {
         document.body.append(content);
@@ -151,7 +156,8 @@ const open = async (start: Partial<World> = {}, answers: Record<string, Answer> 
     ui: { showToast: (toast: (typeof toasts)[number]) => toasts.push(toast) },
   };
   const context = { host, signal: stop.signal, presented: true, props: {} };
-  mountPage(container, context as unknown as Parameters<ControlUiView>[1]);
+  const given = context as unknown as Parameters<ControlUiView>[1];
+  const mounted = mountPage(container, given);
   await settle();
   const within = (place: HTMLElement) => ({
     text: () => (place.lastElementChild?.textContent ?? "").replace(/\s+/g, " "),
@@ -185,6 +191,15 @@ const open = async (start: Partial<World> = {}, answers: Record<string, Answer> 
     dialogs,
     choose: async (id: string) => {
       page.find<HTMLInputElement>(`#declawter-row-${id}`).click();
+      await settle();
+    },
+    connect: async (connected: boolean) => {
+      host.connection.connected = connected;
+      for (const listener of listeners) listener();
+      await settle();
+    },
+    present: async () => {
+      mounted?.update?.(given);
       await settle();
     },
     change: async () => {
@@ -463,4 +478,156 @@ test("a letter shows up also when an older list arrives before the one that hold
   await change();
   assert.doesNotMatch(words(), /Reading your letter/);
   assert.match(row("letter").textContent ?? "", /Title of letter.*If you say yes/);
+});
+
+const usd = (yearly: number, more = {}) => ({ yearly, currency: "USD", ...more });
+const lost = "DeClawter does not answer. Check that OpenClaw runs, then try again";
+const loseConnection = () => {
+  throw new TypeError("Failed to fetch");
+};
+
+test("the page counts no trial as money that is spent or saved, and its row says what it would cost", async () => {
+  const subscription = (id: string, more: Partial<FindingView>) =>
+    finding(id, { kind: "subscription", ...more });
+  const { words, row } = await open({
+    findings: [
+      subscription("paid", { facts: usd(120) }),
+      subscription("trial", { facts: usd(99, { trialEnds: Date.now() + day }) }),
+      subscription("cancelled", {
+        status: "gone",
+        facts: usd(77, { trialEnds: 5 }),
+        job: job("one", "done"),
+      }),
+    ],
+  });
+  assert.match(words(), /The subscriptions here come to \$120\.00 a year\. /);
+  assert.doesNotMatch(words(), /already cancelled/);
+  assert.match(row("trial").textContent ?? "", /\$99\.00 a year/);
+});
+
+test("a claim that only may fit says so in its row and in its open row", async () => {
+  const { row, page } = await open({
+    findings: [finding("a", { kind: "settlement", facts: { match: "maybe", why: "You bought one" } })],
+  });
+  assert.match(row("a").textContent ?? "", /May fit\. Title of a/);
+  await press(page.button("More about Company a"));
+  assert.match(page.find("#declawter-more-a").textContent ?? "", /May fit\. Company a/);
+});
+
+test("an open row shows the subjects and the complaint, and its buttons act on that row", async () => {
+  const facts = {
+    subjects: ["Last chance", "We miss you"],
+    complaint: "Hello,\n\nPlease refund this charge.",
+  };
+  const { page, dialog, sent } = await open({ findings: [finding("a", { facts }), finding("b")] });
+  await press(page.button("More about Company a"));
+  const opened = page.find("#declawter-more-a");
+  assert.match(opened.textContent ?? "", /Last subjectsLast chanceWe miss you/);
+  assert.equal(opened.querySelector("pre")?.textContent, facts.complaint);
+  await press(page.button("Get rid of this one"));
+  assert.match(dialog().text(), /Get rid of Company a\?.*Plan a, step one/);
+  await press(dialog().button("Not now"));
+  await press(page.button("Keep it"));
+  assert.deepEqual(sent, [{ action: "dismiss", payload: { id: "a" } }]);
+});
+
+test("the bar counts what is chosen, also with 500 rows", async () => {
+  const { page, choose, words } = await open({ findings: crowd(500) });
+  await choose("s0");
+  await choose("s1");
+  assert.match(words(), /2 chosen/);
+  page.find<HTMLInputElement>(".declawter-all input").click();
+  await settle();
+  assert.match(words(), /500 chosen/);
+  await choose("s1");
+  assert.match(words(), /499 chosen/);
+});
+
+test("a section counts only its open rows, also when a gone one still stands there", async () => {
+  const one = finding("a", { kind: "subscription", facts: usd(120) });
+  const two = finding("b", { kind: "subscription", facts: usd(60) });
+  const { world, change, page, row } = await open({ findings: [one, two] });
+  assert.match(page.find(".declawter-margin").textContent ?? "", /Subscriptions 2\$180\.00 a year/);
+  world.findings = [one, { ...two, status: "gone", job: job("one", "done") }];
+  await change();
+  assert.ok(row("b"));
+  assert.match(page.find(".declawter-margin").textContent ?? "", /Subscriptions 1\$120\.00 a year/);
+});
+
+test("a yes that gets no answer says so in the dialog, which stays open for another try", async () => {
+  let isLost = true;
+  const answer = () => (isLost ? loseConnection() : { refused: [] });
+  const { choose, page, dialog, dialogs } = await open({ findings: [finding("a")] }, { approve: answer });
+  await choose("a");
+  await press(page.button("Get rid of this one"));
+  await press(dialog().button("Yes, do this"));
+  assert.ok(dialog().text().includes(lost));
+  isLost = false;
+  await press(dialog().button("Yes, do this"));
+  assert.equal(dialogs.length, 0);
+});
+
+test("a list that got lost is said in plain words and asked for again without a click", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let isLost = true;
+  const { words } = await open(
+    {},
+    { findings: () => (isLost ? loseConnection() : { items: [finding("a")], version: "1" }) },
+  );
+  assert.ok(words().includes(`${lost}. `));
+  isLost = false;
+  context.mock.timers.tick(3000);
+  await settle();
+  assert.match(words(), /Company a/);
+  assert.doesNotMatch(words(), /does not answer/);
+});
+
+test("the page says when there is no connection and from when its list is", async () => {
+  const { words, connect } = await open({ findings: [finding("a")] });
+  assert.doesNotMatch(words(), /No connection/);
+  await connect(false);
+  assert.match(words(), /No connection to OpenClaw\. This is how it stood today at .+Company a/);
+  await connect(true);
+  assert.doesNotMatch(words(), /No connection/);
+});
+
+test("an open dialog follows what changes behind it, and a search does not touch its yes", async () => {
+  const { choose, page, dialog, world, change, sent } = await open({
+    overview: { knownDetails: [], searches: [search("inbox")] },
+    findings: [finding("a")],
+  });
+  await choose("a");
+  await press(page.button("Get rid of this one"));
+  assert.match(dialog().text(), /You have not filled in any details/);
+  world.overview = { ...world.overview, knownDetails: ["email"] };
+  world.findings = [finding("a", { plan: planOf("Another plan") })];
+  await change();
+  assert.doesNotMatch(dialog().text(), /You have not filled in/);
+  assert.match(dialog().text(), /Plan a, step one/);
+  await press(dialog().button("Yes, do this"));
+  const items = [{ id: "a", hash: planOf("Plan a").hash, confirmed: false }];
+  assert.deepEqual(sent, [{ action: "approve", payload: { items } }]);
+});
+
+test("a page that is shown again tells the days from now", async (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 23, 12) });
+  const deadline = new Date(2026, 11, 26, 12).getTime();
+  const { row, present } = await open({ findings: [finding("a", { facts: { deadline } })] });
+  assert.match(row("a").textContent ?? "", /Closes in 3 days/);
+  context.mock.timers.setTime(new Date(2026, 11, 25, 12).getTime());
+  await present();
+  assert.match(row("a").textContent ?? "", /Closes in 1 day\./);
+});
+
+test("nothing moves for a person who asked for less motion", async () => {
+  const motionOf = async (prefersReducedMotion: "reduce" | "no-preference") => {
+    window.happyDOM.settings.device.prefersReducedMotion = prefersReducedMotion;
+    const { page } = await open({ findings: [finding("a", { job: job("one", "running") })] });
+    const { animation, transition } = window.getComputedStyle(page.find(".declawter-pen") as never);
+    document.body.replaceChildren();
+    return [animation, transition];
+  };
+  const [moving, sliding] = await motionOf("no-preference");
+  assert.match(`${moving} ${sliding}`, /declawter-sweep.*clip-path/);
+  assert.deepEqual(await motionOf("reduce"), ["none", "none"]);
 });

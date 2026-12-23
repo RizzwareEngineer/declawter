@@ -63,6 +63,9 @@ const tallyMarks = (gone: number, goneBefore: number) => {
 const link = (href: string, text: string) =>
   h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
 
+const marks = (finding: FindingView, now: number) =>
+  marksOf(finding, now).map((mark) => h("b", { key: mark, class: name("mark") }, `${mark}. `));
+
 const more = (finding: FindingView, { overview, act, now }: Parts) => {
   const facts = readFacts(finding.facts);
   const casePage = safeLink(facts.caseUrl);
@@ -81,7 +84,14 @@ const more = (finding: FindingView, { overview, act, now }: Parts) => {
   return h(
     "div",
     { class: name("more"), id: `declawter-more-${finding.id}` },
-    h("p", { class: name("whole"), dir: "auto" }, h("bdi", null, finding.company), ": ", finding.title),
+    h(
+      "p",
+      { class: name("whole"), dir: "auto" },
+      marks(finding, now),
+      h("bdi", null, finding.company),
+      ": ",
+      finding.title,
+    ),
     h(
       "dl",
       { class: name("facts") },
@@ -148,8 +158,7 @@ const row = (finding: FindingView, parts: Parts) => {
         h(
           "span",
           { class: name("text"), dir: "auto" },
-          isOpen &&
-            marksOf(finding, now).map((mark) => h("b", { key: mark, class: name("mark") }, `${mark}. `)),
+          isOpen && marks(finding, now),
           rowText(finding, refusal),
         ),
         state === "failed" &&

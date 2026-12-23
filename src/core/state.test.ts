@@ -190,6 +190,126 @@ test("a blocked site needs a new approval, because the plan is another one", () 
   assert.deepEqual(approveFirst().plan, nextPlan);
 });
 
+const sites = (...names: string[]) => names.map((site) => ({ type: "use-site" as const, site }));
+const wider = (from: Plan, ...names: string[]): Plan => ({
+  ...from,
+  steps: [...from.steps, `Also open ${names.join(", ")}`],
+  openings: [...from.openings, ...sites(...names)],
+});
+const failFor = (nextPlan?: Plan) => {
+  const job = state.claim(3);
+  assert.ok(job);
+  state.finish(job.id, { status: "failed", summary: "It broke", ...(nextPlan ? { nextPlan } : {}) });
+  return job;
+};
+
+test("the added sites stay through the next searches, so the second yes opens them", () => {
+  state.record("subscription", [found("shop")]);
+  approveFirst();
+  failFor(wider(plan(), "login.example.com"));
+  const shown = planHash(first().plan);
+  state.record("subscription", [found("shop", start + day)]);
+  state.record("subscription", [found("shop", start + 2 * day)]);
+  assert.deepEqual(first().plan, wider(plan(), "login.example.com"));
+  assert.deepEqual(state.approve(first().id, shown).plan, wider(plan(), "login.example.com"));
+});
+
+test("a second job that needs one more site keeps the sites of both", () => {
+  state.record("subscription", [found("shop")]);
+  approveFirst();
+  failFor(wider(plan(), "login.example.com"));
+  approveFirst();
+  const both = wider(wider(plan(), "login.example.com"), "pay.example.com");
+  state.record("subscription", [found("shop", start + day)]);
+  failFor(both);
+  state.record("subscription", [found("shop", start + 2 * day)]);
+  assert.deepEqual(first().plan, both);
+});
+
+test("the added sites join a plan of the feature that changed only in its sites", () => {
+  state.record("subscription", [found("shop")]);
+  approveFirst();
+  failFor(wider(plan(), "login.example.com"));
+  const shown = planHash(first().plan);
+  const moved = { ...plan(), openings: sites("shop.example.com") };
+  state.record("subscription", [found("shop", start, { plan: moved })]);
+  assert.deepEqual(first().plan, wider(moved, "login.example.com"));
+  assert.throws(() => state.approve(first().id, shown), /plan changed/);
+  const whole = { ...plan(), openings: sites("shop.example.com", "login.example.com") };
+  state.record("subscription", [found("shop", start, { plan: whole })]);
+  assert.deepEqual(first().plan, whole);
+});
+
+test("the added sites go when anything else in the plan changes, and an old yes counts for nothing", () => {
+  const trash = (...messages: string[]) => ({ type: "gmail-trash" as const, messages });
+  const own = { ...plan(), openings: [...plan().openings, trash("aaaa000000000001")] };
+  const others: Plan[] = [
+    { ...own, title: "Delete the account" },
+    { ...own, steps: ["Delete the account"] },
+    { ...own, steps: [] },
+    { ...own, details: ["phone"] },
+    { ...own, start: "https://www.example.com/delete" },
+    { ...own, login: { name: "shop", site: "www.example.com" } },
+    { ...own, confirm: "I bought this" },
+    { ...own, openings: [...plan().openings, trash("aaaa000000000002")] },
+  ];
+  for (const [index, other] of others.entries()) {
+    const change = { plan: own, company: `Shop ${index}` };
+    state.record("inbox", [found(`${index}`, start, change)]);
+    const { id } = state.findings().find(({ company }) => company === change.company) ?? {};
+    assert.ok(id);
+    state.approve(id, planHash(own));
+    failFor(wider(own, "login.example.com"));
+    const shown = planHash(state.finding(id).plan);
+    state.record("inbox", [found(`${index}`, start, { ...change, plan: other })]);
+    assert.deepEqual(state.finding(id).plan, other);
+    assert.throws(() => state.approve(id, shown, true), /plan changed/);
+    state.record("inbox", [found(`${index}`, start, change)]);
+    assert.deepEqual(state.finding(id).plan, own);
+  }
+});
+
+test("the added sites go after the yes that used them and after a dismissal", () => {
+  state.record("subscription", [found("shop")]);
+  approveFirst();
+  failFor(wider(plan(), "login.example.com"));
+  approveFirst();
+  failFor();
+  state.record("subscription", [found("shop", start + day)]);
+  assert.deepEqual(first().plan, plan());
+  approveFirst();
+  failFor(wider(plan(), "login.example.com"));
+  state.dismiss(first().id);
+  state.record("subscription", [found("shop", start + 2 * day)]);
+  state.restore(first().id);
+  state.record("subscription", [found("shop", start + 3 * day)]);
+  assert.deepEqual(first().plan, plan());
+});
+
+test("the steps of a job leave when a newer job of the same finding starts, and stay gone when it is done", () => {
+  const steps = [{ reason: "Unsubscribe on the page" }];
+  state.record("inbox", [found("a", start + 1), found("b")]);
+  for (const { id, plan: shown } of state.findings()) state.approve(id, planHash(shown));
+  for (const summary of ["One", "Two"]) {
+    const job = state.claim(1);
+    assert.ok(job);
+    state.finish(job.id, { status: "failed", summary, steps });
+  }
+  const [older, other] = state.steps();
+  assert.ok(older && other);
+  const again = approveFirst();
+  assert.deepEqual(state.steps(), [older, other]);
+  clock += day;
+  assert.equal(state.claim(3), undefined);
+  assert.deepEqual(state.steps(), [older, other]);
+  const last = approveFirst();
+  assert.notEqual(last.id, again.id);
+  state.claim(3);
+  assert.deepEqual(state.steps(), [other]);
+  state.finish(last.id, { status: "done", summary: "Gone" });
+  assert.deepEqual(state.steps(), [other]);
+});
+
 test("a search runs only while its approval matches, and only once at a time", () => {
   const search = plan("Look for marketing mail");
   assert.throws(() => state.startScan("inbox", search), /not approved/);

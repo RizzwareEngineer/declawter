@@ -34,10 +34,12 @@ const scan = async (
 ) => {
   const world = await startWorld(mails);
   const asked: Listed = [];
+  const told = new Set<string>();
   const { work } = testWork({
     plan,
     mail: world.port,
-    judge: (data) => {
+    judge: (data, instructions) => {
+      told.add(instructions);
       const senders = data as Listed;
       asked.push(...senders);
       return { senders: senders.map((sender) => ({ sender: sender.sender, ...verdict(sender) })) };
@@ -45,7 +47,7 @@ const scan = async (
   });
   const { found, over = [], note } = (await find(work)) as Search;
   world.close();
-  return { found, over, note, asked, received: world.received };
+  return { found, over, note, asked, told: [...told].join("\n"), received: world.received };
 };
 
 test("only bulk mail without a star is judged, one entry for each sender", async () => {
@@ -143,14 +145,23 @@ test("the way out depends on what the sender offers and on a valid signature", a
 
 const removal = async (
   headers: Record<string, string>,
-  answers: { code?: string; keepOne?: boolean } = {},
+  answers: { code?: string; keepOne?: boolean; problem?: string } = {},
 ) => {
   const mails = [mail(1, { headers }), mail(2, { headers })];
   const { found } = await scan(mails);
   const [first] = found as [Found];
   const world = await startWorld(answers.keepOne ? mails.slice(1) : mails);
   const test = testWork({ plan: first.plan, mail: world.port, run: () => answers.code ?? "202" });
-  const result = await inbox.remove(test.work, findingFrom(first));
+  const { problem } = answers;
+  const broken = (id: string) => ({
+    id,
+    trashed: id !== mails[0]?.id,
+    ...(id === mails[0]?.id ? { problem } : {}),
+  });
+  const work = problem
+    ? { ...test.work, run: async () => JSON.stringify({ messages: mails.map(({ id }) => broken(id)) }) }
+    : test.work;
+  const result = await inbox.remove(work, findingFrom(first));
   world.close();
   return { ...test, result, trashed: [...world.trashed].sort() };
 };
@@ -188,9 +199,69 @@ test("without a one-click request the agent unsubscribes on the page, starting a
 });
 
 test("mail that could not be moved is never reported as done", async () => {
-  const { result } = await removal({ ...oneClick, ...passed }, { keepOne: true });
-  assert.equal(result.status, "failed");
-  assert.match(result.summary, /1 email moved to the trash, 1 not \(Gmail answered 404\)/);
+  for (const problem of ["Gmail answered 403", "no answer"]) {
+    const { result } = await removal(oneClick, { problem });
+    assert.equal(result.status, "failed");
+    assert.equal(result.summary, `1 email moved to the trash, 1 not (${problem})`);
+  }
+});
+
+test("an email that Gmail does not know any more counts as gone", async () => {
+  const { result, trashed } = await removal({ ...oneClick, ...passed }, { keepOne: true });
+  assert.deepEqual([result.status, result.quietDays, trashed], ["done", 10, [id(2)]]);
+  assert.match(result.summary, /1 email moved to the trash, 1 gone already$/);
+});
+
+test("only an answer of success counts as an accepted unsubscribe", async () => {
+  for (const code of ["302", "200 ", "no answer", "500"]) {
+    const { result } = await removal({ ...oneClick, ...passed }, { code });
+    assert.equal(result.status, "needs-person", code);
+    assert.match(result.summary, /did not accept/, code);
+  }
+});
+
+test("the model is told to leave a sender or a subject alone when it is in doubt", async () => {
+  const { told } = await scan([mail(1, {})]);
+  assert.match(told, /When you are not sure, say "useful"/);
+  assert.match(told, /Keep a subject when it could be one of those messages/);
+});
+
+test("a finding names the newest three subjects that would go", async () => {
+  const { found } = await scan(
+    [1, 2, 3, 4, 5].map((number) => mail(number, {})),
+    () => ({
+      kind: "marketing",
+      keep: [1],
+    }),
+  );
+  assert.deepEqual(found[0]?.facts.subjects, ["Offer 5", "Offer 3", "Offer 2"]);
+});
+
+test("a plan says how many emails stay, and that the sender may stop sending those too", async () => {
+  const stepsFor = async (keep: number[], headers?: Record<string, string>) => {
+    const mails = [1, 2, 3].map((number) => mail(number, headers ? { headers } : {}));
+    const { found } = await scan(mails, () => ({ kind: "marketing", keep }));
+    return found[0]?.plan.steps.slice(2);
+  };
+  assert.deepEqual(await stepsFor([]), []);
+  assert.deepEqual(await stepsFor([0, 2]), [
+    "Keeps 2 emails that are not marketing. After this, Lamps may stop sending you those too",
+  ]);
+  assert.deepEqual(await stepsFor([7, 1]), [
+    "Keeps 1 email that is not marketing. After this, Lamps may stop sending you those too",
+  ]);
+  assert.deepEqual(await stepsFor([1], oneClick), ["Keeps 1 email that is not marketing"]);
+});
+
+test("a sender that the model forgot stays on the list, and one whose emails it all keeps leaves it", async () => {
+  const world = await startWorld([mail(1, {})]);
+  const searchWith = (senders: object[]) =>
+    find(testWork({ plan, mail: world.port, judge: () => ({ senders }) }).work);
+  const forgotten = (await searchWith([])) as Search;
+  const kept = (await searchWith([{ sender: 0, kind: "marketing", keep: [0] }])) as Search;
+  world.close();
+  assert.deepEqual([forgotten.found, forgotten.over], [[], []]);
+  assert.deepEqual([kept.found, kept.over], [[], ["deals@lamps.example.com"]]);
 });
 
 const unsafeWays: [string, Record<string, string>][] = [

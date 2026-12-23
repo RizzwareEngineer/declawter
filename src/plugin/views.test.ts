@@ -194,6 +194,51 @@ test("a covered detail is named in plain words", () => {
   assert.equal(views().steps()[0]?.reason, "Tell them your code, your first name");
 });
 
+test("no text of a finding, a plan or the record shows a name in double braces, and the hash stays", () => {
+  const covered: Plan = {
+    ...plan,
+    title: "Claim for {{full name}}",
+    steps: ["Send it from {{email}}"],
+    confirm: "I live in {{city}}, {{state}}",
+  };
+  state.record("settlement", [
+    {
+      key: "case",
+      company: "Shop of {{first name}}",
+      title: "Up to $5 for {{state}}",
+      facts: { why: "You bought it in {{city}}", evidence: [{ subject: "Hello {{first name}}", at: 1 }] },
+      plan: covered,
+      seenAt: start,
+    },
+  ]);
+  const [subject] = state.findings();
+  assert.ok(subject);
+  const { id } = state.approve(subject.id, planHash(covered), true);
+  state.addActivity(id, [
+    {
+      at: start,
+      verdict: "allowed",
+      method: "GET",
+      target: "lamps.example.com/u?email={{email}}",
+      reason: "",
+    },
+  ]);
+  const [shown] = views().findings();
+  assert.equal(shown?.plan.hash, planHash(covered));
+  assert.equal(shown?.plan.confirm, "I live in your city, your state");
+  assert.deepEqual(shown?.facts, {
+    why: "You bought it in your city",
+    evidence: [{ subject: "Hello your first name", at: 1 }],
+  });
+  assert.equal(views().activity(id)[0]?.target, "lamps.example.com/u?email=your email");
+  assert.equal(views().jobs()[0]?.title, "Claim for your full name");
+  state.claim(1);
+  state.finish(id, { status: "needs-person", summary: "", steps: [{ reason: "Call them" }] });
+  assert.equal(views().steps()[0]?.company, "Shop of your first name");
+  const all = [views().overview(), views().findings(), views().steps(), views().jobs(), views().activity(id)];
+  assert.doesNotMatch(JSON.stringify(all), /\{\{/);
+});
+
 test("a step names its company, and a link that is not web or mail is left out", () => {
   const { jobId } = runOne();
   state.finish(jobId, {

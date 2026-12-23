@@ -5,6 +5,15 @@ import type { State } from "../core/state.ts";
 import { type Details, detailNames, type Job, type Opening, type Plan } from "../core/types.ts";
 import type { ActivityView, FindingView, JobView, Overview, PlanView, StepView } from "./contract.ts";
 
+const plain = (value: unknown): unknown => {
+  if (typeof value === "string")
+    return value.replace(/\{\{\s*([a-z ]+?)\s*\}\}/gi, (_all, name: string) => `your ${name.toLowerCase()}`);
+  if (Array.isArray(value)) return value.map(plain);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, plain(item)]));
+};
+const forPeople = <Value>(value: Value) => plain(value) as Value;
+
 const viewOpening = (opening: Opening): PlanView["opens"][number] => {
   switch (opening.type) {
     case "gmail-read":
@@ -20,8 +29,7 @@ const viewOpening = (opening: Opening): PlanView["opens"][number] => {
   }
 };
 
-export const viewPlan = (plan: Plan): PlanView => ({
-  hash: planHash(plan),
+const planTexts = (plan: Plan): Omit<PlanView, "hash"> => ({
   title: plan.title,
   steps: plan.steps,
   opens: plan.openings.map(viewOpening),
@@ -31,12 +39,14 @@ export const viewPlan = (plan: Plan): PlanView => ({
   ...(plan.confirm ? { confirm: plan.confirm } : {}),
 });
 
+export const viewPlan = (plan: Plan): PlanView => ({ hash: planHash(plan), ...forPeople(planTexts(plan)) });
+
 type Counts = { allowed: number; blocked: number };
 
 const viewJob = (job: Job, hasPicture: boolean, { allowed, blocked }: Counts): JobView => ({
   id: job.id,
   kind: job.kind,
-  title: job.plan.title,
+  title: forPeople(job.plan.title),
   status: job.status,
   summary: forPeople(job.summary),
   createdAt: job.createdAt,
@@ -50,8 +60,6 @@ const viewJob = (job: Job, hasPicture: boolean, { allowed, blocked }: Counts): J
   ...(job.startedAt === null ? {} : { startedAt: job.startedAt }),
   ...(job.endedAt === null ? {} : { endedAt: job.endedAt }),
 });
-
-const forPeople = (text: string) => text.replace(/\{\{([a-z ]+)\}\}/g, "your $1");
 
 export const createViews = (parts: {
   state: State;
@@ -94,7 +102,7 @@ export const createViews = (parts: {
         if (job.findingId && !newest.has(job.findingId)) newest.set(job.findingId, job);
       return state.findings().map(({ plan, ...finding }) => {
         const job = newest.get(finding.id);
-        return { ...finding, plan: viewPlan(plan), ...(job ? { job: view(job) } : {}) };
+        return { ...forPeople(finding), plan: viewPlan(plan), ...(job ? { job: view(job) } : {}) };
       });
     },
     steps: (): StepView[] => {
@@ -106,13 +114,14 @@ export const createViews = (parts: {
           id,
           jobId,
           kind,
-          company,
+          company: forPeople(company),
           reason: forPeople(reason),
           ...(link && safeLink(link) ? { link } : {}),
         };
       });
     },
     jobs: (): JobView[] => state.jobs().map(viewer()),
-    activity: (jobId: string): ActivityView[] => state.activity(jobId).map(({ jobId: _, ...entry }) => entry),
+    activity: (jobId: string): ActivityView[] =>
+      state.activity(jobId).map(({ jobId: _, ...entry }) => forPeople(entry)),
   };
 };

@@ -1,3 +1,4 @@
+import { messageOf } from "../../core/common.ts";
 import type { DetailName } from "../../core/types.ts";
 import type { FindingView, PlanView, SearchView } from "../contract.ts";
 import { isSearching, type Money, readFacts, stateOf } from "./list.ts";
@@ -10,6 +11,16 @@ export const count = (amount: number, one: string, many = `${one}s`) =>
 
 export const join = (words: string[]) =>
   words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
+const lostConnection =
+  /^(?:Failed to fetch|NetworkError\b|Load failed$|gateway (?:not connected|closed|client stopped|connection retired))/;
+
+export const problemWords = (problem: unknown) => {
+  const message = messageOf(problem);
+  return lostConnection.test(message)
+    ? "DeClawter does not answer. Check that OpenClaw runs, then try again"
+    : message;
+};
 
 const capital = (text: string) => text.replace(/^./, (letter) => letter.toUpperCase());
 
@@ -70,6 +81,7 @@ export const marksOf = ({ kind, facts, cameBack }: FindingView, now: number) => 
   const { complaint, priceBefore, trialEnds, deadline } = readFacts(facts);
   return [
     ...(complaint ? ["Charged after you cancelled"] : []),
+    ...(kind === "settlement" && facts.match === "maybe" ? ["May fit"] : []),
     ...(cameBack ? [kind === "broker" ? "Time to ask again" : "Came back"] : []),
     ...(kind === "inbox" && facts.kind === "newsletter" ? ["Newsletter"] : []),
     ...(priceBefore === undefined ? [] : ["Price went up"]),
