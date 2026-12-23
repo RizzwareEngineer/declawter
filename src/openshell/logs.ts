@@ -22,6 +22,7 @@ const reasons: [RegExp, string][] = [
   [/personal_data/, "It held a personal detail that you did not approve"],
   [/another_request/, "It was not the exact request that you approved"],
   [/cannot_inspect|middleware/, "The personal data guard could not read it"],
+  [/HTTP upgrade/, "It wanted an open connection (a WebSocket), which always stays closed"],
   [/credential/, "It used a login outside its own site"],
 ];
 

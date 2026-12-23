@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { browserCommand } from "../core/browser.ts";
+import { readDetails } from "../guard/details.ts";
 import { createGate } from "./gate.ts";
 import { readLog } from "./logs.ts";
 import { shell, succeed } from "./shell.ts";
@@ -85,4 +89,69 @@ test("a real sandbox reaches the approved request only, and nothing after it clo
   assert.ok(has("blocked", "www.example.com/other"));
   assert.ok(log.some((entry) => entry.reason === "It was not the exact request that you approved"));
   assert.ok(has("blocked", "www.wikipedia.org"));
+});
+
+const run = (...argv: string[]) =>
+  succeed(shell, [
+    "openshell",
+    "sandbox",
+    "exec",
+    "-n",
+    sandbox,
+    "--no-login-shell",
+    "--env",
+    "PLAYWRIGHT_BROWSERS_PATH=/opt/browsers",
+    "--env",
+    "NO_UPDATE_NOTIFIER=1",
+    "--",
+    ...argv,
+  ]);
+const hidden = "OpenShell now shows this header to the guard. Say so in AGENTS.md and expect a refusal here";
+const inBrowser = (...args: string[]) => run(...browserCommand(args));
+
+test("the browser of an open site can't send a detail that was not approved, except in the two headers that OpenShell hides from the guard", async () => {
+  const details = readDetails(join(process.env.LIVE_HOME ?? homedir(), ".declawter", "details.json"));
+  const [name, email] = [details["full name"]?.[0], details.email?.[0]];
+  assert.ok(name && email);
+  await gate.open(sandbox, {
+    openings: [{ type: "use-site", site: "www.example.com" }],
+    details: ["email"],
+  });
+  await run("bash", "/opt/declawter/start-browser.sh");
+  await inBrowser("goto", "https://www.example.com/");
+  const send = async (path: string, options: object = {}, cookie = "") => {
+    const script = `async () => {
+      document.cookie = ${JSON.stringify(`who=${encodeURIComponent(cookie)}`)};
+      const answer = await fetch(${JSON.stringify(path)}, ${JSON.stringify({ cache: "no-store", ...options })}).catch(() => ({ status: 0 }));
+      return "status " + answer.status;
+    }`;
+    return Number(/status (\d+)/.exec(await inBrowser("--raw", "eval", script))?.[1]);
+  };
+  const passes = async (...request: Parameters<typeof send>) => ![0, 403].includes(await send(...request));
+  const query = (value: string) => `/?q=${encodeURIComponent(value)}`;
+  assert.equal(await passes(query("lamps")), true);
+  assert.equal(await passes(query(email)), true);
+  assert.equal(await passes(query(name)), false);
+  assert.equal(await passes("/", { headers: { "X-Note": name } }), false);
+  assert.equal(await passes("/", { method: "POST", body: JSON.stringify({ name }) }), false);
+  assert.equal(await passes("/", { headers: { Authorization: name } }), true, hidden);
+  assert.equal(await passes("/", {}, name), true, hidden);
+  const socket = await inBrowser(
+    "--raw",
+    "eval",
+    `() => new Promise((settle) => {
+      const socket = new WebSocket("wss://www.example.com/");
+      socket.onopen = () => settle("opened");
+      socket.onerror = () => settle("refused");
+    })`,
+  );
+  assert.match(socket, /refused/);
+  await gate.close(sandbox);
+  assert.equal(await send("/"), 0);
+  const log = await readLog(shell, sandbox);
+  const personal = log.filter(
+    ({ verdict, reason }) => verdict === "blocked" && /personal detail/.test(reason),
+  );
+  assert.ok(personal.length >= 3);
+  assert.ok(log.some(({ verdict, reason }) => verdict === "blocked" && /WebSocket/.test(reason)));
 });

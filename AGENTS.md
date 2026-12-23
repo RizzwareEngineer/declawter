@@ -7,12 +7,14 @@ An OpenClaw plugin with agents, for one person on their own Linux machine or WSL
 - OpenClaw runs the agents and shows the page. Each job gets its own NVIDIA OpenShell sandbox, which starts with every site closed.
 - An approval names the exact hosts, paths and personal details of one job. The gate turns it into an OpenShell policy, checks the live policy with `openshell-prover`, and closes it when the job ends.
 - The approve, dismiss and done operations have no agent tool, so only the person can call them.
-- State is one SQLite file in the folder that OpenClaw gives the plugin. Passwords, tokens and the person's details never enter it.
+- State is one SQLite file in the folder that OpenClaw gives the plugin. Passwords, Google tokens and the saved details never enter it. The unsubscribe links from the mail do, and such a link can hold the person's address or a token of the sender.
+- The personal data guard reads every request to an open site. OpenShell hides two headers from it: `Cookie` and `Authorization`. The browser never gets a detail that was not approved, so this is the second line of defense there.
 
 ## Build and test
 
 - `npm ci --ignore-scripts`, then `npm run check`: every check, on Node 24, with no network service needed.
 - `npm run format` fixes the format.
+- `node --test src/openshell/gate.live.ts` and `node --test src/core/engine.live.ts` test against the real OpenShell on this computer. They need the guard, a saved test person in `$LIVE_HOME/.declawter/details.json` and the image in `DECLAWTER_IMAGE`.
 - `node checks/new-tests.ts origin/main` proves that new tests fail on the old code. It reads the pull request text from `PR_BODY`.
 - `node checks/rules.ts .` also reads private words, one on each line, from `~/.declawter/private-terms.txt` when that file exists. They never enter the repo.
 

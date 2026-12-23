@@ -79,6 +79,11 @@ test("a request that the guard or the login check stops is listed once, as block
   );
 });
 
+test("a WebSocket on an approved site is not called a site that is not approved", () => {
+  const status_detail = "HTTP upgrade is not supported for REST endpoints; use a separate protocol";
+  assert.match(summary(line(0, event(4001, "Denied", "l7", { status_detail })))[0]?.[3] ?? "", /WebSocket/);
+});
+
 test("the same block is listed again only when a second has passed", () => {
   const denied = event(4002, "Denied", "l7", { http_request: http("GET", "/a") });
   const other = event(4002, "Denied", "l7", { http_request: http("PUT", "/a") });
