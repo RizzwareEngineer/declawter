@@ -28,20 +28,29 @@ const computer = (t: TestContext, fails: (command: string) => boolean = () => fa
   const settings = join(home, ".config", "openshell", "gateway.toml");
   const commands: string[] = [];
   const preflights: string[] = [];
-  const shell: Shell = async (argv) => {
+  const inputs: string[] = [];
+  const shell: Shell = async (argv, options) => {
+    if (options?.input) inputs.push(options.input);
     const command = argv.join(" ");
     commands.push(command);
     if (command === "openshell-gateway config preflight") preflights.push(readFileSync(settings, "utf8"));
     return fails(command) ? { code: 1, stdout: "", stderr: refusal } : { code: 0, stdout: "", stderr: "" };
   };
   const setUp = async (google?: string) => {
-    for (const [, step] of setupSteps({ shell, root, home, ...(google ? { google } : {}) })) await step();
+    for (const [, step] of setupSteps({
+      shell,
+      root,
+      home,
+      wait: async () => undefined,
+      ...(google ? { google } : {}),
+    }))
+      await step();
   };
   const write = (content: string) => {
     mkdirSync(join(settings, ".."), { recursive: true });
     writeFileSync(settings, content);
   };
-  return { home, settings, commands, preflights, setUp, write };
+  return { home, settings, commands, inputs, preflights, setUp, write };
 };
 
 const isPreflight = (command: string) => command === "openshell-gateway config preflight";
@@ -72,6 +81,29 @@ test("settings that the gateway refuses are taken back, and setup says so, each 
     assert.match(preflights[attempt - 1] ?? "", /declawter-guard/);
   }
   assert.ok(!commands.includes("systemctl --user restart openshell-gateway"));
+});
+
+test("settings with which the gateway does not start are taken back, and the gateway starts with the old ones", async (t) => {
+  const restart = "systemctl --user restart openshell-gateway";
+  for (const broken of [restart, "openshell sandbox list --names"]) {
+    const { settings, commands, setUp, write } = computer(t, (command) => command === broken);
+    write(own);
+    await assert.rejects(setUp(), /Your old file is back in place/);
+    assert.equal(readFileSync(settings, "utf8"), own);
+    assert.equal(commands.filter((command) => command === restart).length, 2);
+    assert.ok(!commands.some((command) => command.startsWith("openclaw config")));
+  }
+});
+
+test("setup turns the record of OpenShell on and gives the agent its two tools alone", async (t) => {
+  const { commands, inputs, setUp } = computer(t);
+  await setUp();
+  assert.ok(commands.includes("openshell settings set --global --key ocsf_json_enabled --value true --yes"));
+  const [settings = "{}"] = inputs;
+  assert.deepEqual(JSON.parse(settings).agents.entries.declawter.tools.allow, [
+    "declawter_browser",
+    "declawter_report",
+  ]);
 });
 
 test("a settings file that did not exist before is gone again after a refusal", async (t) => {

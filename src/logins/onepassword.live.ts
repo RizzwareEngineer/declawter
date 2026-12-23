@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { after, test } from "node:test";
+import { browserCommand } from "../core/browser.ts";
 import { type AskAgent, createEngine } from "../core/engine.ts";
 import type { Feature } from "../core/feature.ts";
 import { planHash } from "../core/plan.ts";
@@ -19,6 +20,7 @@ const site = "host.openshell.internal:8898";
 const username = "lamp-reader@example.net";
 const password = "Kettle&Violet=77%Harbor";
 const received: { url: string; body: string }[] = [];
+const asked: string[] = [];
 const signIn = `<!doctype html><title>Sign in</title><h1>Sign in</h1><form method="post" action="/account">
 <label>User name <input name="user" type="email" required></label><label>Password <input name="pass" type="password" maxlength="40"></label>
 <button>Sign in</button></form>`;
@@ -28,6 +30,7 @@ const account = `<!doctype html><title>Account</title><h1>Your plan</h1><form me
 const server = createServer(async (request, response) => {
   const { method = "", url = "" } = request;
   const body = await text(request);
+  if (method === "GET") asked.push(url);
   if (method === "POST") received.push({ url, body });
   const sent = new URLSearchParams(body);
   const page = (content: string) => response.writeHead(200, { "content-type": "text/html" }).end(content);
@@ -72,6 +75,7 @@ const askAgent: AskAgent = async ({ sessionKey, message }) => {
     return page;
   };
   const ref = (page: string, sign: RegExp) => /\[ref=(\w+)\]/.exec(sign.exec(page)?.[0] ?? "")?.[1] ?? "";
+  await askForPlaceholder(sessionKey);
   const first = await use({ command: "goto", target: "{{start}}" });
   await use({ command: "fill", target: ref(first, /textbox "User name".*/), text: "{{username}}" });
   await use({ command: "fill", target: ref(first, /textbox "Password".*/), text: "{{password}}" });
@@ -80,6 +84,30 @@ const askAgent: AskAgent = async ({ sessionKey, message }) => {
   const end = await use({ command: "click", target: ref(inside, /button "Cancel my plan".*/) });
   assert.match(end, /Your plan is cancelled/);
   engine.takeReport(sessionKey, { outcome: "done", summary: "The page says your plan is cancelled" });
+};
+const askForPlaceholder = async (sessionKey: string) => {
+  const sandbox = `dcjob-${sessionKey.split("job-")[1]?.replaceAll("-", "").slice(0, 12)}`;
+  const inSandbox = async (...argv: string[]) => {
+    const env = ["--env", "HOME=/sandbox", "--env", "PLAYWRIGHT_BROWSERS_PATH=/opt/browsers"];
+    const command = [
+      "openshell",
+      "sandbox",
+      "exec",
+      "-n",
+      sandbox,
+      "--no-login-shell",
+      ...env,
+      "--",
+      ...argv,
+    ];
+    return (await shell(command)).stdout.trim();
+  };
+  const held = await inSandbox("printenv", "DECLAWTER_PASSWORD");
+  assert.match(held, /^openshell:resolve:env:/);
+  const spellings = [held, encodeURIComponent(held), held.replace("o", "%6f"), held.replace("o", "%256f")];
+  for (const place of ["find?q=", "find/"])
+    for (const word of spellings)
+      await inSandbox(...browserCommand(["goto", `http://${site}/${place}${word}`]));
 };
 const cancel: Feature = {
   kind: "subscription",
@@ -138,6 +166,8 @@ test("a job signs in with a saved login, and neither the agent nor the record ge
     assert.ok(![kept, ...commands].some((text) => text.includes(secret)));
   }
   assert.ok(!kept.includes(username));
+  assert.ok(asked.some((url) => url.startsWith("/find")));
+  assert.ok(!asked.some((url) => decodeURIComponent(url).includes(password)));
   const left = JSON.parse((await shell(["openshell", "provider", "list", "-o", "json"])).stdout);
   assert.ok(!left.providers.some(({ name }: { name: string }) => name === login.name));
 });

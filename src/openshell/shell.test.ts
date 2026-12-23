@@ -23,6 +23,18 @@ test("a program that hangs is ended, and does not count as done", async () => {
   assert.ok(Date.now() - started < 6000);
 });
 
+test("a program that leaves a child behind is not waited for, and keeps its answer", async () => {
+  const child = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"],
+    { stdio: "inherit" }).unref();`;
+  const started = Date.now();
+  const [ends, hangs] = await Promise.all([
+    shell([process.execPath, "-e", `${child} process.stdout.write("started")`]),
+    shell([process.execPath, "-e", `${child} setTimeout(() => {}, 15000)`], { timeoutMs: 1500 }),
+  ]);
+  assert.deepEqual([ends.code, ends.stdout, hangs.code], [0, "started", 124]);
+  assert.ok(Date.now() - started < 10_000);
+});
+
 test("a program that writes without end is ended before it fills the memory", async () => {
   const flood = `const part = "a".repeat(2 ** 20);
     let left = 40;

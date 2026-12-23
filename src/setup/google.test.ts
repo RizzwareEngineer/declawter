@@ -99,6 +99,21 @@ test("a broken request does not end the sign-in", async (t) => {
   assert.equal(await token, "lasting");
 });
 
+test("a request on a connection that outlives the sign-in breaks nothing", async (t) => {
+  const { places } = await google(t, { body: { refresh_token: "lasting", scope: mailScope } });
+  const { shown, token } = start(places, 3000);
+  const address = await shown;
+  const { port } = new URL(address.searchParams.get("redirect_uri") ?? "");
+  const late = connect({ host: "127.0.0.1", port: Number(port) });
+  t.after(() => late.destroy());
+  await new Promise<void>((settle) => late.write("GET /favicon.ico HTTP/1.1\r\n", () => settle()));
+  await comeBack(address, { code: "one-time" });
+  assert.equal(await token, "lasting");
+  const answered = new Promise((settle) => late.on("data", (data) => settle(String(data).split("\r\n")[0])));
+  late.write("Host: 127.0.0.1\r\n\r\n");
+  assert.equal(await answered, "HTTP/1.1 404 Not Found");
+});
+
 test("the sign-in listens for this computer alone", async (t) => {
   const { places } = await google(t, { body: { refresh_token: "lasting", scope: mailScope } });
   const { shown, token } = start(places, 3000);

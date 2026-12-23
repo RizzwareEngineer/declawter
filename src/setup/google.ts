@@ -68,7 +68,7 @@ export const signIn = ({ client, show, places = google, timeoutMs = 15 * 60_000 
   const state = randomBytes(16).toString("hex");
   return new Promise<string>((settle, fail) => {
     const server = createServer(async (request, answer) => {
-      const url = URL.parse(request.url ?? "", redirect());
+      const url = URL.parse(request.url ?? "", redirect);
       const code = url?.searchParams.get("code");
       const refused = url?.searchParams.get("error");
       if (url?.pathname !== "/" || url.searchParams.get("state") !== state || !(code || refused)) {
@@ -85,22 +85,23 @@ export const signIn = ({ client, show, places = google, timeoutMs = 15 * 60_000 
       };
       try {
         if (!code) throw new Error("Google access was declined");
-        const token = await exchange(client, code, verifier, redirect(), places.token);
+        const token = await exchange(client, code, verifier, redirect, places.token);
         finish(`${app.name} can read your mail now. You can close this tab.`, () => settle(token));
       } catch (problem) {
         finish(`${app.name} got no access. Go back to the terminal.`, () => fail(problem));
       }
     });
-    const redirect = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    let redirect = "";
     const timer = setTimeout(() => {
       server.close();
       server.closeAllConnections();
       fail(new Error("Nobody finished the sign-in at Google"));
     }, timeoutMs);
     server.listen(0, "127.0.0.1", () => {
+      redirect = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
       const question = new URLSearchParams({
         client_id: client.id,
-        redirect_uri: redirect(),
+        redirect_uri: redirect,
         response_type: "code",
         scope: mailScope,
         access_type: "offline",

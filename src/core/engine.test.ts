@@ -247,7 +247,7 @@ test("the result says when an approval could not be closed", async () => {
   await engine.idle();
   assert.equal(
     state.job(id).summary,
-    "You are out. Its approval could not be closed. Restart OpenClaw to close it",
+    "You are out. Its approval could not be closed yet. DeClawter tries again every hour",
   );
   assert.equal(state.job(id).proof.closed, false);
 });
@@ -747,8 +747,10 @@ test("a start page that does not open ends the job, and no agent runs", async ()
   assert.deepEqual([status, summary], ["failed", "www.example.com did not open"]);
 });
 
+const refused = "### Error\nnet::ERR_NETWORK_ACCESS_DENIED at https://www.example.com/leave";
+
 test("a start page that leads to a closed site ends in an offer to open that site", async () => {
-  const failed = { code: 1, stdout: "", stderr: "### Error" };
+  const failed = { code: 1, stdout: "", stderr: refused };
   const setup = setUp({
     machine: {
       blocked: ["www.example.com", "account.example.com", "ads.example.org", "login.example.com"],
@@ -758,7 +760,7 @@ test("a start page that leads to a closed site ends in an offer to open that sit
   });
   assert.equal(
     (await finished(setup)).summary,
-    "It also needs login.example.com, account.example.com. Approve it again to open those sites",
+    "The start page tried to open login.example.com, which is closed. Approve it again to open login.example.com, account.example.com",
   );
   assert.deepEqual(setup.state.findings()[0]?.plan, {
     ...leave,
@@ -918,6 +920,59 @@ test("a start goes on when the list of sandboxes can't be read", async () => {
   assert.equal(problems.length, 1);
 });
 
+test("the clean-up is tried again each hour until it worked, and leaves running jobs alone", async () => {
+  let trouble = true;
+  const turn = Promise.withResolvers<void>();
+  const running = Promise.withResolvers<void>();
+  let loginTries = 0;
+  const { engine, state, machine, approve } = setUp({
+    machine: {
+      sandboxes: ["dcjob-0123456789ab"],
+      fails: (command) => trouble && command === "openshell sandbox list",
+    },
+    logins: lending(
+      (_login, use) => use("lamp.reader"),
+      async () => {
+        loginTries += 1;
+        if (loginTries < 3) throw new Error("The login is still there");
+      },
+    ),
+    agent: async (ours, sessionKey) => {
+      running.resolve();
+      await turn.promise;
+      ours.takeReport(sessionKey, doneReport);
+    },
+  });
+  await engine.start();
+  assert.equal(machine.sandboxes.size, 1);
+  const id = approve();
+  await running.promise;
+  trouble = false;
+  await engine.everyHour();
+  assert.deepEqual([...machine.sandboxes], machine.made);
+  await engine.everyHour();
+  await engine.everyHour();
+  assert.equal(loginTries, 3);
+  assert.equal(machine.events.filter((event) => event === "openshell sandbox list").length, 3);
+  turn.resolve();
+  await engine.idle();
+  assert.equal(state.job(id).status, "done");
+});
+
+test("a sandbox that a job could not delete goes with the next clean-up", async () => {
+  let trouble = true;
+  const setup = setUp({
+    machine: { fails: (command) => trouble && command === "openshell sandbox delete" },
+    agent: reports(doneReport),
+  });
+  await setup.engine.start();
+  await finished(setup);
+  assert.equal(setup.machine.sandboxes.size, 1);
+  trouble = false;
+  await setup.engine.everyHour();
+  assert.equal(setup.machine.sandboxes.size, 0);
+});
+
 test("a job closes its sites first, then reads the log, then deletes the sandbox", async () => {
   const setup = setUp({ agent: reports(doneReport) });
   await finished(setup);
@@ -1011,7 +1066,6 @@ test("a failed closing is tried twice more, and a deleted sandbox needs no warni
 
 test("a site that can't open is not offered, and the result says why", async () => {
   const cases = [
-    ["www.example.com", "An approval opens each site once"],
     ["10.0.0.5", "10.0.0.5 is not a public site name"],
     ["printer.lan", "printer.lan is not a public site name"],
     ["sso.example.net:8443", "sso.example.net:8443 is not a public site name"],
@@ -1024,6 +1078,53 @@ test("a site that can't open is not offered, and the result says why", async () 
     const { status, summary } = await finished(setup);
     assert.deepEqual([status, summary], ["failed", `It also needs ${site}. ${reason}`]);
     assert.deepEqual(setup.state.findings()[0]?.plan, leave);
+  }
+});
+
+test("an approved site is not offered again when one of its requests was refused", async () => {
+  const setup = setUp({
+    machine: { blocked: ["www.example.com"] },
+    agent: reports({ outcome: "needs-site", summary: "Elsewhere", site: "www.example.com" }),
+  });
+  assert.equal((await finished(setup)).summary, "Elsewhere");
+  assert.deepEqual(setup.state.findings()[0]?.plan, leave);
+});
+
+test("a start page that is only slow asks for no other site", async () => {
+  const slow = "### Error\nTimeoutError: page.goto: Timeout 60000ms exceeded";
+  const setup = setUp({
+    machine: {
+      blocked: ["ads.example.org", "accounts.example.net"],
+      exec: ({ argv }) => (argv.includes("goto") ? { code: 1, stdout: "", stderr: slow } : ""),
+    },
+    agent: async () => assert.fail("must not run"),
+  });
+  assert.equal((await finished(setup)).summary, "www.example.com did not open");
+  assert.deepEqual(setup.state.findings()[0]?.plan, leave);
+});
+
+test("a page can add at most five related sites to an offer, and none of a stranger on a shared host", async () => {
+  const offeredFor = async (own: string, site: string, blocked: string[]) => {
+    const plan: Plan = { ...leave, openings: [{ type: "use-site", site: own }] };
+    const setup = setUp({
+      plan,
+      machine: { blocked },
+      agent: reports({ outcome: "needs-site", summary: "Elsewhere", site }),
+    });
+    await finished(setup);
+    return setup.state
+      .findings()[0]
+      ?.plan.openings.slice(1)
+      .map((opening) => "site" in opening && opening.site);
+  };
+  const many = Array.from({ length: 1400 }, (_, index) => `a${index}.example.com`);
+  assert.deepEqual(await offeredFor("www.example.com", "a9.example.com", [...many, ...many]), [
+    ...["a9.example.com", "a0.example.com", "a1.example.com", "a2.example.com"],
+    ...["a3.example.com", "a4.example.com"],
+  ]);
+  for (const host of ["github.io", "myshopify.com", "web.app"]) {
+    const sites = [`cdn.shop.${host}`, `stranger.${host}`];
+    assert.deepEqual(await offeredFor(`shop.${host}`, `cdn.shop.${host}`, sites), [`cdn.shop.${host}`]);
   }
 });
 

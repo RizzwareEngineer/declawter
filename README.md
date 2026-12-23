@@ -69,8 +69,9 @@ A login is lent to one job on the one site that you approved. OpenShell holds th
 
 ## What it does not promise
 
-- The guard finds your details in the forms that sites use: in fields, split over fields, encoded, and hashed. It can't find every disguise: look-alike letters, reversed text, a text cut into a list of letters, base64 in pieces under 16 characters, a house number behind the street, or your last name before an initial can pass. A site only gets a chance at these after you opened it.
+- The guard finds your details in the forms that sites use: in fields, split over fields, encoded, and hashed. It can't find every disguise: look-alike letters, reversed text, a text cut into a list of letters, base64 in pieces under 16 characters, a house number behind the street, your last name before an initial, base64 of data packed with brotli or bare deflate, or a phone number or street written as hex can pass. So can rarer hashes, such as SHA-3. A site only gets a chance at these after you opened it.
 - OpenShell does not show middleware the `Cookie` and `Authorization` headers, so the guard can't check those two.
+- Claude reads the pages with your details covered. A few forms slip through: a phone number that the page splits over three fields, its last four digits alone, or your name written as one word.
 - A photo of a letter goes to Claude, with the name and address that are printed on it.
 - While a job types into a page, a value such as your email is an argument of a program. Other users of the same computer could read it there. Use DeClawter on a computer of your own.
 - A site that refuses automated visitors is never tricked. The job then becomes a step for you.

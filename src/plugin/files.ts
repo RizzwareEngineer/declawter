@@ -1,8 +1,18 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Details, detailNames } from "../core/types.ts";
+import { type DetailName, type Details, detailNames } from "../core/types.ts";
 import { readDetails } from "../guard/details.ts";
 import { prepare } from "../guard/rules.ts";
+
+const isUsable = (name: DetailName, value: unknown) => {
+  if (typeof value !== "string") return false;
+  try {
+    prepare({ [name]: [value] });
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const pngStart = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 const pngEnd = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
@@ -52,12 +62,25 @@ export const mergeDetails = (known: Details, more: Details): Details => {
   return Object.fromEntries(changed);
 };
 
+const usable = (file: string): Details => {
+  try {
+    const content = Object(JSON.parse(readFileSync(file, "utf8"))) as Record<string, unknown>;
+    const known = detailNames.flatMap((name) => {
+      const values = [content[name] ?? []].flat().filter((value) => isUsable(name, value));
+      return values.length > 0 ? [[name, values]] : [];
+    });
+    return Object.fromEntries(known);
+  } catch {
+    return {};
+  }
+};
+
 export const recoverDetails = (file: string): Details => {
   try {
     if (existsSync(file)) chmodSync(file, 0o600);
     return readDetails(file);
   } catch {
-    return {};
+    return usable(file);
   }
 };
 

@@ -104,7 +104,7 @@ export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test
         id: app.id,
         start: async ({ stateDir }) => {
           const started = start(join(stateDir, app.id));
-          const timer = background(() => setInterval(() => background(started.engine.startDueScans), hour));
+          const timer = background(() => setInterval(() => background(started.engine.everyHour), hour));
           running = { ...started, timer };
           await background(started.engine.start).catch(logProblem);
         },

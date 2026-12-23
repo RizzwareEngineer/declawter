@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   type Access,
   closedNetwork,
+  mailProvider,
   type Network,
   networkFor,
   type Policy,
@@ -110,6 +111,17 @@ export const createGate = (run: Shell, test?: TestPlaces) => {
     return answer.providers.map((provider) => provider.name).sort();
   };
 
+  const attach = async (sandbox: string, provider: string) => {
+    try {
+      await succeed(run, ["openshell", "sandbox", "provider", "attach", sandbox, provider]);
+    } catch (problem) {
+      const known = await succeed(run, ["openshell", "provider", "list", "--names"]).catch(() => provider);
+      if (provider !== mailProvider || known.split("\n").some((name) => name.trim() === provider))
+        throw problem;
+      throw new Error('Gmail is not connected. The README of DeClawter says how, under "Set it up"');
+    }
+  };
+
   const prove = async (candidate: Policy, boundary: Policy) => {
     const answer = await withFiles(
       { "live.json": reachOnly(candidate), "approved.json": reachOnly(boundary) },
@@ -170,9 +182,7 @@ export const createGate = (run: Shell, test?: TestPlaces) => {
     }
     const approved: Policy = { ...before.policy, ...wanted };
     try {
-      for (const provider of providers) {
-        await succeed(run, ["openshell", "sandbox", "provider", "attach", sandbox, provider]);
-      }
+      for (const provider of providers) await attach(sandbox, provider);
       await write(sandbox, approved);
       const [full, credentials] = await Promise.all([readLoaded(sandbox), attached(sandbox)]);
       const prover = await prove(full.policy, approved);

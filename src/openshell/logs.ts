@@ -27,6 +27,8 @@ const reasons: [RegExp, string][] = [
 ];
 
 const isCutAtTheEnd = /^L7 tunnel closed .*policy changed/;
+const cut = "The approval ended, so this open connection was cut";
+const closed = "The site is not approved";
 const isUnreachable = /policy_dns_upstream/;
 
 const codeOf = (event: Event) => `${event.status_detail ?? ""} ${event.firewall_rule?.type ?? ""}`;
@@ -34,10 +36,8 @@ const codeOf = (event: Event) => `${event.status_detail ?? ""} ${event.firewall_
 const reasonFor = (event: Event) => {
   const known = reasons.find(([sign]) => sign.test(codeOf(event)))?.[1];
   if (known) return known;
-  if (isCutAtTheEnd.test(event.message ?? "")) return "The approval ended, so this open connection was cut";
-  return event.class_uid === request
-    ? "The site is approved, but not this request"
-    : "The site is not approved";
+  if (event.class_uid === connection && isCutAtTheEnd.test(event.message ?? "")) return cut;
+  return event.class_uid === request ? "The site is approved, but not this request" : closed;
 };
 
 const place = (host: string, port: number | undefined, path = "") =>
@@ -80,6 +80,11 @@ const isRepeated = (entry: Entry, entries: Entry[]) =>
       entry.at - earlier.at < 1000,
   );
 
+const afterCut = (entry: Entry, entries: Entry[]) =>
+  entry.reason === closed && entries.some(({ reason, target }) => reason === cut && target === entry.target)
+    ? { ...entry, reason: "The approval of this site had ended" }
+    : entry;
+
 const comesAfterAllowing = (event: Event) =>
   event.class_uid === request && event.action === "Denied" && /middleware|credential/.test(codeOf(event));
 
@@ -116,7 +121,7 @@ export const parseLog = (text: string, onUnread?: OnUnread): Entry[] => {
     const hasPath = event.http_request?.url?.path !== undefined;
     const allowed = comesAfterAllowing(event) ? firstAllowed(entry, hasPath, entries) : undefined;
     if (allowed) Object.assign(allowed, { ...entry, target: allowed.target });
-    else if (!isRepeated(entry, entries)) entries.push(entry);
+    else if (!isRepeated(entry, entries)) entries.push(afterCut(entry, entries));
   }
   return entries;
 };

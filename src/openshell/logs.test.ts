@@ -65,6 +65,26 @@ test("a connection that the end of the approval cut says so", () => {
   ]);
 });
 
+test("after that cut the site is not called unapproved, and a refusal keeps its own reason", () => {
+  const message = "L7 tunnel closed before inspection because policy changed: policy generation is stale";
+  const other = { domain: "www.example.org", port: 443 };
+  const http_request = http("POST", "/form");
+  assert.deepEqual(
+    summary(
+      line(0, event(4001, "Denied", "opa", { message })),
+      line(1500, event(4001, "Denied", "opa", {})),
+      line(1600, event(4001, "Denied", "opa", { dst_endpoint: other })),
+      line(1700, event(4002, "Denied", "l7", { message, http_request })),
+    ).map(([, , , reason]) => reason),
+    [
+      "The approval ended, so this open connection was cut",
+      "The approval of this site had ended",
+      "The site is not approved",
+      "The site is approved, but not this request",
+    ],
+  );
+});
+
 test("a request that the guard or the login check stops is listed once, as blocked", () => {
   const post = { http_request: http("POST", "/form") };
   const personal = { ...post, status_detail: "middleware_denied:personal-details:personal_data" };

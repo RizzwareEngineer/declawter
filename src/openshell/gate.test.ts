@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { closedPolicy, fakeOpenShell } from "./fake.ts";
 import { createGate } from "./gate.ts";
 import { type Access, networkFor, type Policy } from "./policy.ts";
+import type { Shell } from "./shell.ts";
 
 const shop: Access = {
   openings: [{ type: "use-site", site: "www.example.com" }],
@@ -192,6 +193,26 @@ test("a login that can't be taken away after a failed opening is reported with t
     fails: (command) => command.includes("provider detach"),
   });
   await assert.rejects(createGate(shell.run).open("job-1", shop), /prover.*did not close/s);
+});
+
+test("a mailbox that was never connected is named, and any other failure keeps its words", async () => {
+  const mail: Access = { openings: [{ type: "gmail-read" }], details: [] };
+  for (const [known, message] of [
+    ["dummy-site\n", /^Gmail is not connected\. The README of DeClawter says how/],
+    ["dummy-site\ndeclawter-gmail\n", /provider attach|no answer/],
+    [undefined, /provider attach|no answer/],
+  ] as const) {
+    const shell = fakeOpenShell({ fails: (command) => command.includes("provider attach") });
+    const run: Shell = async (argv) =>
+      argv.join(" ") === "openshell provider list --names"
+        ? { code: known === undefined ? 1 : 0, stdout: known ?? "", stderr: "" }
+        : shell.run(argv);
+    await assert.rejects(createGate(run).open("job-1", mail), (problem: Error) => {
+      assert.match(problem.message, message);
+      return true;
+    });
+    assert.deepEqual(shell.state.policy.network_policies, {});
+  }
 });
 
 test("two openings of one sandbox at the same time open it once", async () => {

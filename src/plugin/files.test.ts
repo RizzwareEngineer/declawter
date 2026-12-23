@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { readDetails } from "../guard/details.ts";
-import { createPictures, photoFrom, saveDetails } from "./files.ts";
+import { createPictures, photoFrom, recoverDetails, saveDetails } from "./files.ts";
 
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const jobId = "0b6a1c1e-8c35-4d7f-9d59-0f4f0f2f6a11";
@@ -50,6 +50,19 @@ test("details that the guard can't use are refused and leave the file as it was"
   const before = readFileSync(file, "utf8");
   assert.throws(() => saveDetails(file, readDetails(file), { "birth date": ["soon"] }));
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("one bad value in the file does not cost the others", () => {
+  const file = join(folder, "details.json");
+  const good = { email: ["marisol@example.com", "second@example.com"], phone: ["5550104477"] };
+  writeFileSync(file, JSON.stringify({ ...good, "birth date": "not a date", city: [7], nickname: "Mari" }));
+  assert.deepEqual(recoverDetails(file), good);
+  saveDetails(file, recoverDetails(file), { city: ["Millbrook"] });
+  assert.deepEqual(readDetails(file), { ...good, city: ["Millbrook"] });
+  for (const content of ["{", "null", "[]", "7"]) {
+    writeFileSync(file, content);
+    assert.deepEqual(recoverDetails(file), {}, content);
+  }
 });
 
 test("a photo is taken only when it arrived whole and is of the type that it says", () => {

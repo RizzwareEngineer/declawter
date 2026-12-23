@@ -6,8 +6,23 @@ export const isWithin = (host: string, domain: string) => host === domain || hos
 const secondLevels = new Set(["co", "com", "net", "org"]);
 const flatCountries = new Set(["ai", "at", "be", "ca", "ch", "co", "de", "dk", "eu", "ie", "io", "nl", "tv"]);
 
+const sharedHosts = [
+  ...["amazonaws.com", "azurewebsites.net", "blogspot.com", "cloudfront.net", "firebaseapp.com", "github.io"],
+  ...[
+    "gitlab.io",
+    "herokuapp.com",
+    "myshopify.com",
+    "netlify.app",
+    "onrender.com",
+    "pages.dev",
+    "vercel.app",
+  ],
+  ...["web.app", "webflow.io", "weebly.com", "wixsite.com", "wordpress.com", "workers.dev"],
+];
+
 export const ownDomain = (host: string) => {
   if (!/^([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(host)) return undefined;
+  if (sharedHosts.some((shared) => isWithin(host, shared))) return undefined;
   const labels = host.split(".");
   const [suffix = "", name = ""] = labels.toReversed();
   const country = suffix.length === 2;

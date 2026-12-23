@@ -64,11 +64,13 @@ const PageRead = Type.Object({
 
 const noPasswordField =
   'This is no password field, or it can\'t be read. If a new snapshot shows no password field either, report "needs-person"';
+const refusedPage = "net::ERR_NETWORK_ACCESS_DENIED";
+const mostRelated = 5;
 const minute = 60_000;
 const day = 24 * 60 * minute;
 export const sessionPrefix = `agent:${app.id}:job-`;
 const prefix = "dcjob-";
-const sandboxFor = (job: Job) => `${prefix}${job.id.replaceAll("-", "").slice(0, 12)}`;
+const sandboxFor = (jobId: string) => `${prefix}${jobId.replaceAll("-", "").slice(0, 12)}`;
 const outputOf = (problem: unknown) =>
   problem instanceof ProgramFailure ? problem.output : messageOf(problem);
 const isForPeople = (problem: unknown): problem is Error =>
@@ -96,6 +98,7 @@ export const createEngine = (parts: EngineParts) => {
   const usernames = new Map<string, string>();
   const active = new Map<string, { stop: AbortController; ended: Promise<void> }>();
   let stopped = false;
+  let isCleanedUp = false;
 
   const featureFor = (kind: Kind) => {
     const feature = features.find((candidate) => candidate.kind === kind);
@@ -131,24 +134,45 @@ export const createEngine = (parts: EngineParts) => {
     );
   };
 
+  const succeeded = (work: Promise<unknown> | undefined) =>
+    Promise.resolve(work).then(
+      () => true,
+      (problem) => {
+        logProblem(problem);
+        return false;
+      },
+    );
+
   const remove = (sandbox: string) => succeed(run, ["openshell", "sandbox", "delete", sandbox]);
 
   const close = (sandbox: string) => inTries(() => gate.close(sandbox));
 
-  const removeLeftOvers = async () => {
+  const removeSandboxes = async () => {
     const names = await succeed(run, ["openshell", "sandbox", "list", "--names", "--page-size", "1000"]);
+    const inUse = [...active.keys()].map(sandboxFor);
     const left = names
       .split("\n")
       .map((name) => name.trim())
-      .filter((name) => name.startsWith(prefix));
-    await Promise.all(
-      left.map((sandbox) =>
-        remove(sandbox).catch(async (problem) => {
-          logProblem(problem);
-          await close(sandbox).catch(logProblem);
-        }),
-      ),
+      .filter((name) => name.startsWith(prefix) && !inUse.includes(name));
+    const removed = await Promise.all(
+      left.map(async (sandbox) => {
+        if (await succeeded(remove(sandbox))) return true;
+        await succeeded(close(sandbox));
+        return false;
+      }),
     );
+    return removed.every(Boolean);
+  };
+
+  const cleanUp = async () => {
+    if (isCleanedUp) return;
+    isCleanedUp = true;
+    const sandboxes = await removeSandboxes().catch((problem) => {
+      logProblem(problem);
+      return false;
+    });
+    const logins = await succeeded(parts.logins?.removeLeftOvers());
+    if (!sandboxes || !logins) isCleanedUp = false;
   };
 
   const picture = async (sandbox: string) => {
@@ -168,30 +192,35 @@ export const createEngine = (parts: EngineParts) => {
 
   const coverFor = (job: Job, text: string) => cover(text, parts.details(), usernames.get(job.id));
 
-  const blockedSites = async (sandbox: string) =>
-    (await readLog(run, sandbox)).flatMap(({ verdict, target }) =>
-      verdict === "blocked" ? (target.split("/")[0] ?? []) : [],
-    );
+  const closedSites = async ({ plan }: Job, sandbox: string) => {
+    const approved = plan.openings.flatMap((opening) => ("site" in opening ? [opening.site] : []));
+    return (await readLog(run, sandbox)).flatMap(({ verdict, target }) => {
+      const site = target.split("/")[0] ?? "";
+      return verdict === "blocked" && !approved.includes(site) ? [site] : [];
+    });
+  };
 
-  const offer = ({ plan }: Job, site: string, blocked: string[]): Result => {
+  const offer = ({ plan }: Job, site: string, closed: string[], need: string): Result => {
     const withSites = (sites: string[]): Plan => ({
       ...plan,
       steps: [...plan.steps, `Also open ${sites.join(", ")}`],
       openings: [...plan.openings, ...sites.map((name) => ({ type: "use-site" as const, site: name }))],
     });
     const reason = whyClosed(withSites([site]), test);
-    if (reason) return { status: "failed", summary: `It also needs ${site}. ${reason}` };
+    if (reason) return { status: "failed", summary: `${need}. ${reason}` };
     const domains = plan.openings.flatMap((opening) =>
       "site" in opening ? (ownDomain(opening.site) ?? []) : [],
     );
-    const related = [...new Set(blocked)].filter(
-      (name) =>
-        name !== site && domains.includes(ownDomain(name) ?? "") && canOpen(withSites([site, name]), test),
-    );
+    const related = [...new Set(closed)]
+      .filter(
+        (name) =>
+          name !== site && domains.includes(ownDomain(name) ?? "") && canOpen(withSites([site, name]), test),
+      )
+      .slice(0, mostRelated);
     const sites = [site, ...related];
     return {
       status: "failed",
-      summary: `It also needs ${sites.join(", ")}. Approve it again to open ${sites.length === 1 ? "that site" : "those sites"}`,
+      summary: `${need}. Approve it again to open ${sites.length === 1 ? "that site" : sites.join(", ")}`,
       nextPlan: withSites(sites),
     };
   };
@@ -219,8 +248,8 @@ export const createEngine = (parts: EngineParts) => {
     }
     const { site } = report;
     if (report.outcome === "needs-site" && site) {
-      const blocked = await blockedSites(sandbox);
-      if (blocked.includes(site)) return offer(job, site, blocked);
+      const closed = await closedSites(job, sandbox);
+      if (closed.includes(site)) return offer(job, site, closed, `It also needs ${site}`);
     }
     return { status: "failed", summary };
   };
@@ -239,7 +268,7 @@ export const createEngine = (parts: EngineParts) => {
       await inside(sandbox, visit).catch((problem) => {
         signal.throwIfAborted();
         logProblem(problem);
-        throw new Error(`${new URL(url).host} did not open`);
+        throw new Error(`${new URL(url).host} did not open`, { cause: problem });
       });
       signal.throwIfAborted();
     };
@@ -281,16 +310,15 @@ export const createEngine = (parts: EngineParts) => {
           await openPage(start);
         } catch (problem) {
           signal.throwIfAborted();
-          const approved = job.plan.openings.flatMap((opening) => ("site" in opening ? [opening.site] : []));
-          const blocked = (
-            await blockedSites(sandbox).catch((unread) => {
-              logProblem(unread);
-              return [];
-            })
-          ).filter((site) => !approved.includes(site));
-          const next = blocked.at(-1);
+          const { cause } = problem as Error;
+          if (!outputOf(cause).includes(refusedPage)) throw problem;
+          const closed = await closedSites(job, sandbox).catch((unread) => {
+            logProblem(unread);
+            return [];
+          });
+          const next = closed.at(-1);
           if (!next) throw problem;
-          return offer(job, next, blocked);
+          return offer(job, next, closed, `The start page tried to open ${next}, which is closed`);
         }
         const sessionKey = `${sessionPrefix}${job.id}`;
         const visit: Visit = { sandbox, job, start, busy: false, ...(signIn ? { signIn } : {}) };
@@ -355,15 +383,6 @@ export const createEngine = (parts: EngineParts) => {
     return gate.open(sandbox, { openings, details, ...(login ? { login } : {}) });
   };
 
-  const succeeded = (work: Promise<unknown>) =>
-    work.then(
-      () => true,
-      (problem) => {
-        logProblem(problem);
-        return false;
-      },
-    );
-
   const keepActivity = async (job: Job, sandbox: string) => {
     let isWhole = true;
     const entries = await readLog(run, sandbox, (problem) => {
@@ -378,7 +397,7 @@ export const createEngine = (parts: EngineParts) => {
   };
 
   const workInSandbox = async (job: Job, stop: AbortController): Promise<Result> => {
-    const sandbox = sandboxFor(job);
+    const sandbox = sandboxFor(job.id);
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(longestJob)]);
     const needsSandbox = job.plan.openings.length > 0;
     let result: Result;
@@ -397,10 +416,11 @@ export const createEngine = (parts: EngineParts) => {
         return false;
       });
       const removed = await succeeded(remove(sandbox));
+      if (!removed) isCleanedUp = false;
       if (!closed && !removed) {
         result = {
           ...result,
-          summary: `${result.summary}. Its approval could not be closed. Restart OpenClaw to close it`,
+          summary: `${result.summary}. Its approval could not be closed yet. ${app.name} tries again every hour`,
         };
       }
       proof = { ...proof, closed: closed || removed, ...(isWhole ? {} : { partRecord: true }) };
@@ -518,11 +538,14 @@ export const createEngine = (parts: EngineParts) => {
     visitOf(sessionKey).report = report;
   };
 
+  const everyHour = async () => {
+    await cleanUp();
+    startDueScans();
+  };
+
   const start = async () => {
     state.stopRunning();
-    await removeLeftOvers().catch(logProblem);
-    await parts.logins?.removeLeftOvers().catch(logProblem);
-    startDueScans();
+    await everyHour();
   };
 
   const stop = async () => {
@@ -536,7 +559,7 @@ export const createEngine = (parts: EngineParts) => {
     while (active.size > 0) await Promise.all([...active.values()].map((job) => job.ended));
   };
 
-  return { start, stop, idle, tick, startScan, startDueScans, useBrowser, takeReport };
+  return { start, stop, idle, tick, startScan, startDueScans, everyHour, useBrowser, takeReport };
 };
 
 export type Engine = ReturnType<typeof createEngine>;

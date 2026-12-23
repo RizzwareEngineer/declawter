@@ -7,6 +7,7 @@ export type Shell = (
 ) => Promise<Answer>;
 
 const largestAnswer = 32 * 1024 * 1024;
+const waitForChildren = 2000;
 
 export const shell: Shell = ([program = "", ...args], { input = "", timeoutMs = 60_000, env } = {}) =>
   new Promise((settle, fail) => {
@@ -27,6 +28,13 @@ export const shell: Shell = ([program = "", ...args], { input = "", timeoutMs = 
     child.stdout.on("data", collect(out));
     child.stderr.on("data", collect(err));
     child.on("error", fail);
+    child.on("exit", () => {
+      const letGo = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, waitForChildren);
+      child.on("close", () => clearTimeout(letGo));
+    });
     child.on("close", (code) =>
       settle({
         code: code ?? 124,
