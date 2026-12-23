@@ -68,7 +68,7 @@ const setUp = ({ machine: behaviour, feature, agent, plan = leave, ...parts }: S
     state.record("inbox", [{ key: "shop", company: "Shop", title: "3 emails", facts: {}, plan, seenAt: 1 }]);
     const [finding] = state.findings();
     assert.ok(finding);
-    const job = state.approve(finding.id, planHash(plan));
+    const job = state.approve(finding.id, planHash(plan), plan.confirm !== undefined);
     engine.tick();
     return job.id;
   };
@@ -265,6 +265,70 @@ test("a job that takes too long is stopped and its sandbox is removed", async ()
     ["failed", "It took too long and was stopped"],
   );
   assert.equal(machine.sandboxes.size, 0);
+});
+
+const claim: Plan = { ...leave, confirm: "I bought a filter", start: "https://www.example.com/claim" };
+const checkStep = {
+  reason: "Check on the site whether this was sent. If it was not, finish it there yourself",
+  link: "https://www.example.com/claim",
+};
+
+test("a claim that ends without a clear answer goes to the person and is not offered again", async () => {
+  const endings: [string, Setup][] = [
+    ["It took too long and was stopped", { longestJob: 40, feature: { remove: never } }],
+    ["The browser is gone", { feature: { remove: () => Promise.reject(new Error("The browser is gone")) } }],
+    ["The agent stopped without a result", { agent: async () => {} }],
+    ["The form broke", { agent: reports({ outcome: "failed", summary: "The form broke" }) }],
+  ];
+  for (const [summary, ending] of endings) {
+    const { engine, state, approve } = setUp({ ...ending, plan: claim });
+    const id = approve();
+    const awake = setTimeout(() => undefined, 5000);
+    await engine.idle();
+    clearTimeout(awake);
+    assert.deepEqual([state.job(id).status, state.job(id).summary], ["needs-person", summary]);
+    assert.deepEqual(
+      state.steps().map(({ reason, link }) => ({ reason, link })),
+      [checkStep],
+    );
+    assert.equal(state.known("inbox")[0]?.isTried, true);
+    assert.throws(approve);
+  }
+});
+
+test("a claim whose sandbox never opened was not sent, so it can be approved again", async () => {
+  const { engine, state, approve } = setUp({
+    plan: claim,
+    machine: {
+      opens: () => {
+        throw new Error("The prover did not confirm the policy");
+      },
+    },
+  });
+  const id = approve();
+  await engine.idle();
+  assert.equal(state.job(id).status, "failed");
+  assert.equal(state.known("inbox")[0]?.isTried, false);
+});
+
+test("a restart fails a job that was cut off, but asks the person to check a claim", async () => {
+  for (const [plan, status] of [
+    [leave, "failed"],
+    [claim, "needs-person"],
+  ] as const) {
+    const state = openState(":memory:");
+    state.record("inbox", [{ key: "shop", company: "Shop", title: "3", facts: {}, plan, seenAt: 1 }]);
+    const [finding] = state.findings();
+    assert.ok(finding);
+    const { id } = state.approve(finding.id, planHash(plan), plan.confirm !== undefined);
+    state.claim(1);
+    await setUp({ state }).engine.start();
+    assert.deepEqual(
+      [state.job(id).status, state.job(id).summary],
+      [status, "DeClawter stopped before this was finished"],
+    );
+    assert.equal(state.steps().length, status === "failed" ? 0 : 1);
+  }
 });
 
 test("stopping ends the running jobs and starts none of the waiting ones", async () => {

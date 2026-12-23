@@ -20,6 +20,8 @@ import type { Result, State } from "./state.ts";
 import type { Job, Kind, Login } from "./types.ts";
 import { createVisits, type Visit } from "./visits.ts";
 
+const cutShort = "DeClawter stopped before this was finished";
+
 export type AskAgent = (request: {
   sessionKey: string;
   message: string;
@@ -113,7 +115,7 @@ export const createEngine = (parts: EngineParts) => {
 
   const coverFor = (job: Job, text: string) => cover(text, parts.details(), usernames.get(job.id));
 
-  const { offer, toResult, covered } = createResults({ closedSites, coverFor, logProblem, test });
+  const { halted, offer, toResult, covered } = createResults({ closedSites, coverFor, logProblem, test });
   const { visits, useBrowser, takeReport } = createVisits(parts, inside, coverFor);
 
   const workFor = (job: Job, sandbox: string, signal: AbortSignal): Work => {
@@ -252,12 +254,15 @@ export const createEngine = (parts: EngineParts) => {
     const needsSandbox = job.plan.openings.length > 0;
     let result: Result;
     let proof: Record<string, unknown> = {};
+    let isOpen = false;
     try {
       if (needsSandbox) proof = { ...(await openSandbox(job, sandbox, signal)) };
+      isOpen = true;
       result = await doWork(job, sandbox, signal);
     } catch (problem) {
       const late = signal.aborted && !stop.signal.aborted;
-      result = { status: "failed", summary: late ? "It took too long and was stopped" : tellable(problem) };
+      const summary = late ? "It took too long and was stopped" : tellable(problem);
+      result = isOpen ? halted(job, summary) : { status: "failed", summary };
     }
     if (needsSandbox) {
       const closed = await succeeded(close(sandbox));
@@ -343,14 +348,14 @@ export const createEngine = (parts: EngineParts) => {
   };
 
   const start = async () => {
-    state.stopRunning();
+    for (const job of state.running()) state.finish(job.id, { ...halted(job, cutShort), proof: job.proof });
     await everyHour();
   };
 
   const stop = async () => {
     stopped = true;
     const running = [...active.values()];
-    for (const job of running) job.stop.abort(new Error("DeClawter stopped before this was finished"));
+    for (const job of running) job.stop.abort(new Error(cutShort));
     await Promise.all(running.map((job) => job.ended));
   };
 

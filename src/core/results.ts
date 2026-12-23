@@ -14,14 +14,21 @@ type ResultParts = {
 };
 
 export const createResults = ({ closedSites, coverFor, logProblem, test }: ResultParts) => {
-  const offer = ({ plan }: Job, site: string, closed: string[], need: string): Result => {
+  const halted = ({ findingId, plan }: Job, summary: string): Result => {
+    if (!findingId || !plan.confirm || !plan.start) return { status: "failed", summary };
+    const reason = "Check on the site whether this was sent. If it was not, finish it there yourself";
+    return { status: "needs-person", summary, steps: [{ reason, link: plan.start }] };
+  };
+
+  const offer = (job: Job, site: string, closed: string[], need: string): Result => {
+    const { plan } = job;
     const withSites = (sites: string[]): Plan => ({
       ...plan,
       steps: [...plan.steps, `Also open ${sites.join(", ")}`],
       openings: [...plan.openings, ...sites.map((name) => ({ type: "use-site" as const, site: name }))],
     });
     const reason = whyClosed(withSites([site]), test);
-    if (reason) return { status: "failed", summary: `${need}. ${reason}` };
+    if (reason) return halted(job, `${need}. ${reason}`);
     const domains = plan.openings.flatMap((opening) =>
       "site" in opening ? (ownDomain(opening.site) ?? []) : [],
     );
@@ -45,7 +52,7 @@ export const createResults = ({ closedSites, coverFor, logProblem, test }: Resul
     start: string,
     report: Report | undefined,
   ): Promise<Result> => {
-    if (!report) return { status: "failed", summary: "The agent stopped without a result" };
+    if (!report) return halted(job, "The agent stopped without a result");
     const summary = report.summary.trim().replace(/\.+$/, "");
     if (report.outcome === "done") return { status: "done", summary };
     if (report.outcome === "needs-person") {
@@ -65,7 +72,7 @@ export const createResults = ({ closedSites, coverFor, logProblem, test }: Resul
       const closed = await closedSites(job, sandbox);
       if (closed.includes(site)) return offer(job, site, closed, `It also needs ${site}`);
     }
-    return { status: "failed", summary };
+    return halted(job, summary);
   };
 
   const covered = (job: Job, result: Result): Result => {
@@ -75,12 +82,14 @@ export const createResults = ({ closedSites, coverFor, logProblem, test }: Resul
     } catch (problem) {
       logProblem(problem);
       return {
-        status: "failed",
-        summary: "Your saved details could not be read, so the result is unknown. Save your details again",
+        ...halted(
+          job,
+          "Your saved details could not be read, so the result is unknown. Save your details again",
+        ),
         ...(result.proof ? { proof: result.proof } : {}),
       };
     }
   };
 
-  return { offer, toResult, covered };
+  return { halted, offer, toResult, covered };
 };

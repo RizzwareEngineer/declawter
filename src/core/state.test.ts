@@ -350,15 +350,16 @@ test("a search runs only while its approval matches, and only once at a time", (
   assert.throws(() => state.startScan("inbox", wider), /not approved/);
 });
 
-test("a job that was cut off by a stop is failed after a restart, and can be approved again", () => {
+test("a job that was cut off by a stop is still known as running after a restart", () => {
   state.record("inbox", [found("shop@example.com")]);
   approveFirst();
   state.claim(3);
   state.close();
   state = openState(file, () => clock);
-  assert.equal(state.stopRunning(), 1);
-  assert.equal(state.jobs()[0]?.status, "failed");
-  assert.equal(approveFirst().status, "waiting");
+  assert.deepEqual(
+    state.running().map(({ status, plan: { title } }) => [status, title]),
+    [["running", state.findings()[0]?.plan.title]],
+  );
 });
 
 test("the same log read twice is stored once", () => {

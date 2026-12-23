@@ -397,11 +397,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
     if (changed === 0) throw new Error("This finding can't be changed now");
   };
 
-  const stopRunning = () =>
-    run(
-      "update job set status = 'failed', summary = 'DeClawter stopped before this was finished', ended_at = ? where status = 'running'",
-      now(),
-    );
+  const running = () => all("select * from job where status = 'running' order by started_at").map(toJob);
 
   const addActivity = (jobId: string, entries: Omit<Activity, "jobId">[]) =>
     together(() => {
@@ -469,7 +465,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
       ),
     dismiss: (id: string) => setDismissed(id, true),
     restore: (id: string) => setDismissed(id, false),
-    stopRunning,
+    running,
     addActivity,
     activityCounts: () =>
       new Map(
