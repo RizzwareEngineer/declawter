@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { assertFast } from "../testing/speed.ts";
 import { argumentsFor, type Command, cover, coverAll, coverLinks, fillIn, shorten } from "./browser.ts";
 import type { Details, Plan } from "./types.ts";
 
@@ -281,7 +282,7 @@ test("ordinary text is not covered", () => {
   for (const text of ["12 Spring Rolls", "12 spring days"]) assert.equal(cover(text, common), text);
 });
 
-test("a page is covered in time, whatever it holds", () => {
+test("a page is covered in time, whatever it holds", async () => {
   const length = 200_000;
   const fill = (text: string) => text.repeat(Math.ceil(length / text.length)).slice(0, length);
   const pages = [
@@ -315,9 +316,6 @@ test("a page is covered in time, whatever it holds", () => {
     `marisol.t+${fill("a")}`,
   ];
   for (const page of pages) {
-    const started = performance.now();
-    cover(page, saved);
-    const spent = performance.now() - started;
-    assert.ok(spent < 1000, `${JSON.stringify(page.slice(0, 12))} took ${Math.round(spent)} ms`);
+    await assertFast(JSON.stringify(page.slice(0, 12)), () => cover(page, saved));
   }
 });

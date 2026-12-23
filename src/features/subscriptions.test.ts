@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Result } from "../core/state.ts";
 import type { Found, Job, Login } from "../core/types.ts";
+import { assertFast } from "../testing/speed.ts";
 import { findingFrom, jobWith, testWork } from "../testing/work.ts";
 import { startWorld, type TestMail } from "../testing/world.ts";
 import { createSubscriptions } from "./subscriptions.ts";
@@ -1040,9 +1041,9 @@ test("a long mail that is built to be slow is read within one second", async () 
   ];
   for (const body of bodies) {
     const mails = [mail("example.com", { body })];
-    const started = performance.now();
-    await scan(mails, () => [{}, { name: "Lamps", kind: "trial", price: null, cancelledIn: 0 }]);
-    assert.ok(performance.now() - started < 1000, body.slice(0, 20));
+    await assertFast(body.slice(0, 20), () =>
+      scan(mails, () => [{}, { name: "Lamps", kind: "trial", price: null, cancelledIn: 0 }]),
+    );
   }
 });
 

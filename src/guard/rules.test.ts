@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { type TestContext, test } from "node:test";
 import zlib, { deflateSync, gzipSync } from "node:zlib";
 import { type DetailName, type Details, detailNames } from "../core/types.ts";
+import { assertFast } from "../testing/speed.ts";
 import { fieldsOf } from "./fields.ts";
 import { judge, type OutgoingRequest, prepare } from "./rules.ts";
 
@@ -926,7 +927,7 @@ test("a value that could never be found is refused", () => {
   }
 });
 
-test("a large body is judged in time", () => {
+test("a large body is judged in time", async () => {
   const largest = 262_144;
   const bodies = [
     "marisol.tenley@example.com ".repeat(9700),
@@ -947,10 +948,7 @@ test("a large body is judged in time", () => {
     `[${"4,".repeat(largest / 2 - 2)}4]`,
   ];
   for (const body of bodies) {
-    const started = performance.now();
-    inBody(body, ["email"]);
-    const spent = performance.now() - started;
-    assert.ok(spent < 1000, `${body.slice(0, 12)} took ${Math.round(spent)} ms`);
+    await assertFast(body.slice(0, 12), () => inBody(body, ["email"]));
   }
 });
 
@@ -965,7 +963,7 @@ const five: Details = {
   "birth date": ["1990-04-02", "1990-05-02", "1990-06-02", "1990-07-02", "1990-08-02"],
 };
 
-test("fields that hold only some parts of a detail are judged in time", () => {
+test("fields that hold only some parts of a detail are judged in time", async () => {
   const largest = 262_144;
   const cycle = (forms: string[]) => {
     let text = "";
@@ -1003,17 +1001,14 @@ test("fields that hold only some parts of a detail are judged in time", () => {
     const prepared = prepare(details);
     for (const [name, body] of bodies) {
       assert.ok(body.length <= largest, name);
-      const started = performance.now();
-      inBody(body, ["email"], prepared);
-      const spent = performance.now() - started;
-      assert.ok(spent < 1000, `${name} took ${Math.round(spent)} ms`);
+      await assertFast(name, () => inBody(body, ["email"], prepared));
     }
   }
 });
 
 const repeated = ["%", "\\", "&", "#", "+", "/", "=", "-", " ", '"', "0", "5", "1 ", "a", "A", "é"];
 
-test("a body of repeated or nested text is judged in time", () => {
+test("a body of repeated or nested text is judged in time", async () => {
   const largest = 262_144;
   const fill = (text: string) => text.repeat(Math.ceil(largest / text.length)).slice(0, largest);
   const numbered = (form: (at: number) => string) =>
@@ -1038,10 +1033,7 @@ test("a body of repeated or nested text is judged in time", () => {
   ];
   for (const [name, body] of bodies) {
     assert.ok(body.length <= largest, name);
-    const started = performance.now();
-    inBody(body, ["email"]);
-    const spent = performance.now() - started;
-    assert.ok(spent < 1000, `${name} took ${Math.round(spent)} ms`);
+    await assertFast(name, () => inBody(body, ["email"]));
   }
 });
 
@@ -1455,7 +1447,7 @@ const seeded = (seed: number) => () => {
   return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
 };
 
-test("a generated body of parts of details is judged in time", () => {
+test("a generated body of parts of details is judged in time", async () => {
   const seed = Number(process.env.GUARD_SEED ?? Date.now() % 1_000_000);
   const random = seeded(seed);
   const pick = <Item>(items: readonly Item[]) => items[Math.floor(random() * items.length)] as Item;
@@ -1501,10 +1493,7 @@ test("a generated body of parts of details is judged in time", () => {
     let text = "";
     for (let at = 0; text.length < largest; at += 1) text += inner(`${at.toString(36)}${pieces.join("")}`);
     const body = pick(encodings)(text.slice(0, largest * 0.7).replace(/[^\0-\x7f]/g, "")).slice(0, largest);
-    const started = performance.now();
-    inBody(body, ["email"], prepared);
-    const spent = performance.now() - started;
-    assert.ok(spent < 1000, `GUARD_SEED=${seed} round ${round} took ${Math.round(spent)} ms`);
+    await assertFast(`GUARD_SEED=${seed} round ${round}`, () => inBody(body, ["email"], prepared));
   }
 });
 

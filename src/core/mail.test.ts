@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { assertFast } from "../testing/speed.ts";
 import { testWork } from "../testing/work.ts";
 import { startWorld, type TestMail } from "../testing/world.ts";
 import { type Message, readMail, senderOf, signersOf, trashMail } from "./mail.ts";
@@ -171,12 +172,11 @@ test("a header that can't be read clearly gives no sender", () => {
   }
 });
 
-test("a sender that is built to be slow to read is read at once", () => {
-  const started = Date.now();
+test("a sender that is built to be slow to read is read at once", async () => {
   for (const part of ['"', "<", '"a" ', "<a@b> ", '"\\', "<a@b>,"]) {
-    senderOf(withHeaders({ from: part.repeat(20_000 / part.length) }));
+    const from = part.repeat(20_000 / part.length);
+    await assertFast(part, () => senderOf(withHeaders({ from })));
   }
-  assert.ok(Date.now() - started < 1000);
 });
 
 test("only a passed signature that Gmail itself reports counts", () => {
