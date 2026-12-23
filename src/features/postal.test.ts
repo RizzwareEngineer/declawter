@@ -60,28 +60,29 @@ test("the search needs no site, no mail and no details", async () => {
   assert.deepEqual(postal.scan?.plan.details, []);
   const found = await officialFound();
   assert.equal(found.company, "Credit and insurance offers");
-  assert.deepEqual(found.plan.openings, [{ type: "use-site", site: official }]);
-  assert.deepEqual(found.plan.details, address);
+  assert.deepEqual(found.plan.openings, []);
+  assert.deepEqual(found.plan.details, []);
 });
 
-test("the official opt-out is for 5 years, without the number or birth date, and stays quiet", async () => {
+test("the official opt-out is one step for the person, without the number or birth date, and stays quiet", async () => {
   const { result, browsed } = await removal(await officialFound());
-  assert.equal(browsed[0]?.start, `https://${official}/`);
-  assert.match(browsed[0]?.goal ?? "", /5 years/);
-  assert.match(browsed[0]?.goal ?? "", /Social Security number and the birth date empty/);
+  assert.deepEqual(browsed, []);
+  assert.equal(result.status, "needs-person");
+  assert.equal(result.steps?.length, 1);
+  assert.equal(result.steps?.[0]?.link, `https://${official}/`);
+  assert.match(result.steps?.[0]?.reason ?? "", /electronic opt-out for 5 years/);
+  assert.match(result.steps?.[0]?.reason ?? "", /Leave the Social Security number and birth date empty/);
   assert.equal(result.quietDays, 1700);
-  const { steps } = (await officialFound()).plan;
-  assert.match(steps.join("\n"), /Leave the Social Security number and birth date empty/);
 });
 
-test("when the form needs more, the person gets the official link and no other", async () => {
-  const { result } = await removal(await officialFound(), {
+test("when a sender's form needs more, the person gets the sender's site and no other link", async () => {
+  const { result } = await removal(await picture(), {
     status: "needs-person",
     summary: "It asks for a birth date",
     steps: [{ reason: "Fill it in", link: "https://elsewhere.example.com/" }],
   });
   assert.equal(result.status, "needs-person");
-  assert.deepEqual(result.steps, [{ reason: "Fill it in", link: `https://${official}/` }]);
+  assert.deepEqual(result.steps, [{ reason: "Fill it in", link: "https://www.lamps.example.com/" }]);
 });
 
 test("a printed web address opens that site only, without the personal part of the link", async () => {

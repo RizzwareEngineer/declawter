@@ -221,30 +221,25 @@ const officialFinding = (): Found => ({
   plan: {
     title: "Opt out of prescreened credit and insurance offers for 5 years",
     steps: [
-      `Open ${officialSite} and choose the electronic opt-out for 5 years`,
-      sendStep(postalDetails),
-      "Leave the Social Security number and birth date empty. The site says they are optional",
+      `${officialSite} lets only a person in, so you fill in one form yourself`,
+      "DeClawter gives you the link and tells you what to choose and what to leave empty",
     ],
-    openings: [{ type: "use-site", site: officialSite }],
-    details: postalDetails,
+    openings: [],
+    details: [],
   },
   seenAt: Date.now(),
 });
 
-const officialGoal = `Opt the person out of prescreened credit and insurance offers. Choose the electronic opt-out for 5 years, not the permanent one and not opt-in. Leave the Social Security number and the birth date empty. Stop when the page confirms it. If the form does not go on without one of them, or needs something that you can't type, report "needs-person" with the link https://${officialSite}/`;
-
 const senderGoal = `Stop this sender's advertising mail to the person's postal address. Find the form or the setting for it. Look under privacy requests, "do not sell or share" and "remove me from your mailing list" too. Send it. Do not close an account and do not change how bills, statements or notices arrive. Stop when the page confirms it. If there is no such way, report "needs-person"`;
 
 const useSite = async (work: Work, { facts }: Finding, site: string): Promise<Result> => {
-  const official = facts.kind === officialKind;
   const start = `https://${site}/`;
   const number = typeof facts.number === "string" ? ` The letter shows this number: "${facts.number}"` : "";
-  const goal = official ? officialGoal : `${senderGoal}.${number}`;
-  const result = await work.browse({ goal, start });
+  const result = await work.browse({ goal: `${senderGoal}.${number}`, start });
   return {
     ...result,
     ...(result.steps ? { steps: result.steps.map((step) => ({ ...step, link: start })) } : {}),
-    quietDays: official ? officialQuietDays : senderQuietDays,
+    quietDays: senderQuietDays,
   };
 };
 
@@ -286,9 +281,23 @@ const handOver = ({ company, facts }: Finding): Result => {
   };
 };
 
+const officialStep = (): Result => ({
+  status: "needs-person",
+  summary: "The official site takes this only from you",
+  steps: [
+    {
+      reason:
+        "Choose the electronic opt-out for 5 years. Leave the Social Security number and birth date empty: they are optional",
+      link: `https://${officialSite}/`,
+    },
+  ],
+  quietDays: officialQuietDays,
+});
+
 const remove = async (work: Work, finding: Finding): Promise<Result> => {
   const [opening] = work.job.plan.openings;
-  return opening?.type === "use-site" ? useSite(work, finding, opening.site) : handOver(finding);
+  if (opening?.type === "use-site") return useSite(work, finding, opening.site);
+  return finding.facts.kind === officialKind ? officialStep() : handOver(finding);
 };
 
 export const createPostal = (
