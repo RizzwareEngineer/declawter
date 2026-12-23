@@ -484,6 +484,10 @@ const eachAlone = async (
 };
 
 const receipts: Partial<TestMail>[] = [
+  {
+    subject: "Your receipt from Lamps, Inc #2041-7733",
+    body: "Lamps, Inc (https://example.com/)\nLamps, Inc\nReceipt from Lamps, Inc $14.99 Paid on December 3, 2026 with - 4242 (invoice illustration [https://example.com/invoice.png])\nReceipt #2041-7733 Dec 3, 2026–Jan 3, 2027 Lamps Plus Qty 1 $14.99 Total $14.99 Amount paid $14.99 Download receipt (https://example.com/receipt) Download invoice (https://example.com/invoice)\nQuestions? Visit our support site (https://example.com/help).\nPowered by stripe logo (https://example.com/stripe)",
+  },
   { body: "You paid $14.99 on December 3, 2026 and your next payment is on January 3, 2027." },
   { body: "Lamps Plus receipt\nTotal: $14.99\nPaid December 3\nPurchases can be refunded within 14 days" },
   {

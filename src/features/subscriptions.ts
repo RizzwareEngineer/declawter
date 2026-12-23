@@ -429,7 +429,7 @@ const partsOf = (text: string): Part[] => {
   let next = 0;
   for (const line of joinLines(words.split("\n"))) {
     for (const sentence of line.split(
-      /(?<=[.!?])(?<!\b(?:[Ii]ncl?|[Nn][or]|vs|Mrs?|Ms|Dr|St)\.) +(?=["'(]?[\p{Lu}\d¤∅◷])/u,
+      /(?<=[.!?])(?<!\b(?:[Ii]ncl?|[Nn][or]|vs|Mrs?|Ms|Dr|St)\.) +(?=["'(]?[\p{Lu}\d¤∅◷])| +(?=Questions\?)/u,
     )) {
       const count = sentence.split("¤").length - 1;
       const piece = { words: sentence, prices: prices.slice(next, next + count) };
