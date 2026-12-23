@@ -9,6 +9,7 @@ import { missingHeadings } from "./headings.ts";
 import { needsOf, readChanges } from "./needs.ts";
 import { findPrivate } from "./private.ts";
 import { git } from "./run.ts";
+import { addedCode, sizeProblem } from "./size.ts";
 
 test("a comment is found, and a link or a pattern is not taken for one", () => {
   const text = 'const link = "https://example.com";\nconst path = /a\\/\\/b/;\nrun(); // later\n/* old */\n';
@@ -43,6 +44,29 @@ test("an unknown path, both names of a moved file and a deleted test need a revi
   assert.deepEqual(needs("A\tsrc/a.test.ts\n"), ["fast simulation"]);
   assert.deepEqual(needs("D\tsrc/a.test.ts\n"), ["fast simulation", "reviewer"]);
   assert.deepEqual(needs("R100\tsrc/gate.ts\tREADME.md\n"), ["fast simulation", "reviewer"]);
+});
+
+test("only added code counts for the size, and not tests, documents or generated files", () => {
+  const numstat = [
+    "300\t900\tsrc/core/engine.ts",
+    "200\t0\tsandbox/{a.sh => b.sh}",
+    "-\t-\tpicture.png",
+    "800\t0\tsrc/core/engine.test.ts",
+    "70\t0\tsrc/core/engine.live.ts",
+    "90\t0\tsrc/testing/machine.ts",
+    "80\t0\tsrc/guard/proto/guard.proto",
+    "4000\t0\tpackage-lock.json",
+    "60\t0\tREADME.md",
+  ].join("\n");
+  assert.equal(addedCode(`${numstat}\n`), 500);
+  assert.equal(addedCode(""), 0);
+});
+
+test("more than 500 lines of code fail, unless the text says why DC allowed it", () => {
+  assert.equal(sizeProblem(500, ""), undefined);
+  assert.match(sizeProblem(501, "") ?? "", /adds 501 lines/);
+  assert.match(sizeProblem(501, "Size allowed by DC: \n") ?? "", /adds 501 lines/);
+  assert.equal(sizeProblem(501, "## Risk\r\nSize allowed by DC: one table\r\n"), undefined);
 });
 
 test("the secret scan finds a planted key, also after a later commit removed it", async () => {
