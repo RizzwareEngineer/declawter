@@ -62,6 +62,10 @@ create table if not exists activity (
   reason text not null,
   unique (job_id, at, method, target, verdict)
 ) strict;
+create table if not exists asked (
+  address text primary key,
+  at integer not null
+) strict;
 `;
 
 export type Row = Record<string, SQLInputValue>;

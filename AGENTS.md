@@ -7,7 +7,7 @@ An OpenClaw plugin with agents, for one person on their own Linux machine or WSL
 - OpenClaw runs the agents and shows the page. Each job gets its own NVIDIA OpenShell sandbox, which starts with every site closed.
 - An approval names the exact hosts, paths and personal details of one job. The gate turns it into an OpenShell policy, checks the live policy with `openshell-prover`, and closes it when the job ends.
 - The approve, dismiss and done operations have no agent tool, so only the person can call them.
-- State is one SQLite file in the folder that OpenClaw gives the plugin. Passwords, Google tokens and the saved details never enter it. The unsubscribe links from the mail do, and such a link can hold the person's address or a token of the sender.
+- State is one SQLite file in the folder that OpenClaw gives the plugin. Passwords, Google tokens and the saved details never enter it. The addresses of the data brokers that were asked do. The unsubscribe links from the mail do, and such a link can hold the person's address or a token of the sender.
 - The personal data guard reads every request to an open site. OpenShell hides two headers from it: `Cookie` and `Authorization`. The browser never gets a detail that was not approved, so this is the second line of defense there.
 
 ## Build and test

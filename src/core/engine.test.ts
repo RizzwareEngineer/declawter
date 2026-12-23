@@ -1273,13 +1273,21 @@ test("a stop while the sandbox is made opens nothing", async () => {
   assert.equal(setup.machine.sandboxes.size, 0);
 });
 
-test("a site that is only read also needs the saved details first", async () => {
-  const { engine, state, machine } = setUp({ details: () => ({}) });
-  state.approveScan("inbox", search, planHash(search));
-  const { id } = engine.startScan("inbox");
-  await engine.idle();
-  assert.match(state.job(id).summary, /Fill in your details first/);
-  assert.deepEqual(machine.opened, []);
+test("a site or a file that is only read also needs the saved details first", async () => {
+  const site = "list.example.com";
+  for (const opening of [
+    { type: "read-site" as const, site },
+    { type: "read-file" as const, site, path: "/a" },
+  ]) {
+    const plan = { ...search, openings: [opening] };
+    const find = async () => [];
+    const { engine, state, machine } = setUp({ details: () => ({}), feature: { scan: { plan, find } } });
+    state.approveScan("inbox", plan, planHash(plan));
+    const { id } = engine.startScan("inbox");
+    await engine.idle();
+    assert.match(state.job(id).summary, /Fill in your details first/);
+    assert.deepEqual(machine.opened, []);
+  }
 });
 
 test("the browser is out of reach when the agent has ended without a report", async () => {
@@ -1316,4 +1324,32 @@ test("a job gets the facts that were approved, not those of a later search", asy
   engine.tick();
   await engine.idle();
   assert.deepEqual(seen, [["Shop", { number: 1 }]]);
+});
+
+const mailing: Plan = {
+  ...leave,
+  openings: [
+    {
+      type: "gmail-send",
+      to: [{ name: "Ledger", address: "privacy@example.org" }],
+      subject: "Request",
+      text: "Hello",
+    },
+  ],
+};
+const mayHaveGone = "Some of its emails may already have gone out. Try again sends only the rest";
+
+test("a job that is cut off while it sends says that emails may have gone out", async () => {
+  const late = setUp({ plan: mailing, longestJob: 40, feature: { remove: never } });
+  const id = late.approve();
+  const awake = setTimeout(() => undefined, 5000);
+  await late.engine.idle();
+  clearTimeout(awake);
+  assert.equal(late.state.job(id).summary, `It took too long and was stopped. ${mayHaveGone}`);
+  const state = openState(":memory:");
+  const before = setUp({ state, plan: mailing, feature: { remove: never } });
+  const cut = before.approve();
+  await setUp({ state }).engine.start();
+  assert.equal(state.job(cut).summary, `DeClawter stopped before this was finished. ${mayHaveGone}`);
+  await before.engine.stop();
 });

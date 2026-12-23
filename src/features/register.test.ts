@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Details, Found } from "../core/types.ts";
+import { planHash } from "../core/plan.ts";
+import type { Details, Found, Known } from "../core/types.ts";
 import { networkFor } from "../openshell/policy.ts";
 import { registerCsv, registerWith } from "../testing/register.ts";
 import { findingFrom, testWork } from "../testing/work.ts";
@@ -16,11 +17,23 @@ const details: Details = {
   city: ["Springfield"],
   state: ["Illinois"],
 };
+const nobody = { asked: () => new Map<string, number>(), known: () => [] };
+const day = 24 * 60 * 60_000;
 const five = () => {
-  const [found] = findRegistered(readRegister(registerCsv(5)));
+  const [found] = findRegistered(readRegister(registerCsv(5)), nobody).found;
   assert.ok(found);
   return found;
 };
+const sendingOf = ({ plan }: Pick<Found, "plan">) => {
+  const opening = plan.openings.find(({ type }) => type === "gmail-send");
+  assert.ok(opening?.type === "gmail-send");
+  return opening;
+};
+const knownFrom = (found: Found, more: Partial<Known> = {}): Known => ({
+  ...findingFrom(found),
+  isTried: false,
+  ...more,
+});
 const addressOf = (number: number) => `privacy@broker${number}.example.com`;
 const recipients = (mails: string[]) => mails.map((mail) => /^To: (.*)\r$/m.exec(mail)?.[1]);
 
@@ -35,8 +48,8 @@ const withWorld = async <T>(
     world.close();
   }
 };
-const approve = (found: Found, mail: number, saved = details) =>
-  brokers.remove(testWork({ plan: found.plan, mail, details: saved }).work, findingFrom(found));
+const approve = (found: Found, mail: number, saved = details, asked = new Map<string, number>()) =>
+  brokers.remove(testWork({ plan: found.plan, mail, details: saved, asked }).work, findingFrom(found));
 
 test("the register is read with quotes, line breaks, doubled and broken rows, most honored requests first", () => {
   const read = readRegister(
@@ -62,24 +75,24 @@ test("a register with other columns is refused instead of read wrongly", () => {
 });
 
 test("each approval holds up to 100 brokers, and shows every one of them and the whole email", () => {
-  const found = findRegistered(readRegister(registerCsv(201)));
+  const { found, over } = findRegistered(readRegister(registerCsv(201)), nobody);
+  assert.deepEqual(over, []);
   assert.deepEqual(
-    found.map(({ key, company, facts }) => [key, company, (facts.brokers as string[]).length]),
+    found.map((group) => [group.key, group.company, sendingOf(group).to.length]),
     [
-      ["register-1", "Data brokers 1 to 100", 100],
-      ["register-2", "Data brokers 101 to 200", 100],
-      ["register-3", "Data broker 201", 1],
+      ["register-1", "Data brokers, part 1", 100],
+      ["register-2", "Data brokers, part 2", 100],
+      ["register-3", "Data brokers, part 3", 1],
     ],
   );
   const [first] = found;
   assert.ok(first);
   assert.equal(first.title, "Ask Broker 1, Broker 2, Broker 3 and 97 more to delete your data");
-  assert.equal((first.facts.brokers as string[])[99], `Broker 100 (${addressOf(100)})`);
-  assert.match(String(first.facts.letter), /^Subject: Request to delete my personal data\n\nHello,\n/);
-  const [read, send] = first.plan.openings;
-  assert.deepEqual(read, { type: "gmail-read" });
-  assert.ok(send?.type === "gmail-send");
-  assert.equal(send.to.length, 100);
+  assert.deepEqual(first.plan.openings[0], { type: "gmail-read" });
+  const send = sendingOf(first);
+  assert.deepEqual(send.to[99], { name: "Broker 100", address: addressOf(100) });
+  assert.equal(send.subject, subject);
+  assert.match(send.text, /^Hello,\n/);
   assert.deepEqual(first.plan.details, ["full name", "email", "state"]);
   assert.ok(networkFor(first.plan));
 });
@@ -91,16 +104,15 @@ test("every broker gets the shown email once, alone, with only the approved deta
     assert.deepEqual(result, {
       status: "done",
       summary: "The request went to 5 data brokers",
-      quietDays: 365,
     });
     assert.deepEqual(recipients(world.sent), [1, 2, 3, 4, 5].map(addressOf));
     const [mail = ""] = world.sent;
     const [head = "", body = ""] = mail.split("\r\n\r\nHello,");
     assert.doesNotMatch(head, /^(?:cc|bcc):/im);
     assert.match(head, new RegExp(`^Subject: ${subject}\r$`, "m"));
-    const shown = String(found.facts.letter).split("\n\nHello,")[1];
-    const filled = shown
-      ?.replace("{{full name}}", "Marisol Tenley")
+    const filled = sendingOf(found)
+      .text.replace("Hello,", "")
+      .replace("{{full name}}", "Marisol Tenley")
       .replace("{{email}}", "marisol@example.com")
       .replace("{{state}}", "Illinois");
     assert.equal(body.replaceAll("\r\n", "\n"), filled);
@@ -116,7 +128,7 @@ test("Gmail's daily limit stops the job, and the next approval sends only the re
     assert.equal(first.status, "failed");
     assert.match(
       first.summary,
-      /went to 3 data brokers\. Still to ask: 2 \(Gmail takes no more mail today\)/,
+      /went to 3 data brokers\. Still to ask: 2 \(Gmail takes no more email today\)/,
     );
     assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 4);
     const second = await approve(five(), world.port);
@@ -142,19 +154,21 @@ test("one refused or unconfirmed mail does not stop the others and is never repo
     assert.match(result.summary, /went to 1 data broker\. Still to ask: 4 /);
     assert.match(
       result.summary,
-      /Gmail answered 400, Gmail answered 500, Gmail did not confirm a mail, Gmail did not answer/,
+      /Gmail answered 400, Gmail answered 500, Gmail did not confirm an email, Gmail did not answer/,
     );
     assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 5);
   });
 });
 
 test("a mailbox that refuses to send is asked once", async () => {
-  await withWorld([], async (world) => {
-    world.sendAnswers.push({ code: 403, body: {} });
-    const result = await approve(five(), world.port);
-    assert.match(result.summary, /went to 0 data brokers\. Still to ask: 5 \(Gmail answered 403\)/);
-    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 1);
-  });
+  for (const code of [401, 403])
+    await withWorld([], async (world) => {
+      world.sendAnswers.push({ code, body: { error: { code } } });
+      const { summary } = await approve(five(), world.port);
+      assert.match(summary, /^The request went to 0 data brokers\. Still to ask: 5 /);
+      assert.ok(summary.includes(`(Gmail answered ${code})`), summary);
+      assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 1);
+    });
 });
 
 test("nothing is sent when the sent mail is too much to read whole", async () => {
@@ -162,7 +176,7 @@ test("nothing is sent when the sent mail is too much to read whole", async () =>
     id: `aaaa${String(at).padStart(12, "0")}`,
     from: "",
     subject,
-    at: 0,
+    at: Date.now(),
     labels: ["SENT"],
   }));
   await withWorld(mails, async (world) => {
@@ -171,17 +185,25 @@ test("nothing is sent when the sent mail is too much to read whole", async () =>
   });
 });
 
-test("only a sent mail with this exact subject counts as asked", async () => {
-  const mail = (id: string, more: Partial<TestMail>): TestMail => ({ id, from: "", subject, at: 0, ...more });
+test("only a sent mail of the last 365 days with this exact subject counts as asked", async () => {
+  const mail = (id: string, more: Partial<TestMail>): TestMail => ({
+    id,
+    from: "",
+    subject,
+    at: Date.now(),
+    ...more,
+  });
   const mails = [
     mail("aaaa000000000001", { labels: ["SENT"], headers: { To: addressOf(1).toUpperCase() } }),
     mail("aaaa000000000002", { labels: ["INBOX"], headers: { To: addressOf(2) } }),
     mail("aaaa000000000003", { labels: ["SENT"], subject: `Re: ${subject}`, headers: { To: addressOf(3) } }),
+    mail("aaaa000000000004", { labels: ["SENT"], at: Date.now() - 366 * day, headers: { To: addressOf(4) } }),
+    mail("aaaa000000000005", { labels: ["SENT"], at: Date.now() - 364 * day, headers: { To: addressOf(5) } }),
   ];
   await withWorld(mails, async (world) => {
     const result = await approve(five(), world.port);
-    assert.equal(result.summary, "The request went to 4 data brokers. 1 had it already");
-    assert.deepEqual(recipients(world.sent), [2, 3, 4, 5].map(addressOf));
+    assert.equal(result.summary, "The request went to 3 data brokers. 2 had it already");
+    assert.deepEqual(recipients(world.sent), [2, 3, 4].map(addressOf));
   });
 });
 
@@ -225,8 +247,8 @@ test("the search reads the register and leaves its people-search sites out of th
   assert.ok(answer && !Array.isArray(answer));
   const link = "https://cppa.ca.gov/data_broker_registry/registry.csv";
   assert.deepEqual(
-    made.commands.map((argv) => [argv[0], argv.at(-1)]),
-    [["curl", link]],
+    made.commands.map((argv) => [argv[0], argv.includes("--fail"), argv.at(-1)]),
+    [["curl", true, link]],
   );
   assert.equal(answer.note, "The register names 2 data brokers with an email address");
   const newestFirst = [...answer.found].sort((a, b) => b.seenAt - a.seenAt).map(({ key }) => key);
@@ -237,4 +259,175 @@ test("the search reads the register and leaves its people-search sites out of th
   const { steps = [] } = await brokers.remove(testWork({ plan: people.plan }).work, findingFrom(people));
   assert.equal(steps.length, 7);
   assert.doesNotMatch(JSON.stringify([people, steps]), /spokeo|radaris/i);
+});
+
+test("a yes covers the text of the email and each address", () => {
+  const { plan } = five();
+  const send = sendingOf({ plan });
+  const changed = [
+    { ...send, text: `${send.text}!` },
+    { ...send, subject: "Hello" },
+    { ...send, to: send.to.slice(1) },
+  ];
+  const hashes = changed.map((opening) => planHash({ ...plan, openings: [{ type: "gmail-read" }, opening] }));
+  assert.equal(new Set([planHash(plan), ...hashes]).size, 4);
+});
+
+test("an address at another domain than the broker's site is shown with that site", () => {
+  const read = readRegister(
+    registerWith(
+      "1,Parent Owned,https://www.owned.example.com,privacy@parent.example.org,9,3",
+      "2,Mailer,https://www.mailer.com,privacy@mail.mailer.com,9,2",
+      "3,No Site,,privacy@nosite.example.net,9,1",
+    ),
+  );
+  const [found] = findRegistered(read, nobody).found;
+  assert.ok(found);
+  assert.deepEqual(
+    sendingOf(found).to.map(({ name }) => name),
+    ["Parent Owned, www.owned.example.com", "Mailer", "No Site"],
+  );
+});
+
+test("only brokers that were not asked in the last 365 days are offered, whatever group they were in", () => {
+  const asked = new Map([
+    [addressOf(1), Date.now() - 364 * day],
+    [addressOf(2), Date.now() - 366 * day],
+  ]);
+  const { found } = findRegistered(readRegister(registerCsv(103)), { asked: () => asked, known: () => [] });
+  const all = found.flatMap((group) => sendingOf(group).to.map(({ address }) => address));
+  assert.deepEqual(
+    all,
+    Array.from({ length: 102 }, (_, at) => addressOf(at + 2)),
+  );
+  assert.deepEqual(
+    found.map((group) => sendingOf(group).to.length),
+    [100, 2],
+  );
+});
+
+test("a group that was turned down or tried keeps its brokers and its number", () => {
+  const all = readRegister(registerCsv(350));
+  const [one, two, three, four] = findRegistered(all, nobody).found;
+  assert.ok(one && two && three && four);
+  const known = () => [
+    knownFrom(one, { status: "dismissed" }),
+    knownFrom(two),
+    knownFrom(three, { isTried: true }),
+    knownFrom(four),
+  ];
+  const { found, over } = findRegistered(all, { asked: nobody.asked, known });
+  assert.deepEqual(
+    found.map((group) => [group.key, sendingOf(group).to[0]?.name, sendingOf(group).to.length]),
+    [
+      ["register-2", "Broker 101", 100],
+      ["register-4", "Broker 301", 50],
+    ],
+  );
+  assert.deepEqual(over, []);
+});
+
+test("a group that is done does not hold back the brokers that it left out", () => {
+  const all = readRegister(registerCsv(5));
+  const [one] = findRegistered(readRegister(registerCsv(3)), nobody).found;
+  assert.ok(one);
+  const asked = new Map([1, 2, 3].map((number) => [addressOf(number), Date.now()]));
+  const known = () => [knownFrom(one, { status: "gone" })];
+  const { found } = findRegistered(all, { asked: () => asked, known });
+  assert.deepEqual(
+    found.map((group) => [group.key, sendingOf(group).to.map(({ name }) => name)]),
+    [["register-2", ["Broker 4", "Broker 5"]]],
+  );
+});
+
+test("a group that no longer exists leaves the list when the register gets shorter", () => {
+  const known = () =>
+    findRegistered(readRegister(registerCsv(201)), nobody).found.map((one) => knownFrom(one));
+  const { found, over } = findRegistered(readRegister(registerCsv(90)), { asked: nobody.asked, known });
+  assert.equal(found.length, 1);
+  assert.deepEqual(over, ["register-2", "register-3"]);
+});
+
+test("a broker gets no second email when the sent one was deleted", async () => {
+  await withWorld([], async (world) => {
+    const asked = new Map<string, number>();
+    await approve(five(), world.port, details, asked);
+    assert.deepEqual([...asked.keys()], [1, 2, 3, 4, 5].map(addressOf));
+    for (const id of world.sent.keys()) world.trashed.add(`bbbb${String(id).padStart(12, "0")}`);
+    const again = await approve(five(), world.port, details, asked);
+    assert.equal(again.summary, "The request went to 0 data brokers. 5 had it already");
+    assert.equal(world.sent.length, 5);
+  });
+});
+
+test("an email that the guard stops holds back no other broker, and the person gets it as a step", async () => {
+  await withWorld([], async (world) => {
+    world.sendAnswers.push(undefined, { code: 403, body: "denied" });
+    const result = await approve(five(), world.port);
+    assert.equal(result.status, "needs-person");
+    assert.equal(result.summary, "The request went to 4 data brokers. The guard stopped 1");
+    assert.deepEqual(recipients(world.sent), [1, 3, 4, 5].map(addressOf));
+    assert.equal(result.steps?.length, 1);
+    assert.match(result.steps?.[0]?.reason ?? "", /^Ask Broker 2 yourself\. /);
+  });
+});
+
+test("ten emails in a row that the guard stops end the job", async () => {
+  await withWorld([], async (world) => {
+    world.sendAnswers.push(...Array.from({ length: 12 }, () => ({ code: 403, body: "denied" })));
+    const [found] = findRegistered(readRegister(registerCsv(15)), nobody).found;
+    assert.ok(found);
+    const result = await approve(found, world.port);
+    assert.equal(result.status, "failed");
+    assert.match(
+      result.summary,
+      /The guard stopped 10\. Still to ask: 5 \(the guard stopped too many emails\)/,
+    );
+    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 10);
+  });
+});
+
+test("sending ends by itself after ten minutes and says how many are left", async (context) => {
+  await withWorld([], async (world) => {
+    const start = Date.now();
+    const asked = new Map<string, number>();
+    context.mock.method(Date, "now", () => start + (asked.size > 1 ? 10 * 60_000 + 1 : 0));
+    const result = await approve(five(), world.port, details, asked);
+    assert.equal(result.status, "failed");
+    assert.match(result.summary, /went to 2 data brokers\. Still to ask: 3 \(this took too long\)/);
+  });
+});
+
+test("nothing is sent from a Gmail account that is not the saved address", async () => {
+  await withWorld([], async (world) => {
+    world.profile.emailAddress = "someone@example.org";
+    await assert.rejects(approve(five(), world.port), /not the one of the connected Gmail/);
+    assert.deepEqual(world.sent, []);
+  });
+});
+
+test("signs that mean something in a replacement stay as they are in the email", async () => {
+  await withWorld([], async (world) => {
+    await approve(five(), world.port, { ...details, "full name": ["Mari $& $' {{state}}"] });
+    assert.match(world.sent[0] ?? "", /\nName: Mari \$& \$' \{\{state\}\}\r\n/);
+  });
+});
+
+test("the people-search row leaves the list when every one of its sites is in the register", async () => {
+  const plan = brokers.scan?.plan;
+  assert.ok(plan);
+  const first = await brokers.scan?.find(testWork({ plan, details, run: () => registerCsv(1) }).work);
+  assert.ok(first && !Array.isArray(first));
+  const people = first.found.find(({ key }) => key === "people-search");
+  assert.ok(people);
+  const { steps = [] } = await brokers.remove(testWork({ plan: people.plan }).work, findingFrom(people));
+  const rows = steps.map(({ link = "" }, at) => `${at},Site ${at},${link},privacy@site${at}.example.com,9,1`);
+  const run = () => registerWith(...rows);
+  const answer = await brokers.scan?.find(testWork({ plan, details, run }).work);
+  assert.ok(answer && !Array.isArray(answer));
+  assert.deepEqual(
+    answer.found.map(({ key }) => key),
+    ["register-1", "peopleconnect"],
+  );
+  assert.deepEqual(answer.over, ["people-search"]);
 });

@@ -21,7 +21,11 @@ const viewOpening = (opening: Opening): PlanView["opens"][number] => {
     case "gmail-trash":
       return { type: opening.type, messages: opening.messages.length };
     case "gmail-send":
-      return { type: opening.type, recipients: opening.to.length };
+      return {
+        type: opening.type,
+        to: opening.to.map(({ name, address }) => `${name} (${address})`),
+        letter: `Subject: ${opening.subject}\n\n${opening.text}`,
+      };
     case "read-file":
       return { type: opening.type, site: opening.site, address: `https://${opening.site}${opening.path}` };
     case "one-request": {

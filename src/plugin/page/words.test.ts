@@ -137,7 +137,7 @@ test("a plan names every opening, each detail with the sites that get it, and th
 test("a plan that sends mail counts the addresses, and says who gets the details", () => {
   const words = planWords(
     plan({
-      opens: [{ type: "gmail-read" }, { type: "gmail-send", recipients: 100 }],
+      opens: [{ type: "gmail-read" }, { type: "gmail-send", to: Array(100).fill("Ledger (a@example.com)") }],
       details: ["full name", "email"],
     }),
     ["full name", "email"],
@@ -147,7 +147,7 @@ test("a plan that sends mail counts the addresses, and says who gets the details
     "Your Gmail, only to send 1 email to each of 100 addresses",
   ]);
   assert.equal(words.sends, "Your full name and email, only to the 100 addresses on this list");
-  const one = planWords(plan({ opens: [{ type: "gmail-send", recipients: 1 }] }), ["email"]);
+  const one = planWords(plan({ opens: [{ type: "gmail-send", to: ["Ledger (a@example.com)"] }] }), ["email"]);
   assert.equal(one.sends, "Your email, only to the 1 address on this list");
 });
 

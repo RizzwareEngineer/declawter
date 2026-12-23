@@ -29,7 +29,7 @@ Every job runs in its own sandbox, which starts with every site closed.
 
 The agent gets two tools: the browser inside the sandbox, and the report that ends its job. It has no shell and can't approve anything. It writes `{{email}}` where a form needs your address, and the real value is filled in on the way, so the model never sees it.
 
-Gmail opens for reading and for trashing the named mails. Sending is closed, except in one kind of job: the deletion request to data brokers. The page shows that email and every address before you approve. OpenShell opens only the sending path there, and the guard refuses a mail that holds a detail you did not approve. OpenShell does not check the addresses: a fixed program, with no model in it, takes them from the plan that you approved.
+Gmail opens for reading and for trashing the named mails. Sending is closed, except in one kind of job: the deletion request to data brokers. The page shows that email and every address before you approve. OpenShell opens only the sending path there, and the guard refuses a mail that holds a detail you did not approve. OpenShell does not check the addresses: a fixed program, with no model in it, takes the email and the addresses from the plan that you approved, and sends one at a time. DeClawter saves who was asked, and no broker gets the email twice within a year.
 
 ## Set it up
 

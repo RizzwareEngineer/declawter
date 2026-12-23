@@ -17,6 +17,7 @@ type Answers = {
   details?: Details;
   done?: Record<string, Job>;
   known?: Known[];
+  asked?: Map<string, number>;
   browse?: Result;
   run?: (argv: string[]) => string | Promise<string>;
 };
@@ -51,6 +52,7 @@ export const testWork = ({
   details = {},
   done = {},
   known = [],
+  asked = new Map(),
   browse,
   run,
 }: Answers) => {
@@ -62,6 +64,10 @@ export const testWork = ({
     detail: (name) => approvedDetail(name, plan, details),
     lastDone: (key) => done[key],
     known: () => known,
+    asked: () => asked,
+    noteAsked: (address, at = Date.now()) => {
+      asked.set(address.toLowerCase(), Math.max(at, asked.get(address.toLowerCase()) ?? 0));
+    },
     run: (argv, options) => {
       if (argv[1] !== "/opt/declawter/mail.mjs") {
         commands.push(argv);

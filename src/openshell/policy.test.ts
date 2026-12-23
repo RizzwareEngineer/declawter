@@ -13,6 +13,13 @@ const only = (value: Access, test?: TestPlaces) => {
   return site;
 };
 
+const sendTo = (...addresses: string[]): Opening => ({
+  type: "gmail-send",
+  to: addresses.map((address) => ({ name: "Example", address })),
+  subject: "Request",
+  text: "Hello",
+});
+
 test("reading mail allows only reads of messages, with the mail login and no other request", () => {
   const site = only(access({ type: "gmail-read" }));
   assert.equal(site.host, "gmail.googleapis.com");
@@ -114,7 +121,7 @@ test("one request allows that path, and the guard gets the exact query and body"
 
 test("sending mail allows one path of Gmail, and no other opening gives that path", () => {
   const path = "/gmail/v1/users/me/messages/send";
-  const send = access({ type: "gmail-send", to: ["privacy@example.com", "privacy@example.org"] });
+  const send = access(sendTo("privacy@example.com", "privacy@example.org"));
   const site = only(send);
   assert.equal(site.host, "gmail.googleapis.com");
   assert.deepEqual(site.rules, [{ allow: { method: "POST", path } }]);
@@ -145,12 +152,12 @@ test("a list of addresses that is empty, doubled or holds more than plain addres
     ["a@example.com", "A@example.com"],
   ];
   for (const to of lists)
-    assert.throws(() => networkFor(access({ type: "gmail-send", to })), /address/, JSON.stringify(to));
+    assert.throws(() => networkFor(access(sendTo(...to))), /address/, JSON.stringify(to));
 });
 
 test("the guard reads each mail that goes out, with only the approved details", () => {
   const network = networkFor({
-    openings: [{ type: "gmail-read" }, { type: "gmail-send", to: ["privacy@example.com"] }],
+    openings: [{ type: "gmail-read" }, sendTo("privacy@example.com")],
     details: ["full name", "email"],
   });
   assert.deepEqual(network.network_middlewares, {
@@ -191,7 +198,7 @@ test("each kind of access is enforced, for its own program only", () => {
   const cases: [Opening, string][] = [
     [{ type: "gmail-read" }, "/usr/local/bin/node"],
     [{ type: "gmail-trash", messages: ["18c1f0aa22b3c4d5"] }, "/usr/local/bin/node"],
-    [{ type: "gmail-send", to: ["privacy@example.com"] }, "/usr/local/bin/node"],
+    [sendTo("privacy@example.com"), "/usr/local/bin/node"],
     [{ type: "read-file", site, path: "/u" }, "/usr/bin/curl"],
     [{ type: "read-site", site }, "/opt/browsers/**"],
     [{ type: "use-site", site }, "/opt/browsers/**"],

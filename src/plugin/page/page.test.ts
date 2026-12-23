@@ -245,16 +245,19 @@ test("the dialog shows each step, place, start, detail and statement of what was
   assert.doesNotMatch(text, /Plan b/);
 });
 
+const mailing = {
+  type: "gmail-send" as const,
+  letter: "Subject: Delete my data\n\nHello",
+  to: ["Ledger One (one@example.com)", "Ledger Two (two@example.com)"],
+};
+
 test("the dialog shows the email and every address that a yes sends it to", async () => {
-  const facts = {
-    letter: "Subject: Delete my data\n\nHello",
-    brokers: ["Ledger One (one@example.com)", "Ledger Two (two@example.com)"],
-  };
-  const { choose, page, dialog } = await open({ findings: [finding("a", { kind: "broker", facts })] });
+  const mailPlan = { ...finding("a").plan, opens: [mailing] };
+  const { choose, page, dialog } = await open({ findings: [finding("a", { plan: mailPlan })] });
   await choose("a");
   await press(page.button("Get rid of this one"));
   const text = dialog().text();
-  for (const part of ["Subject: Delete my data", ...facts.brokers]) assert.ok(text.includes(part), part);
+  for (const part of ["Subject: Delete my data", ...mailing.to]) assert.ok(text.includes(part), part);
 });
 
 test("the dialog shows the whole address of a one-click request and what it can hold", async () => {
@@ -561,16 +564,13 @@ test("an open row shows the subjects and the complaint, and its buttons act on t
 });
 
 test("an open row shows the email that goes out and each address that gets it", async () => {
-  const facts = {
-    letter: "Subject: Please delete\n\nHello",
-    brokers: ["Ledger One (one@example.com)", "Ledger Two (two@example.com)"],
-  };
-  const { page } = await open({ findings: [finding("a", { kind: "broker", facts })] });
+  const mailPlan = { ...finding("a").plan, opens: [mailing] };
+  const { page } = await open({ findings: [finding("a", { plan: mailPlan })] });
   await press(page.button("More about Company a"));
   const opened = page.find("#declawter-more-a");
-  assert.equal(opened.querySelector("pre")?.textContent, facts.letter);
+  assert.equal(opened.querySelector("pre")?.textContent, mailing.letter);
   const shown = [...opened.querySelectorAll(".declawter-brokers li")].map(({ textContent }) => textContent);
-  assert.deepEqual(shown, facts.brokers);
+  assert.deepEqual(shown, mailing.to);
 });
 
 test("the bar counts what is chosen, also with 500 rows", async () => {

@@ -37,8 +37,10 @@ test("an approval opens several sites, each with its own guard", async () => {
 });
 
 test("an approval to send mail is proven with one path, and a live policy that sends without it is refused", async () => {
+  const to = [{ name: "Example", address: "privacy@example.com" }];
+  const send = { type: "gmail-send" as const, to, subject: "Request", text: "Hello" };
   const mail: Access = {
-    openings: [{ type: "gmail-read" }, { type: "gmail-send", to: ["privacy@example.com"] }],
+    openings: [{ type: "gmail-read" }, send],
     details: ["full name", "email"],
   };
   const shell = fakeOpenShell();

@@ -131,7 +131,7 @@ test("the register is read, and each broker gets one email through the real poli
   state.approveScan("broker", plan, planHash(plan));
   engine.startScan("broker");
   await engine.idle();
-  const found = state.findings().find(({ company }) => company === "Data brokers 1 to 3");
+  const found = state.findings().find(({ company }) => company === "Data brokers, part 1");
   assert.ok(found, explain());
   state.approve(found.id, planHash(found.plan));
   engine.tick();

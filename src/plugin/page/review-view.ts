@@ -1,13 +1,12 @@
 import { h } from "preact";
 import type { DetailName } from "../../core/types.ts";
 import type { PlanView } from "../contract.ts";
-import type { Facts } from "./list.ts";
-import { button, letterBlock, name, planBlock, tick } from "./parts.ts";
+import { button, name, planBlock, tick } from "./parts.ts";
 import { reachWords } from "./words.ts";
 
 export type Review = {
   title: string;
-  items: { id: string; company: string; plan: PlanView; facts?: Facts }[];
+  items: { id: string; company: string; plan: PlanView; question?: string }[];
   confirmed: ReadonlySet<string>;
   known: DetailName[];
   problem: string;
@@ -43,15 +42,14 @@ export const reviewView = (review: Review) => {
     h(
       "ul",
       { class: name("rows"), tabIndex: 0, "aria-label": "What will happen" },
-      items.map(({ id, company, plan, facts }) =>
+      items.map(({ id, company, plan, question }) =>
         h(
           "li",
           { key: id, class: name("review-item", plan.confirm && !confirmed.has(id) && "review-left") },
           h("h3", { class: name("company"), dir: "auto" }, company),
           h("p", { class: name("plan-title"), dir: "auto" }, plan.title),
-          facts && letterBlock(facts),
           planBlock(plan, known),
-          facts?.question && h("p", { class: name("ask"), dir: "auto" }, facts.question),
+          question && h("p", { class: name("ask"), dir: "auto" }, question),
           plan.confirm &&
             h(
               "label",

@@ -1,8 +1,9 @@
 import { inBatches, isAddress } from "../core/common.ts";
 import type { Work } from "../core/feature.ts";
-import { sendMail } from "../core/mail.ts";
+import { readAsked, sendMail } from "../core/mail.ts";
+import { ownDomain } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
-import type { DetailName, Found, Opening } from "../core/types.ts";
+import type { DetailName, Found, Known, Opening, Plan, Recipient } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 
 export type Broker = { name: string; address: string; host: string };
@@ -16,6 +17,9 @@ const columns = {
 const mostInOne = 100;
 const quietDays = 365;
 const longestName = 80;
+const mostRefusedInARow = 10;
+const longestSending = 10 * 60_000;
+const day = 24 * 60 * 60_000;
 const path = "/data_broker_registry/registry.csv";
 const subject = "Request to delete my personal data";
 const text = `Hello,
@@ -30,6 +34,8 @@ Please treat this as a request under the privacy law that applies to me, and ans
 
 Thank you`;
 const details: DetailName[] = ["full name", "email", "state"];
+
+export const siteOf = (host: string) => ownDomain(host) ?? host;
 
 export const registerFile = (test?: TestPlaces) => ({
   type: "read-file" as const,
@@ -95,49 +101,114 @@ export const fetchRegister = async (work: Work, test?: TestPlaces) => {
   return readRegister(await work.run(["curl", ...flags, link], { timeoutMs: 90_000 }));
 };
 
-export const findRegistered = (brokers: Broker[]): Found[] =>
-  inBatches(brokers, mostInOne).map((group, index) => {
-    const first = index * mostInOne + 1;
+const wasAsked = (asked: ReadonlyMap<string, number>, address: string) =>
+  (asked.get(address) ?? 0) > Date.now() - quietDays * day;
+
+const recipientOf = ({ name, address, host }: Broker) => {
+  const isOwn = siteOf(address.slice(address.indexOf("@") + 1)) === siteOf(host);
+  return { name: isOwn || !host ? name : `${name}, ${host}`, address };
+};
+
+const recipientsIn = ({ openings }: Plan) =>
+  openings.flatMap((opening) => (opening.type === "gmail-send" ? opening.to : []));
+
+export const findRegistered = (brokers: Broker[], { asked, known }: Pick<Work, "asked" | "known">) => {
+  const before = known().filter(({ facts }) => typeof facts.part === "number");
+  const isFree = ({ status, isTried }: Known) => status === "open" && !isTried;
+  const kept = before.filter((finding) => !isFree(finding));
+  const keptAddresses = new Set(
+    kept
+      .filter(({ status }) => status !== "gone")
+      .flatMap(({ plan }) => recipientsIn(plan).map(({ address }) => address)),
+  );
+  const usedParts = new Set(kept.map(({ facts }) => facts.part));
+  const askedAt = asked();
+  const due = brokers.filter(({ address }) => !wasAsked(askedAt, address) && !keptAddresses.has(address));
+  const groups = inBatches(due, mostInOne);
+  const parts = Array.from({ length: usedParts.size + groups.length }, (_, index) => index + 1).filter(
+    (part) => !usedParts.has(part),
+  );
+  const found = groups.map((group, index): Found => {
+    const part = parts[index] ?? 0;
     const names = group.slice(0, 3).map(({ name }) => name);
     const others = group.length - names.length;
+    const each = group.length === 1 ? "the address" : `each of the ${group.length} addresses`;
     return {
-      key: `register-${index + 1}`,
-      company:
-        group.length === 1 ? `Data broker ${first}` : `Data brokers ${first} to ${first + group.length - 1}`,
+      key: `register-${part}`,
+      company: `Data brokers, part ${part}`,
       title: `Ask ${names.join(", ")}${others > 0 ? ` and ${others} more` : ""} to delete your data`,
-      facts: {
-        brokers: group.map(({ name, address }) => `${name} (${address})`),
-        letter: `Subject: ${subject}\n\n${text}`,
-      },
+      facts: { part },
       plan: {
         title: `Ask ${group.length} data broker${group.length === 1 ? "" : "s"} to delete your data`,
         steps: [
-          "Look in your sent mail who got this request in the last 300 days, and leave them out",
-          `Send the email shown here from your Gmail to each of the ${group.length} addresses shown here. A sent email can't be taken back`,
+          `Leave out everyone who got this request from you in the last ${quietDays} days`,
+          `Send the email shown here from your Gmail to ${each} shown here. A sent email can't be taken back`,
           "The brokers answer to your inbox. Some may ask for more, and you decide whether to give it",
         ],
-        openings: [{ type: "gmail-read" }, { type: "gmail-send", to: group.map(({ address }) => address) }],
+        openings: [{ type: "gmail-read" }, { type: "gmail-send", to: group.map(recipientOf), subject, text }],
         details,
       },
       seenAt: Date.now(),
     };
   });
+  const keys = new Set(found.map(({ key }) => key));
+  const over = before
+    .filter(isFree)
+    .map(({ facts }) => `register-${facts.part}`)
+    .filter((key) => !keys.has(key));
+  return { found, over };
+};
 
 export const askRegistered = async (
   work: Work,
-  { to }: Extract<Opening, { type: "gmail-send" }>,
+  opening: Extract<Opening, { type: "gmail-send" }>,
 ): Promise<Result> => {
-  const filled = details.reduce((letter, name) => letter.replace(`{{${name}}}`, work.detail(name)), text);
+  const filled = opening.text.replace(/\{\{([a-z ]+)\}\}/g, (_all, name) => work.detail(name));
   const from = { name: work.detail("full name"), email: work.detail("email") };
-  const { sent, before, problem } = await sendMail(work, { to, subject, text: filled, from });
-  const left = to.length - sent - before;
-  const went = `The request went to ${sent} data broker${sent === 1 ? "" : "s"}`;
-  const already = before > 0 ? `. ${before} had it already` : "";
+  const end = Date.now() + longestSending;
+  for (const { address, at } of await readAsked(work, opening.subject, from.email))
+    work.noteAsked(address, at);
+  const next = opening.to.filter(({ address }) => !wasAsked(work.asked(), address));
+  const problems = new Set<string>();
+  const refused: Recipient[] = [];
+  let sent = 0;
+  let inARow = 0;
+  for (const recipient of next) {
+    if (Date.now() > end) problems.add("this took too long");
+    if (inARow === mostRefusedInARow) problems.add("the guard stopped too many emails");
+    if (Date.now() > end || inARow === mostRefusedInARow) break;
+    const letter = { to: recipient.address, subject: opening.subject, text: filled, from };
+    const { problem, isRefused, isLast } = await sendMail(work, letter);
+    inARow = isRefused ? inARow + 1 : 0;
+    if (problem) problems.add(problem);
+    else if (isRefused) refused.push(recipient);
+    else {
+      work.noteAsked(recipient.address);
+      sent += 1;
+    }
+    if (isLast) break;
+  }
+  const before = opening.to.length - next.length;
+  const left = next.length - sent - refused.length;
+  const went = [
+    `The request went to ${sent} data broker${sent === 1 ? "" : "s"}`,
+    ...(before > 0 ? [`${before} had it already`] : []),
+    ...(refused.length > 0 ? [`The guard stopped ${refused.length}`] : []),
+  ].join(". ");
   if (left > 0) {
+    const reason = [...problems].join(", ");
     return {
       status: "failed",
-      summary: `${went}${already}. Still to ask: ${left} (${problem}). Try again later, and only these get it`,
+      summary: `${went}. Still to ask: ${left} (${reason}). Try again later, and only these get it`,
     };
   }
-  return { status: "done", summary: `${went}${already}`, quietDays };
+  if (refused.length === 0) return { status: "done", summary: went };
+  for (const { address } of refused) work.noteAsked(address);
+  return {
+    status: "needs-person",
+    summary: went,
+    steps: refused.map(({ name }) => ({
+      reason: `Ask ${name} yourself. Its address holds a word from your details that you did not approve, so the guard stopped the email`,
+    })),
+  };
 };

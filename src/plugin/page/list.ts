@@ -33,8 +33,6 @@ export type Facts = {
   complaint?: string;
   caseUrl?: string;
   question?: string;
-  letter?: string;
-  brokers: string[];
   sources: string[];
   subjects: string[];
   proof: { subject: string; at: number }[];
@@ -47,7 +45,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 export const readFacts = (facts: Record<string, unknown>): Facts => {
-  const { currency, complaint, caseUrl, question, letter } = facts;
+  const { currency, complaint, caseUrl, question } = facts;
   const numbers = (["price", "priceBefore", "yearly", "trialEnds", "deadline", "emails"] as const).flatMap(
     (name) => (Number.isFinite(facts[name]) ? [[name, facts[name]]] : []),
   );
@@ -57,8 +55,6 @@ export const readFacts = (facts: Record<string, unknown>): Facts => {
     ...(isText(complaint) ? { complaint } : {}),
     ...(isText(caseUrl) ? { caseUrl } : {}),
     ...(isText(question) ? { question } : {}),
-    ...(isText(letter) ? { letter } : {}),
-    brokers: listOf(facts.brokers).filter(isText),
     sources: listOf(facts.sources).filter(isText),
     subjects: listOf(facts.subjects).filter(isText),
     proof: listOf(facts.proof).flatMap((item) =>

@@ -136,7 +136,7 @@ const networkRule = (opening: Opening, access: Access, test: TestPlaces | undefi
       if (opening.messages.length === 0) throw new Error("There is no message to trash");
       return mail(opening.messages.map(trashRule), test?.mail);
     case "gmail-send":
-      return mail([sendRule(opening.to)], test?.mail);
+      return mail([sendRule(opening.to.map((recipient) => recipient.address))], test?.mail);
     case "read-site": {
       const { host, port } = address(opening.site, testSites);
       return { binaries: browser, endpoints: [endpoint(host, port, { access: "read-only" })] };

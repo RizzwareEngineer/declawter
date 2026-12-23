@@ -52,6 +52,11 @@ const PageRead = Type.Object({
   links: Type.Array(Type.Object({ text: Type.String(), url: Type.String() })),
 });
 
+const interrupted = ({ plan }: Job, reason: string) =>
+  plan.openings.some(({ type }) => type === "gmail-send")
+    ? `${reason}. Some of its emails may already have gone out. Try again sends only the rest`
+    : reason;
+
 const refusedPage = "net::ERR_NETWORK_ACCESS_DENIED at ";
 const day = 24 * 60 * minute;
 export const sessionPrefix = `agent:${app.id}:job-`;
@@ -152,6 +157,8 @@ export const createEngine = (parts: EngineParts) => {
       detail: (name) => approvedDetail(name, job.plan, parts.details()),
       lastDone: (key) => state.lastDone(job.kind, key),
       known: () => state.known(job.kind),
+      asked: state.asked,
+      noteAsked: state.noteAsked,
       run: (argv, options) => {
         signal.throwIfAborted();
         return inside(sandbox, argv, { ...options, env: mailPlace });
@@ -261,7 +268,8 @@ export const createEngine = (parts: EngineParts) => {
       result = await doWork(job, sandbox, signal);
     } catch (problem) {
       const late = signal.aborted && !stop.signal.aborted;
-      const summary = late ? "It took too long and was stopped" : tellable(problem);
+      const reason = late ? "It took too long and was stopped" : tellable(problem);
+      const summary = signal.aborted ? interrupted(job, reason) : reason;
       result = isOpen ? halted(job, summary) : { status: "failed", summary };
     }
     if (needsSandbox) {
@@ -348,7 +356,9 @@ export const createEngine = (parts: EngineParts) => {
   };
 
   const start = async () => {
-    for (const job of state.running()) state.finish(job.id, { ...halted(job, cutShort), proof: job.proof });
+    for (const job of state.running()) {
+      state.finish(job.id, { ...halted(job, interrupted(job, cutShort)), proof: job.proof });
+    }
     await everyHour();
   };
 

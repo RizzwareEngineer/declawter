@@ -1,5 +1,5 @@
 import { type Static, Type } from "typebox";
-import { Parse } from "typebox/value";
+import { Check, Parse } from "typebox/value";
 import { isAddress } from "./common.ts";
 import type { Work } from "./feature.ts";
 
@@ -19,13 +19,19 @@ const Trashed = Type.Object({
   ),
 });
 
-const Sent = Type.Object({
-  sent: Type.Integer(),
-  before: Type.Integer(),
-  problem: Type.String(),
+const Asked = Type.Object({
+  account: Type.String(),
+  asked: Type.Array(Type.Object({ address: Type.String(), at: Type.Number() })),
+  more: Type.Boolean(),
 });
+const Sent = Type.Object({
+  problem: Type.Optional(Type.String()),
+  isRefused: Type.Optional(Type.Boolean()),
+  isLast: Type.Optional(Type.Boolean()),
+});
+const Problem = Type.Object({ failed: Type.String() });
 export type Letter = {
-  to: string[];
+  to: string;
   subject: string;
   text: string;
   from: { name: string; email: string };
@@ -33,10 +39,13 @@ export type Letter = {
 
 const mailTool = ["/usr/local/bin/node", "/opt/declawter/mail.mjs"];
 const longest = 5 * 60_000;
-const longestSending = 15 * 60_000;
 
-const ask = async (work: Work, request: object, timeoutMs = longest) =>
-  JSON.parse(await work.run(mailTool, { input: JSON.stringify(request), timeoutMs })) as unknown;
+const ask = async (work: Work, request: object) => {
+  const input = JSON.stringify(request);
+  const answer: unknown = JSON.parse(await work.run(mailTool, { input, timeoutMs: longest }));
+  if (Check(Problem, answer)) throw new Error(answer.failed);
+  return answer;
+};
 
 const longestSubject = 200;
 const longestName = 100;
@@ -60,9 +69,23 @@ export const trashMail = async (work: Work, ids: string[]) => {
   return { trashed: messages.filter(({ trashed }) => trashed).length, problem: [...problems].join(", ") };
 };
 
-export const sendMail = async (work: Work, letter: Letter) => {
-  if (!isAddress(letter.from.email)) throw new Error("Your saved email address has an unexpected form");
-  return Parse(Sent, await ask(work, { send: letter }, longestSending));
+export const readAsked = async (work: Work, subject: string, from: string) => {
+  if (!isAddress(from)) throw new Error("Your saved email address has an unexpected form");
+  const { account, asked, more } = Parse(Asked, await ask(work, { asked: subject }));
+  if (more) throw new Error("There is too much sent mail to see who has this email already");
+  if (account.toLowerCase() !== from.toLowerCase()) {
+    throw new Error("Your saved email address is not the one of the connected Gmail. Save that one first");
+  }
+  return asked;
+};
+
+export const sendMail = async (work: Work, letter: Letter): Promise<Static<typeof Sent>> => {
+  try {
+    return Parse(Sent, await ask(work, { send: letter }));
+  } catch {
+    work.signal.throwIfAborted();
+    return { problem: "the mail program stopped", isLast: true };
+  }
 };
 
 const quoted = /"((?:[^"\\]|\\.)*)"/g;

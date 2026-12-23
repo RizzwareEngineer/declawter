@@ -1,11 +1,17 @@
 import { Type } from "typebox";
 import type { Feature, Search, Work } from "../core/feature.ts";
 import { judgeLastPage } from "../core/last-page.ts";
-import { ownDomain } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
 import type { Finding, Found } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
-import { askRegistered, type Broker, fetchRegister, findRegistered, registerFile } from "./register.ts";
+import {
+  askRegistered,
+  type Broker,
+  fetchRegister,
+  findRegistered,
+  registerFile,
+  siteOf,
+} from "./register.ts";
 
 const quietDays = 45;
 const removalSite = "suppression.peopleconnect.us";
@@ -22,48 +28,45 @@ const personOnly = [
   { name: "Spokeo", page: "https://www.spokeo.com/optout" },
 ];
 
-const domainOf = (host: string) => ownDomain(host) ?? host;
-
 const find = (test: TestPlaces | undefined, brokers: Broker[]): Found[] => {
   const site = test?.sites[0] ?? removalSite;
-  const registered = new Set(brokers.map(({ host }) => domainOf(host)));
-  const left = personOnly.filter(({ page }) => !registered.has(domainOf(new URL(page).hostname)));
+  const registered = new Set(brokers.map(({ host }) => siteOf(host)));
+  const left = personOnly.filter(({ page }) => !registered.has(siteOf(new URL(page).hostname)));
   const names = left.map(({ name }) => name);
   const seenAt = Date.now();
-  return [
-    {
-      key: "peopleconnect",
-      company: "PeopleConnect",
-      title: `One removal for ${brands}`,
-      facts: {},
-      plan: {
-        title: `Ask PeopleConnect to remove you from ${brands}`,
-        steps: [
-          `Open ${site}, agree to its terms and ask for the removal with your email`,
-          "PeopleConnect sends you an email. You open its link and finish the removal there",
-        ],
-        openings: [{ type: "use-site", site }],
-        details: ["email"],
-      },
-      seenAt,
+  const peopleConnect: Found = {
+    key: "peopleconnect",
+    company: "PeopleConnect",
+    title: `One removal for ${brands}`,
+    facts: {},
+    plan: {
+      title: `Ask PeopleConnect to remove you from ${brands}`,
+      steps: [
+        `Open ${site}, agree to its terms and ask for the removal with your email`,
+        "PeopleConnect sends you an email. You open its link and finish the removal there",
+      ],
+      openings: [{ type: "use-site", site }],
+      details: ["email"],
     },
-    {
-      key: "people-search",
-      company: "People-search sites",
-      title: `${left.length} sites that only a person can open`,
-      facts: { names },
-      plan: {
-        title: `Remove yourself from ${left.length} people-search sites`,
-        steps: [
-          `DeClawter gives you the link to the removal page of each site: ${names.join(", ")}`,
-          "You open each page yourself, because these sites refuse programs. DeClawter did not look you up there",
-        ],
-        openings: [],
-        details: [],
-      },
-      seenAt,
+    seenAt,
+  };
+  const people: Found = {
+    key: "people-search",
+    company: "People-search sites",
+    title: `${left.length} sites that only a person can open`,
+    facts: { names },
+    plan: {
+      title: `Remove yourself from ${left.length} people-search sites`,
+      steps: [
+        `DeClawter gives you the link to the removal page of each site: ${names.join(", ")}`,
+        "You open each page yourself, because these sites refuse programs. DeClawter did not look you up there",
+      ],
+      openings: [],
+      details: [],
     },
-  ];
+    seenAt,
+  };
+  return left.length > 0 ? [peopleConnect, people] : [peopleConnect];
 };
 
 const goal = [
@@ -123,8 +126,12 @@ const inOrder = (found: Found[], now = Date.now()) =>
 
 const search = async (work: Work, test: TestPlaces | undefined): Promise<Search> => {
   const brokers = await fetchRegister(work, test);
+  const { found, over } = findRegistered(brokers, work);
+  const others = find(test, brokers);
+  const hasPeople = others.some(({ key }) => key === "people-search");
   return {
-    found: inOrder([...findRegistered(brokers), ...find(test, brokers)]),
+    found: inOrder([...found, ...others]),
+    over: [...over, ...(hasPeople ? [] : ["people-search"])],
     note: `The register names ${brokers.length} data brokers with an email address`,
   };
 };

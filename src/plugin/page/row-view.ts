@@ -2,7 +2,7 @@ import { type ComponentChildren, h } from "preact";
 import { safeLink } from "../../core/common.ts";
 import type { FindingView } from "../contract.ts";
 import { canChoose, readFacts, standing, stateOf } from "./list.ts";
-import { button, letterBlock, name, pen, planBlock, tick, tile } from "./parts.ts";
+import { button, name, pen, planBlock, tick, tile } from "./parts.ts";
 import type { Parts } from "./screen.ts";
 import { askWords, keepWords, linkWords, marksOf, money, rowText, when } from "./words.ts";
 
@@ -44,7 +44,6 @@ const more = (finding: FindingView, { overview, act, now }: Parts) => {
       list("The case", casePage ? [link(casePage, linkWords(casePage))] : []),
     ),
     facts.complaint && h("pre", { class: name("complaint"), dir: "auto" }, facts.complaint),
-    letterBlock(facts),
     h("h4", { class: name("small-title") }, "If you say yes"),
     planBlock(finding.plan, overview.knownDetails),
     canChoose(finding) &&

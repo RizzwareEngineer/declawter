@@ -135,17 +135,22 @@ const broker = planOf(
     login: { name: "ledger", site: "peopleledger.example.net" },
   },
 );
-const registered = Array.from({ length: 100 }, (_, at) => `Sample Broker ${at + 1}`);
-const addresses = registered.map((_, at) => `privacy@broker${at + 1}.example.com`);
+const registered = Array.from({ length: 100 }, (_, at) => ({
+  name: `Sample Broker ${at + 1}`,
+  address: `privacy@broker${at + 1}.example.com`,
+}));
 const deletion =
-  "Subject: Request to delete my personal data\n\nHello,\n\nPlease delete all personal data that you hold about me.\n\nName: {{full name}}\nEmail: {{email}}\nState: {{state}}\n\nThank you";
+  "Hello,\n\nPlease delete all personal data that you hold about me.\n\nName: {{full name}}\nEmail: {{email}}\nState: {{state}}\n\nThank you";
 const ask = planOf(
   "Ask 100 data brokers to delete your data",
   [
-    "Look in your sent mail who got this request in the last 300 days, and leave them out",
-    "Send the email shown here from your Gmail to each of the 100 addresses shown here",
+    "Leave out everyone who got this request from you in the last 365 days",
+    "Send the email shown here from your Gmail to each of the 100 addresses shown here. A sent email can't be taken back",
   ],
-  [{ type: "gmail-read" }, { type: "gmail-send", to: addresses }],
+  [
+    { type: "gmail-read" },
+    { type: "gmail-send", to: registered, subject: "Request to delete my personal data", text: deletion },
+  ],
   { details: ["full name", "email", "state"] },
 );
 const full: Partial<Record<Kind, Found[]>> = {
@@ -187,8 +192,8 @@ const full: Partial<Record<Kind, Found[]>> = {
     found("PeopleLedger", "Shows your name, city and relatives to anyone", {}, broker),
     found(
       "Data brokers 1 to 100",
-      `Ask ${registered.slice(0, 3).join(", ")} and 97 more to delete your data`,
-      { brokers: registered.map((name, at) => `${name} (${addresses[at]})`), letter: deletion },
+      "Ask Sample Broker 1, Sample Broker 2, Sample Broker 3 and 97 more to delete your data",
+      { part: 1 },
       ask,
     ),
   ],

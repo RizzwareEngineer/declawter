@@ -1,7 +1,6 @@
 import { type ComponentChildren, h } from "preact";
 import type { DetailName } from "../../core/types.ts";
 import type { PlanView } from "../contract.ts";
-import type { Facts } from "./list.ts";
 import { planWords, startWords } from "./words.ts";
 
 export const name = (...names: (string | false | undefined)[]) =>
@@ -94,15 +93,15 @@ export const band = (
     h("div", { class: name("body") }, body),
   );
 
-export const letterBlock = ({ letter, brokers }: Pick<Facts, "letter" | "brokers">) =>
+const letterBlock = ({ letter, to = [] }: PlanView["opens"][number]) =>
   letter && [
     h("h4", { class: name("small-title") }, "The email that each of them gets"),
     h("pre", { class: name("complaint"), dir: "auto" }, letter),
     h("h4", { class: name("small-title") }, "Who gets it"),
     h(
       "ul",
-      { class: name("brokers"), tabIndex: 0 },
-      brokers.map((broker) => h("li", { key: broker }, broker)),
+      { class: name("brokers"), tabIndex: 0, "aria-label": "Who gets it" },
+      to.map((recipient) => h("li", { key: recipient }, recipient)),
     ),
   ];
 
@@ -119,6 +118,7 @@ export const planBlock = (plan: PlanView, known: DetailName[]) => {
       { class: name("steps") },
       plan.steps.map((step, index) => h("li", { key: index, dir: "auto" }, step)),
     ),
+    plan.opens.map(letterBlock),
     h(
       "dl",
       { class: name("facts") },

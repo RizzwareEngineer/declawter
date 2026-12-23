@@ -383,6 +383,14 @@ export const openState = (file: string, now: () => number = Date.now) => {
     dismiss: (id: string) => setDismissed(id, true),
     restore: (id: string) => setDismissed(id, false),
     running,
+    asked: () => new Map(all("select * from asked").map(({ address, at }) => [String(address), Number(at)])),
+    noteAsked: (address: string, at = now()) =>
+      run(
+        `insert into asked (address, at) values (?, ?)
+         on conflict (address) do update set at = max(at, excluded.at)`,
+        address.toLowerCase(),
+        at,
+      ),
     addActivity,
     activityCounts: () =>
       new Map(

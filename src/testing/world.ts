@@ -28,6 +28,7 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
   const sent: string[] = [];
   const received: { method: string; url: string; body: string }[] = [];
   const trashed = new Set<string>();
+  const profile = { emailAddress: "marisol@example.com" };
   const server = createServer(async (request, response) => {
     const { method = "", url = "" } = request;
     const body = await text(request);
@@ -49,16 +50,26 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
       const id = `bbbb${String(sent.length).padStart(12, "0")}`;
       sent.push(raw);
       const labels = ["SENT"];
-      mail.push({ id, from: "", subject: header("Subject"), at: 0, labels, headers: { To: header("To") } });
+      mail.push({
+        id,
+        from: "",
+        subject: header("Subject"),
+        at: Date.now(),
+        labels,
+        headers: { To: header("To") },
+      });
       return json(reply ?? { id, labelIds: labels });
     }
+    if (method === "GET" && pathname === "/gmail/v1/users/me/profile") return json(profile);
     if (method === "GET" && pathname === mailbox) {
       const first = Number(searchParams.get("pageToken") ?? 0);
       const size = Math.min(Number(searchParams.get("maxResults")), 2);
-      const onlySent = searchParams.get("q")?.startsWith("in:sent ");
-      const visible = mail.filter(
-        ({ id, labels }) => !trashed.has(id) && (!onlySent || labels?.includes("SENT")),
-      );
+      const query = searchParams.get("q") ?? "";
+      const [, days, words = ""] = /^in:sent newer_than:(\d+)d subject:"(.*)"$/.exec(query) ?? [];
+      const since = Date.now() - Number(days) * 24 * 60 * 60_000;
+      const isAsked = ({ labels, subject, at }: TestMail) =>
+        !query.startsWith("in:sent ") || (labels?.includes("SENT") && subject.includes(words) && at > since);
+      const visible = mail.filter((one) => !trashed.has(one.id) && isAsked(one));
       const next = first + size < visible.length ? { nextPageToken: String(first + size) } : {};
       return json({ messages: visible.slice(first, first + size).map(({ id }) => ({ id })), ...next });
     }
@@ -95,6 +106,7 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
     port: (server.address() as AddressInfo).port,
     received,
     trashed,
+    profile,
     sent,
     sendAnswers,
     close: () => server.close(),

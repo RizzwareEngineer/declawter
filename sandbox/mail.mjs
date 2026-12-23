@@ -155,15 +155,14 @@ const readIfThere = async (id, body, names) => {
 };
 
 const mostSentBefore = 2000;
-const betweenMails = 500;
 const encodedWords = (name) =>
   (name.match(/.{1,10}/gsu) ?? [])
     .map((piece) => `=?utf-8?B?${Buffer.from(piece).toString("base64")}?=`)
     .join(" ");
-const mailTo = (address, { subject, text, from }) =>
+const written = ({ to, subject, text, from }) =>
   [
     `From: ${encodedWords(from.name)} <${from.email}>`,
-    `To: ${address}`,
+    `To: ${to}`,
     `Subject: ${subject}`,
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=utf-8",
@@ -172,50 +171,44 @@ const mailTo = (address, { subject, text, from }) =>
     ...text.split("\n"),
   ].join("\r\n");
 
-const sentBefore = async (subject) => {
-  const { ids, more } = await search(`in:sent newer_than:300d subject:"${subject}"`, mostSentBefore);
-  if (more) throw new Error("There is too much sent mail to see who has this mail already");
-  const mails = await each(ids, (id) => readIfThere(id, false, ["to", "subject"]));
-  return new Set(
-    mails.flat().flatMap(({ headers }) => (headers.subject === subject ? [headers.to?.toLowerCase()] : [])),
-  );
-};
-
-const sendOne = async (raw) => {
-  const answer = await fetch(`${mailbox}/messages/send`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ raw }),
-    signal: AbortSignal.timeout(30_000),
-  }).catch(() => undefined);
-  if (!answer) return { problem: "Gmail did not answer" };
-  if (answer.status === 429) return { problem: "Gmail takes no more mail today", stop: true };
-  if (!answer.ok)
-    return { problem: `Gmail answered ${answer.status}`, stop: [401, 403].includes(answer.status) };
-  const { id } = await answer.json().catch(() => ({}));
-  return id ? {} : { problem: "Gmail did not confirm a mail" };
+const askedBefore = async (subject) => {
+  const { emailAddress } = await call("/profile");
+  const { ids, more } = await search(`in:sent newer_than:365d subject:"${subject}"`, mostSentBefore);
+  const mails = more ? [] : await each(ids, (id) => readIfThere(id, false, ["to", "subject"]));
+  const asked = mails
+    .flat()
+    .flatMap(({ at, headers }) =>
+      headers.subject === subject && headers.to ? [{ address: headers.to, at }] : [],
+    );
+  return { account: emailAddress, asked, more };
 };
 
 const send = async (letter) => {
-  const already = await sentBefore(letter.subject);
-  const next = letter.to.filter((address) => !already.has(address.toLowerCase()));
-  const problems = new Set();
-  let sent = 0;
-  for (const address of next) {
-    const { problem, stop } = await sendOne(Buffer.from(mailTo(address, letter)).toString("base64url"));
-    if (problem) problems.add(problem);
-    else sent += 1;
-    if (stop) break;
-    await pause(betweenMails);
-  }
-  return { sent, before: letter.to.length - next.length, problem: [...problems].join(", ") };
+  const answer = await fetch(`${mailbox}/messages/send`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ raw: Buffer.from(written(letter)).toString("base64url") }),
+    signal: AbortSignal.timeout(30_000),
+  }).catch(() => undefined);
+  if (!answer) return { problem: "Gmail did not answer" };
+  const { id, error } = await answer.json().catch(() => ({}));
+  if (answer.ok) return id ? {} : { problem: "Gmail did not confirm an email" };
+  if (answer.status === 429) return { problem: "Gmail takes no more email today", isLast: true };
+  const isFromGmail = typeof error?.code === "number";
+  if (answer.status === 403 && !isFromGmail) return { isRefused: true };
+  return { problem: `Gmail answered ${answer.status}`, isLast: [401, 403].includes(answer.status) };
 };
 
 const request = JSON.parse(await readAll(process.stdin));
 const answer = async () => {
   if (request.send) return send(request.send);
+  if (request.asked) return askedBefore(request.asked);
   if (request.trash) return { messages: await each(request.trash, trash) };
   const { ids, more } = await search(request.search, request.most);
   return { messages: (await each(ids, (id) => readIfThere(id, request.body === true))).flat(), more };
 };
-process.stdout.write(JSON.stringify(await answer()));
+const tellable = (problem) => {
+  if (!problem.status) throw problem;
+  return { failed: `Gmail answered ${problem.status}` };
+};
+process.stdout.write(JSON.stringify(await answer().catch(tellable)));

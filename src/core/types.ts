@@ -17,10 +17,12 @@ export type Details = Partial<Record<DetailName, string[]>>;
 
 export type Login = { name: string; site: string };
 
+export type Recipient = { name: string; address: string };
+
 export type Opening =
   | { type: "gmail-read" }
   | { type: "gmail-trash"; messages: string[] }
-  | { type: "gmail-send"; to: string[] }
+  | { type: "gmail-send"; to: Recipient[]; subject: string; text: string }
   | { type: "read-site"; site: string }
   | { type: "read-file"; site: string; path: string }
   | { type: "use-site"; site: string }
