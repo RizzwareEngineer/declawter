@@ -158,14 +158,14 @@ export const readWebList = async (
     const batch = batches[index];
     if (answer.status === "rejected" || !batch) return [];
     return answer.value.entries.map((entry) => ({
-      name: oneLine(entry.name),
+      place: `${entry.first} ${oneLine(entry.name)}`,
       checked: checkedEntry(entry, batch, { list, lines, links, test }),
     }));
   });
   const candidates = read.flatMap(({ checked }) => checked ?? []);
-  const accepted = new Set(candidates.map(({ fullName }) => fullName));
-  const refused = read.flatMap(({ name, checked }) =>
-    checked?.length === 0 && !accepted.has(name) ? name : [],
+  const accepted = new Set(read.flatMap(({ place, checked }) => (checked?.length ? place : [])));
+  const refused = read.flatMap(({ place, checked }) =>
+    checked?.length === 0 && !accepted.has(place) ? place : [],
   );
   if (candidates.length === 0) throw tooFew(0, list.site);
   const isPartial = all.length > batches.length || answers.some(({ status }) => status === "rejected");

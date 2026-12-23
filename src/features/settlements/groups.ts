@@ -3,13 +3,13 @@ import type { Known } from "../../core/types.ts";
 import { type Candidate, money } from "./candidate.ts";
 
 export type Trace = { source: string; key?: string; title: string; deadline: number; link?: string };
-export type Group = { known?: Known; traces: Trace[]; members: Candidate[] };
+export type Group = { known?: Known; traces: Trace[]; members: Candidate[]; isAlike?: boolean };
 
 const hostOf = ({ host }: URL) => host.replace(/^www\./, "");
 
-const pathOf = ({ pathname, searchParams }: URL) => {
+const pathOf = ({ pathname, searchParams, hash }: URL) => {
   const query = [...searchParams].filter(([name]) => !name.startsWith("utm_")).map((pair) => pair.join("="));
-  return `${pathname.replace(/\/+$/, "")}${query.length > 0 ? `?${query.join("&")}` : ""}`;
+  return `${pathname.replace(/\/+$/, "")}${query.length > 0 ? `?${query.join("&")}` : ""}${hash}`;
 };
 
 const ordinary = new Set(
@@ -37,27 +37,48 @@ const isSameName = (one: Trace, two: Trace) => {
   return wordsOf(short).every((word) => wordsOf(long).includes(word));
 };
 
-const sharesWord = (one: Trace, two: Trace) =>
-  ownWordsOf(one).some((word) =>
-    ownWordsOf(two).some(
+const hasSameWords = (one: Trace, two: Trace) =>
+  isSameName(one, two) &&
+  wordsOf(one).every((word) => wordsOf(two).includes(word)) &&
+  wordsOf(two).every((word) => wordsOf(one).includes(word));
+
+const sharesWord = (one: Trace, two: Trace, site = "") => {
+  const [words, others] = [one, two].map((trace) =>
+    ownWordsOf(trace).filter((word) => !site || (word.length > 3 && site.includes(word))),
+  );
+  return !!words?.some((word) =>
+    others?.some(
       (other) =>
         word === other ||
         (Math.min(word.length, other.length) > 3 && (word.startsWith(other) || other.startsWith(word))),
     ),
   );
+};
+
+const linksOf = (one: Trace, two: Trace) => {
+  const [first, second] = [URL.parse(one.link ?? ""), URL.parse(two.link ?? "")];
+  return first && second ? { first, second, isSameHost: hostOf(first) === hostOf(second) } : undefined;
+};
 
 const isSame = (one: Trace, two: Trace) => {
   if (one.key && one.key === two.key) return true;
   const isSameDay = one.deadline === two.deadline;
-  const [first, second] = [URL.parse(one.link ?? ""), URL.parse(two.link ?? "")];
-  if (!first || !second) return isSameDay && isSameName(one, two);
-  if (hostOf(first) !== hostOf(second)) {
-    const domain = ownDomain(first.host);
-    return !!domain && domain === ownDomain(second.host) && isSameDay && isSameName(one, two);
+  const links = linksOf(one, two);
+  if (isSameName(one, two) && isSameDay) {
+    const domain = links && ownDomain(links.first.host);
+    return !links || links.isSameHost || (!!domain && domain === ownDomain(links.second.host));
   }
-  const [path, other] = [pathOf(first), pathOf(second)];
-  if (path && other) return path === other || (isSameDay && sharesWord(one, two));
-  return isSameDay || sharesWord(one, two);
+  if (!links?.isSameHost) return false;
+  const [path, other] = [pathOf(links.first), pathOf(links.second)];
+  if (path && path === other) return true;
+  if (path && other && !isSameDay) return false;
+  return sharesWord(one, two, links.first.host);
+};
+
+const isAlike = (one: Trace, two: Trace) => {
+  const isSameDay = one.deadline === two.deadline;
+  if (hasSameWords(one, two) || (isSameDay && isSameName(one, two))) return true;
+  return isSameDay && !!linksOf(one, two)?.isSameHost && sharesWord(one, two);
 };
 
 export const traceOf = ({ source, key, fullName: title, deadline, claim }: Candidate): Trace => ({
@@ -73,18 +94,42 @@ export const tracesOf = ({ facts }: Known) => (facts.listed ?? []) as Trace[];
 export const holdsSame = (traces: Trace[], candidate: Candidate) =>
   traces.some((trace) => isSame(trace, traceOf(candidate)));
 
+export const holdsAlike = (traces: Trace[], candidate: Candidate) =>
+  traces.some((trace) => isAlike(trace, traceOf(candidate)));
+
+export const isDecided = ({ isTried, status }: Known) => isTried || status === "dismissed";
+
+const joined = (groups: Group[], candidate: Candidate): Group => {
+  const known = groups.flatMap((group) => group.known ?? []);
+  const first = known.find(isDecided) ?? known[0];
+  return {
+    ...(first ? { known: first } : {}),
+    traces: [...groups.flatMap(({ traces }) => traces), traceOf(candidate)],
+    members: [...groups.flatMap(({ members }) => members), candidate],
+  };
+};
+
+const isOnOneList = (one: Group, two: Group) =>
+  one.members.some(({ source }) => two.members.some((other) => other.source === source));
+
 export const groupSame = (candidates: Candidate[], known: Known[]): Group[] => {
-  const groups: Group[] = known.map((one) => ({ known: one, traces: tracesOf(one), members: [] }));
+  let groups: Group[] = known.map((one) => ({ known: one, traces: tracesOf(one), members: [] }));
   for (const candidate of candidates) {
-    const group = groups.find(({ traces }) => holdsSame(traces, candidate));
-    if (group) {
-      group.members.push(candidate);
-      group.traces = [...group.traces, traceOf(candidate)];
-    } else {
-      groups.push({ traces: [traceOf(candidate)], members: [candidate] });
-    }
+    const same = new Set(groups.filter(({ traces }) => holdsSame(traces, candidate)));
+    groups = [...groups.filter((group) => !same.has(group)), joined([...same], candidate)];
   }
-  return groups.filter(({ members }) => members.length > 0);
+  const decided = groups.filter((group) => group.known && isDecided(group.known));
+  return groups
+    .filter(({ members }) => members.length > 0)
+    .map((group) => ({
+      ...group,
+      isAlike:
+        !decided.includes(group) &&
+        decided.some(
+          (other) =>
+            !isOnOneList(group, other) && group.members.some((member) => holdsAlike(other.traces, member)),
+        ),
+    }));
 };
 
 export const askable = ({ members }: Group) => {

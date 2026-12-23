@@ -18,13 +18,15 @@ import {
   type Rule,
   shared,
 } from "./settlements/candidate.ts";
-import { readDirectory } from "./settlements/directory.ts";
+import { openPart, readDirectory } from "./settlements/directory.ts";
 import {
   askable,
   type Group,
   groupSame,
+  holdsAlike,
   holdsSame,
   inOrder,
+  isDecided,
   keyFor,
   keyOf,
   tracesOf,
@@ -116,7 +118,9 @@ const readLists = async (work: Work, test?: TestPlaces) => {
   for (const { site, page, parse } of lists) {
     work.signal.throwIfAborted();
     const read = await work.read(page).catch((problem) => new Error(`${site}: ${messageOf(problem)}`));
-    if (!(read instanceof Error)) texts.set(site, oneLine(read.text));
+    if (!(read instanceof Error)) {
+      texts.set(site, oneLine(site === directory.site ? openPart(read.text).join("\n") : read.text));
+    }
     readings.push(
       read instanceof Error
         ? Promise.resolve(read)
@@ -139,8 +143,9 @@ const readLists = async (work: Work, test?: TestPlaces) => {
   };
 };
 
-const isOpen = ({ known, members }: Group) =>
-  !known?.isTried && known?.status !== "dismissed" && members.every(({ isClaimable }) => isClaimable);
+const isClaimable = ({ known, members }: Group) =>
+  !(known && isDecided(known)) && members.every((member) => member.isClaimable);
+const isOpen = (group: Group) => !group.isAlike && isClaimable(group);
 
 const checkCases = async (work: Work, groups: Group[], test?: TestPlaces): Promise<Candidate[]> => {
   const stopAt = Date.now() + longestReading;
@@ -190,18 +195,22 @@ const find = async (work: Work, test?: TestPlaces): Promise<Search> => {
   if (found.length === 0 && unchecked.length > 0) {
     throw new Error("DeClawter could not check any of the settlements that may fit you");
   }
+  const alike = groups.filter((group) => group.isAlike && isClaimable(group)).length;
   const more = ready.length - found.length + waiting.length - unchecked.length;
   const kept = new Set([
     ...found.map(({ key }) => key),
     ...unchecked.flatMap((group) => (group.known ? [keyOf(group.known)] : [])),
   ]);
+  const decided = groups.flatMap((group) => (group.known && isDecided(group.known) ? group.members : []));
   const isOver = (one: Known) =>
+    decided.some((candidate) => holdsAlike(tracesOf(one), candidate)) ||
     [...checked, ...closed, ...ended].some((candidate) => holdsSame(tracesOf(one), candidate)) ||
     !isStillListed(one, texts);
   const note = [
     ...notes,
     ...(unchecked.length > 0 ? [`Settlements that could not be checked: ${unchecked.length}`] : []),
     ...(refused > 0 ? [`Settlements without a clear date, link or question: ${refused}`] : []),
+    ...(alike > 0 ? [`Settlements that look like one you already decided on, not listed: ${alike}`] : []),
     ...(more > 0 ? [`Open settlements that are not on this list: ${more}`] : []),
   ].join(". ");
   return {

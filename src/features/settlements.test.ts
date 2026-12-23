@@ -184,6 +184,7 @@ const lineOf = (deadline: string, rest = "No proof required") =>
 test("a settlement that ended, closed or left the list leaves the open findings", async () => {
   for (const later of [
     [lineOf("December 1, 2026")],
+    [krave.replace("February 12, 2027", "December 1, 2026")],
     [lineOf("February 12, 2027", "ID/code from notice required")],
     [tofurky],
   ]) {
@@ -194,6 +195,16 @@ test("a settlement that ended, closed or left the list leaves the open findings"
     const statuses = Object.fromEntries(state.findings().map(({ company, status }) => [company, status]));
     assert.equal(statuses["Krave Kratom & 7-OH"], "gone", later[0]);
   }
+});
+
+test("a settlement that moved to the closed part of the list leaves the open findings", async () => {
+  const state = openState(":memory:");
+  await scan({ state });
+  const page = listOf([...ended, tofurky]);
+  const text = `${page.text}\n\n## Closed Settlements\n${krave}`;
+  await scan({ state, pages: { [listUrl]: { ...page, text } } });
+  const statuses = Object.fromEntries(state.findings().map(({ company, status }) => [company, status]));
+  assert.equal(statuses["Krave Kratom & 7-OH"], "gone");
 });
 
 test("a finding stays open while its list or its page can't be read", async () => {

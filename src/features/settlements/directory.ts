@@ -66,12 +66,16 @@ export const tooFew = (count: number, site: string) =>
     `DeClawter could read only ${count} settlements from the list on ${site}. The page may have changed`,
   );
 
-export const readDirectory = async ({ text }: Page): Promise<Listed> => {
+export const openPart = (text: string) => {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trim() === listHeading);
   const rest = start < 0 ? [] : lines.slice(start + 1);
   const end = rest.findIndex((line) => line.startsWith("## "));
-  const listed = rest.slice(0, end < 0 ? undefined : end).filter((line) => line.trim().startsWith("- ["));
+  return rest.slice(0, end < 0 ? undefined : end);
+};
+
+export const readDirectory = async ({ text }: Page): Promise<Listed> => {
+  const listed = openPart(text).filter((line) => line.trim().startsWith("- ["));
   const entries: Candidate[] = [];
   for (const entry of listed.flatMap(readEntry)) {
     if (!entries.some(({ key, fullName }) => key === entry.key || fullName === entry.fullName)) {
