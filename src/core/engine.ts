@@ -1,30 +1,24 @@
 import { Type } from "typebox";
 import { Parse } from "typebox/value";
 import { app } from "../app.ts";
-import type { Gate } from "../openshell/gate.ts";
 import { readLog } from "../openshell/logs.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
-import { inTries, ProgramFailure, type Shell, succeed } from "../openshell/shell.ts";
 import {
   approvedDetail,
   argumentsFor,
   browserCommand,
-  type Command,
   cover,
   coverAll,
-  coverLinks,
-  isOnly,
   readPage,
-  readyForPassword,
   type SignIn,
-  shorten,
 } from "./browser.ts";
-import { messageOf } from "./common.ts";
-import type { Feature, Report, Search, Work } from "./feature.ts";
+import type { Feature, Search, Work } from "./feature.ts";
 import type { createJudge } from "./judge.ts";
-import { canOpen, isOnApprovedSite, ownDomain, whyClosed } from "./sites.ts";
+import { createResults } from "./results.ts";
+import { createSandboxes, minute, outputOf, type SandboxParts, sandboxFor } from "./sandbox.ts";
 import type { Result, State } from "./state.ts";
-import type { Details, Job, Kind, Login, Plan } from "./types.ts";
+import type { Job, Kind, Login } from "./types.ts";
+import { createVisits, type Visit } from "./visits.ts";
 
 export type AskAgent = (request: {
   sessionKey: string;
@@ -32,16 +26,11 @@ export type AskAgent = (request: {
   signal: AbortSignal;
 }) => Promise<void>;
 
-export type EngineParts = {
+export type EngineParts = SandboxParts & {
   state: State;
-  gate: Gate;
-  run: Shell;
   features: Feature[];
   judge: ReturnType<typeof createJudge>;
   askAgent: AskAgent;
-  details: () => Details;
-  image: string;
-  closedPolicy: string;
   keepProof: (jobId: string, picture: Buffer) => Promise<void>;
   logins?: {
     lend: <T>(login: Login, use: (username: string) => Promise<T>) => Promise<T>;
@@ -56,38 +45,19 @@ export type EngineParts = {
   longestJob?: number;
 };
 
-type Visit = { sandbox: string; job: Job; start: string; signIn?: SignIn; report?: Report; busy: boolean };
-
 const PageRead = Type.Object({
   text: Type.String(),
   links: Type.Array(Type.Object({ text: Type.String(), url: Type.String() })),
 });
 
-const noPasswordField =
-  'This is no password field, or it can\'t be read. If a new snapshot shows no password field either, report "needs-person"';
 const refusedPage = "net::ERR_NETWORK_ACCESS_DENIED at ";
-const mostRelated = 5;
-const minute = 60_000;
 const day = 24 * 60 * minute;
 export const sessionPrefix = `agent:${app.id}:job-`;
-const prefix = "dcjob-";
-const sandboxFor = (jobId: string) => `${prefix}${jobId.replaceAll("-", "").slice(0, 12)}`;
-const outputOf = (problem: unknown) =>
-  problem instanceof ProgramFailure ? problem.output : messageOf(problem);
 const isForPeople = (problem: unknown): problem is Error =>
   problem instanceof Error && problem.constructor === Error;
 
 export const createEngine = (parts: EngineParts) => {
-  const {
-    state,
-    gate,
-    run,
-    features,
-    test,
-    now = Date.now,
-    mostAtOnce = 3,
-    longestJob = 15 * minute,
-  } = parts;
+  const { state, run, features, test, now = Date.now, mostAtOnce = 3, longestJob = 15 * minute } = parts;
   const changed = () => parts.onChange?.();
   const logProblem = (problem: unknown) => parts.onProblem?.(problem);
   const tellable = (problem: unknown) => {
@@ -95,7 +65,6 @@ export const createEngine = (parts: EngineParts) => {
     logProblem(problem);
     return "Something on this computer failed. The log of OpenClaw says what";
   };
-  const visits = new Map<string, Visit>();
   const usernames = new Map<string, string>();
   const active = new Map<string, { stop: AbortController; ended: Promise<void> }>();
   let stopped = false;
@@ -107,34 +76,6 @@ export const createEngine = (parts: EngineParts) => {
     return feature;
   };
 
-  const inside = async (
-    sandbox: string,
-    argv: string[],
-    options: { input?: string; timeoutMs?: number; env?: Record<string, string> } = {},
-  ) => {
-    const env = {
-      HOME: "/sandbox",
-      PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers",
-      NO_UPDATE_NOTIFIER: "1",
-      ...options.env,
-    };
-    return succeed(
-      run,
-      [
-        "openshell",
-        "sandbox",
-        "exec",
-        "-n",
-        sandbox,
-        "--no-login-shell",
-        ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
-        "--",
-        ...argv,
-      ],
-      { input: options.input ?? "", timeoutMs: options.timeoutMs ?? minute },
-    );
-  };
-
   const succeeded = (work: Promise<unknown> | undefined) =>
     Promise.resolve(work).then(
       () => true,
@@ -144,41 +85,20 @@ export const createEngine = (parts: EngineParts) => {
       },
     );
 
-  const remove = (sandbox: string) => succeed(run, ["openshell", "sandbox", "delete", sandbox]);
-
-  const close = (sandbox: string) => inTries(() => gate.close(sandbox));
-
-  const removeSandboxes = async () => {
-    const names = await succeed(run, ["openshell", "sandbox", "list", "--names", "--page-size", "1000"]);
-    const inUse = [...active.keys()].map(sandboxFor);
-    const left = names
-      .split("\n")
-      .map((name) => name.trim())
-      .filter((name) => name.startsWith(prefix) && !inUse.includes(name));
-    const removed = await Promise.all(
-      left.map(async (sandbox) => {
-        if (await succeeded(remove(sandbox))) return true;
-        await succeeded(close(sandbox));
-        return false;
-      }),
-    );
-    return removed.every(Boolean);
-  };
+  const { inside, remove, close, removeSandboxes, picture, closedSites, openSandbox } = createSandboxes(
+    parts,
+    succeeded,
+  );
 
   const cleanUp = async () => {
     if (isCleanedUp) return;
     isCleanedUp = true;
-    const sandboxes = await removeSandboxes().catch((problem) => {
+    const sandboxes = await removeSandboxes(active).catch((problem) => {
       logProblem(problem);
       return false;
     });
     const logins = await succeeded(parts.logins?.removeLeftOvers());
     if (!sandboxes || !logins) isCleanedUp = false;
-  };
-
-  const picture = async (sandbox: string) => {
-    await inside(sandbox, browserCommand(["screenshot", "--filename=/tmp/proof.png"]));
-    return Buffer.from(await inside(sandbox, ["base64", "-w0", "/tmp/proof.png"]), "base64");
   };
 
   const signInFor = async (job: Job, sandbox: string): Promise<SignIn | undefined> => {
@@ -193,67 +113,8 @@ export const createEngine = (parts: EngineParts) => {
 
   const coverFor = (job: Job, text: string) => cover(text, parts.details(), usernames.get(job.id));
 
-  const closedSites = async ({ plan }: Job, sandbox: string) => {
-    const approved = plan.openings.flatMap((opening) => ("site" in opening ? [opening.site] : []));
-    return (await readLog(run, sandbox)).flatMap(({ verdict, target }) => {
-      const site = target.split("/")[0] ?? "";
-      return verdict === "blocked" && !approved.includes(site) ? [site] : [];
-    });
-  };
-
-  const offer = ({ plan }: Job, site: string, closed: string[], need: string): Result => {
-    const withSites = (sites: string[]): Plan => ({
-      ...plan,
-      steps: [...plan.steps, `Also open ${sites.join(", ")}`],
-      openings: [...plan.openings, ...sites.map((name) => ({ type: "use-site" as const, site: name }))],
-    });
-    const reason = whyClosed(withSites([site]), test);
-    if (reason) return { status: "failed", summary: `${need}. ${reason}` };
-    const domains = plan.openings.flatMap((opening) =>
-      "site" in opening ? (ownDomain(opening.site) ?? []) : [],
-    );
-    const related = [...new Set(closed)]
-      .filter(
-        (name) =>
-          name !== site && domains.includes(ownDomain(name) ?? "") && canOpen(withSites([site, name]), test),
-      )
-      .slice(0, mostRelated);
-    const sites = [site, ...related];
-    return {
-      status: "failed",
-      summary: `${need}. Approve it again to open ${sites.length === 1 ? "that site" : sites.join(", ")}`,
-      nextPlan: withSites(sites),
-    };
-  };
-
-  const toResult = async (
-    job: Job,
-    sandbox: string,
-    start: string,
-    report: Report | undefined,
-  ): Promise<Result> => {
-    if (!report) return { status: "failed", summary: "The agent stopped without a result" };
-    const summary = report.summary.trim().replace(/\.+$/, "");
-    if (report.outcome === "done") return { status: "done", summary };
-    if (report.outcome === "needs-person") {
-      return {
-        status: "needs-person",
-        summary,
-        steps: [
-          {
-            reason: report.reason ?? summary,
-            link: report.link && isOnApprovedSite(report.link, job.plan.openings, test) ? report.link : start,
-          },
-        ],
-      };
-    }
-    const { site } = report;
-    if (report.outcome === "needs-site" && site) {
-      const closed = await closedSites(job, sandbox);
-      if (closed.includes(site)) return offer(job, site, closed, `It also needs ${site}`);
-    }
-    return { status: "failed", summary };
-  };
+  const { offer, toResult, covered } = createResults({ closedSites, coverFor, logProblem, test });
+  const { visits, useBrowser, takeReport } = createVisits(parts, inside, coverFor);
 
   const workFor = (job: Job, sandbox: string, signal: AbortSignal): Work => {
     let browserRuns = false;
@@ -371,20 +232,6 @@ export const createEngine = (parts: EngineParts) => {
     return limited(() => (subject ? featureFor(job.kind).remove(work, subject) : scan(job, work)), signal);
   };
 
-  const openSandbox = async ({ plan }: Job, sandbox: string, signal: AbortSignal) => {
-    const visits = plan.openings.some(({ type }) => type === "read-site" || type === "use-site");
-    if (visits && Object.keys(parts.details()).length === 0) {
-      throw new Error("Fill in your details first, so that DeClawter can keep them from leaving unapproved");
-    }
-    await succeed(run, [
-      ...["openshell", "sandbox", "create", "--name", sandbox, "--from", parts.image],
-      ...["--policy", parts.closedPolicy, "--detach", "--", "sleep", "infinity"],
-    ]);
-    signal.throwIfAborted();
-    const { openings, details, login } = plan;
-    return gate.open(sandbox, { openings, details, ...(login ? { login } : {}) });
-  };
-
   const keepActivity = async (job: Job, sandbox: string) => {
     let isWhole = true;
     const entries = await readLog(run, sandbox, (problem) => {
@@ -448,20 +295,6 @@ export const createEngine = (parts: EngineParts) => {
     return result ?? { status: "failed", summary: "It did not start" };
   };
 
-  const covered = (job: Job, result: Result): Result => {
-    try {
-      const steps = result.steps?.map((step) => ({ ...step, reason: coverFor(job, step.reason) }));
-      return { ...result, summary: coverFor(job, result.summary), ...(steps ? { steps } : {}) };
-    } catch (problem) {
-      logProblem(problem);
-      return {
-        status: "failed",
-        summary: "Your saved details could not be read, so the result is unknown. Save your details again",
-        ...(result.proof ? { proof: result.proof } : {}),
-      };
-    }
-  };
-
   const perform = async (job: Job, stop: AbortController) => {
     const { login } = job.plan;
     const result = await (login ? workWithLogin(job, login, stop) : workInSandbox(job, stop));
@@ -501,44 +334,6 @@ export const createEngine = (parts: EngineParts) => {
       if (!last || now() - last.createdAt >= day) startScan(kind);
     }
     tick();
-  };
-
-  const visitOf = (sessionKey: string | undefined) => {
-    const visit = visits.get(sessionKey ?? "");
-    if (!visit || visit.report) throw new Error("No job is running for this agent");
-    return visit;
-  };
-
-  const useBrowser = async (sessionKey: string | undefined, command: Command) => {
-    const visit = visitOf(sessionKey);
-    if (visit.busy) throw new Error("Wait for the last command first");
-    visit.busy = true;
-    const { job, sandbox, start, signIn } = visit;
-    const show = (args: string[]) =>
-      inside(sandbox, browserCommand(args))
-        .catch(outputOf)
-        .then((text) => coverFor(job, coverLinks(text, start, signIn?.password)));
-    try {
-      const goesBack = command.command === "goto" && isOnly("start", command.target);
-      const wanted = goesBack ? { ...command, target: start } : command;
-      const args = argumentsFor(wanted, job.plan, parts.details(), signIn);
-      const [, field = "", typed] = args;
-      if (signIn && typed === signIn.password) {
-        const type = await inside(sandbox, browserCommand(readyForPassword(field))).catch(() => "");
-        if (type.trim() !== '"password"') throw new Error(noPasswordField);
-      }
-      const answer = await show(args);
-      const looks = ["snapshot", "find", "tab-list"].includes(command.command);
-      const page = looks ? answer : await show(["snapshot"]);
-      const refusal = !looks && /### Error|failed:/.test(answer) ? `${answer.slice(-1500)}\n\n` : "";
-      return shorten(`${refusal}${page}`);
-    } finally {
-      visit.busy = false;
-    }
-  };
-
-  const takeReport = (sessionKey: string | undefined, report: Report) => {
-    visitOf(sessionKey).report = report;
   };
 
   const everyHour = async () => {
