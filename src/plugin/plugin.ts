@@ -6,6 +6,7 @@ import { createEngine, sessionPrefix } from "../core/engine.ts";
 import { createJudge } from "../core/judge.ts";
 import { findingId } from "../core/plan.ts";
 import { openState } from "../core/state.ts";
+import { createBrokers } from "../features/brokers.ts";
 import { createInbox } from "../features/inbox.ts";
 import { createPostal } from "../features/postal.ts";
 import { createSubscriptions } from "../features/subscriptions.ts";
@@ -42,6 +43,7 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
       const features = [
         createInbox(test),
         createSubscriptions({ logins: () => [], ...(test ? { test } : {}) }),
+        createBrokers(test),
         postal,
       ];
       const judge = createJudge(model.complete);

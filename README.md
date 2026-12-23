@@ -6,11 +6,12 @@ You press approve once. An agent then does the clicking, and only what truly nee
 
 ## What it finds
 
-| Search             | Where it looks                                      | What an approval does                                                                          |
-| ------------------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Marketing mail     | The last 60 days of your Gmail                      | Unsubscribes, and moves that sender's mail to the trash                                        |
-| Subscriptions      | Receipts in your Gmail                              | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation |
-| Junk mail on paper | A photo that you add, and the official opt-out list | Asks the sender to stop, or gives you the official page                                        |
+| Search             | Where it looks                                      | What an approval does                                                                                                       |
+| ------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Marketing mail     | The last 60 days of your Gmail                      | Unsubscribes, and moves that sender's mail to the trash                                                                     |
+| Subscriptions      | Receipts in your Gmail                              | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation                              |
+| Junk mail on paper | A photo that you add, and the official opt-out list | Asks the sender to stop, or gives you the official page                                                                     |
+| Data brokers       | A fixed list; it looks nobody up                    | Asks PeopleConnect to remove you from four sites at once, and gives you the removal page of nine sites that refuse programs |
 
 The searches run once a day after you approve them.
 
