@@ -1,284 +1,47 @@
 import { Type } from "typebox";
-import { cover } from "../core/browser.ts";
-import { inBatches } from "../core/common.ts";
-import type { Feature, Page, Search, Work } from "../core/feature.ts";
+import { messageOf } from "../core/common.ts";
+import type { Feature, Search, Work } from "../core/feature.ts";
 import { judgeLastPage } from "../core/last-page.ts";
-import { type Message, readMail, senderOf } from "../core/mail.ts";
-import { nameFrom } from "../core/names.ts";
-import { canOpen, isOnApprovedSite, isWithin } from "../core/sites.ts";
+import { isOnApprovedSite } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
-import type { DetailName, Finding, Found, Plan } from "../core/types.ts";
+import type { Finding, Found, Plan } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
+import {
+  type Candidate,
+  caseList,
+  claimList,
+  directory,
+  type Listed,
+  listSites,
+  type Rule,
+  shared,
+} from "./settlements/candidate.ts";
+import { readDirectory } from "./settlements/directory.ts";
+import { askable, type Group, groupSame, inOrder, isClaimed, keyFor, keysOf } from "./settlements/groups.ts";
+import { judgeCase } from "./settlements/rule.ts";
+import { readWebList } from "./settlements/web-list.ts";
 
-const listSite = "openclassactions.com";
-const listPage = `https://${listSite}/llms.txt`;
-const listHeading = "## Open Settlements — Claims Currently Open (Directory)";
-const fewestEntries = 20;
-const mostMessages = 1500;
-const mostForOnePair = 3;
-const mostEvidence = 3;
-const mostCandidates = 60;
-const settlementsAtOnce = 40;
-const longestAbout = 600;
-const longestMessage = 4000;
-const longestPage = 12_000;
-const second = 1000;
-const shared: DetailName[] = ["full name", "email", "street address", "city", "state", "zip code"];
-const identifying: DetailName[] = ["full name", "email", "street address"];
-const neverClaimSites = [
-  ...["bit.ly", "bitly.com", "buff.ly", "cutt.ly", "goo.gl", "is.gd", "lnkd.in", "ow.ly", "rb.gy"],
-  ...["rebrand.ly", "s.id", "short.io", "shorturl.at", "t.co", "t.ly", "tiny.cc", "tinyurl.com", "v.gd"],
-  ...["facebook.com", "instagram.com", "linkedin.com", "pinterest.com", "reddit.com", "threads.net"],
-  ...["tiktok.com", "twitter.com", "x.com", "youtube.com", "youtu.be"],
-];
-const mailWords = [
-  ...["order", "receipt", "invoice", "purchase", "payment", "shipped", "delivered", "delivery"],
-  ...["account", "welcome", "subscription", "membership", "registration", "warranty"],
-  ...["booking", "reservation", "itinerary", "ticket", "confirmation", "confirmed"],
-];
-const search = `newer_than:3y -in:sent -in:drafts -in:chats {${mailWords.map((word) => `subject:${word}`).join(" ")}}`;
+const mostListed = 40;
+const mostCasePages = 50;
+const longestReading = 8 * 60_000;
 
-type Settlement = {
-  key: string;
-  fullName: string;
-  name: string;
-  payout: string;
-  isFund: boolean;
-  deadline: number;
-  proofNeeded: boolean;
-  isClaimable: boolean;
-  about: string;
-  caseUrl: string;
-};
-type Sender = { name: string; address: string; messages: Message[] };
-type Candidate = { settlement: Settlement; messages: Message[] };
-type Evidence = { subject: string; at: number };
-
-const oneLine = (text: string, longest: number) => text.replace(/\s+/g, " ").trim().slice(0, longest);
-const subjectOf = ({ headers }: Message) => oneLine(headers.subject ?? "", 200);
-const dayOf = (at: number) => new Date(at).toLocaleDateString("sv-SE");
-
-const months = "January February March April May June July August September October November December".split(
-  " ",
-);
-
-const claimDeadline = (text: string) => {
-  const [, month = "", date, year, rest = ""] = /^([A-Z][a-z]+) (\d{1,2}), (\d{4})\b(.*)$/.exec(text) ?? [];
-  const index = months.indexOf(month);
-  if (index < 0 || /^\W*(?:opt[- ]?out|object|exclu|rollover)/i.test(rest)) return undefined;
-  const day = new Date(Number(year), index, Number(date));
-  if (day.getMonth() !== index) return undefined;
-  return new Date(Number(year), index, Number(date) + 1).getTime() - 1;
-};
-
-const money = /\$\d[\d.,]*(?: ?(?:[KMB]|thousand|million|billion)\b)?/i;
-const fund = /\d ?(?:[KMB]|thousand|million|billion)$/i;
-
-const payoutOf = (fullName: string) => {
-  const split = fullName.lastIndexOf(" — ");
-  const [title, tail] =
-    split < 0 ? [fullName, ""] : [fullName.slice(0, split), fullName.slice(split + 3).trim()];
-  const [amount = ""] = money.exec(title) ?? [];
-  const isPayout = /\$\d|\brefund|\bvoucher/i.test(tail);
-  return {
-    name: nameFrom(title.replace(money, "")),
-    payout: isPayout ? tail.slice(0, 100) : amount,
-    isFund: !isPayout && fund.test(amount),
-  };
-};
-
-const isAutomatic = /automatic payment/i;
-const withoutId = /\b(?:no|without(?: an?| the)?) (?:\w+ )?(?:ID|code|PIN)\b/gi;
-const needsId =
-  /\b(?:ID|code|PIN|number)\b.*\bfrom (?:\w+ ){0,3}(?:notice|postcard|letter)|\b(?:ID|PIN)s?\b.*\brequired/i;
-
-const casePage = (link: string) => {
-  const url = URL.parse(link);
-  if (url?.protocol !== "https:" || url.host !== listSite || url.pathname === "/") return undefined;
-  return url.username || url.password ? undefined : url;
-};
-
-const readEntry = (line: string): Settlement[] => {
-  const [, fullName = "", link = "", notes = ""] =
-    /^- \[(.+)\]\((\S+)\): Deadline: (.+)$/.exec(line.trim()) ?? [];
-  const url = casePage(link);
-  const [when = "", ...rest] = notes.split(" · ");
-  const deadline = claimDeadline(when);
-  const { name, payout, isFund } = payoutOf(fullName);
-  if (!url || !name || deadline === undefined) return [];
-  const proof = rest.find((note) => /\b(?:proof|documentation|required)\b/i.test(note)) ?? "";
-  const automatic =
-    isAutomatic.test(fullName) ||
-    isAutomatic.test(when) ||
-    rest.some((note) => /^automatic payment/i.test(note));
-  return [
-    {
-      key: url.pathname,
-      fullName,
-      name,
-      payout,
-      isFund,
-      deadline,
-      proofNeeded: !/^no proof (?:required|needed)/i.test(proof),
-      isClaimable: !automatic && !needsId.test(proof.replace(withoutId, "")),
-      about: rest.join(" · ").slice(0, longestAbout),
-      caseUrl: `${url.origin}${url.pathname}`,
-    },
-  ];
-};
-
-const readList = ({ text }: Page): Settlement[] => {
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((line) => line.trim() === listHeading);
-  const rest = start < 0 ? [] : lines.slice(start + 1);
-  const end = rest.findIndex((line) => line.startsWith("## "));
-  const entries = new Map<string, Settlement>();
-  for (const entry of rest.slice(0, end < 0 ? undefined : end).flatMap(readEntry)) {
-    if (
-      ![...entries.values()].some(({ key, fullName }) => key === entry.key || fullName === entry.fullName)
-    ) {
-      entries.set(entry.key, entry);
-    }
-  }
-  if (entries.size < fewestEntries) {
-    throw new Error(
-      `DeClawter could read only ${entries.size} settlements from the list on ${listSite}. The page may have changed`,
-    );
-  }
-  return [...entries.values()];
-};
-
-const groupBySender = (messages: Message[]): Sender[] => {
-  const groups = new Map<string, Sender>();
-  for (const message of messages) {
-    const { name, address } = senderOf(message);
-    const sender = groups.get(address) ?? { name, address, messages: [] };
-    sender.messages.push(message);
-    groups.set(address, sender);
-  }
-  return [...groups.values()];
-};
-
-const Pairs = Type.Object({
-  pairs: Type.Array(
-    Type.Object({
-      settlement: Type.Integer(),
-      sender: Type.Integer(),
-      messages: Type.Array(Type.Integer()),
-    }),
-  ),
-});
-
-const pairInstructions = `"settlements" are open class action settlements. "senders" are companies that wrote to one person, with the date and subject of each message. Pair a settlement with a sender when the messages suggest that the person bought the product, used the service or had the account that the settlement is about. The sender can be the company itself or a shop that sells the product. In "messages", list the numbers of the subjects that fit best, at most ${mostForOnePair}, the best first. Leave out a settlement that no sender fits. A pair is only a reason to look closer.`;
-
-const pair = async (work: Work, settlements: Settlement[], senders: Sender[]): Promise<Candidate[]> => {
-  const { pairs } = await work.judge({
-    instructions: pairInstructions,
-    schema: Pairs,
-    data: {
-      settlements: settlements.map(({ fullName, about }, settlement) => ({
-        settlement,
-        name: fullName,
-        about,
-      })),
-      senders: senders.map(({ name, address, messages }, sender) => ({
-        sender,
-        name,
-        address,
-        subjects: messages.map((message, number) => `${number}: ${dayOf(message.at)} ${subjectOf(message)}`),
-      })),
-    },
-  });
-  return settlements.flatMap((settlement, index) => {
-    const messages = pairs
-      .filter((candidate) => candidate.settlement === index)
-      .flatMap(({ sender, messages: numbers }) =>
-        [...new Set(numbers)]
-          .flatMap((number) => senders[sender]?.messages[number] ?? [])
-          .slice(0, mostForOnePair),
-      );
-    return messages.length > 0 ? [{ settlement, messages: [...new Set(messages)] }] : [];
-  });
-};
-
-const withText = async (work: Work, { id, at }: Message) => {
-  const start = Math.floor(at / second);
-  const { messages } = await readMail(work, {
-    search: `after:${start - 1} before:${start + 2}`,
-    most: 20,
-    body: true,
-  });
-  return messages.filter((message) => message.id === id);
-};
-
-const claimLinks = ({ links }: Page, test: TestPlaces | undefined) => {
-  const usable = new Map<string, { text: string; url: URL }>();
-  for (const { text, url: link } of links) {
-    const url = URL.parse(link);
-    if (!url || !text.trim() || url.username || url.password) continue;
-    if (url.protocol !== "https:" && !test?.sites.includes(url.host)) continue;
-    if ([listSite, ...neverClaimSites].some((site) => isWithin(url.host, site))) continue;
-    if (!canOpen({ openings: [{ type: "use-site", site: url.host }], details: shared }, test)) continue;
-    usable.set(url.href, { text: oneLine(text, 200), url });
-  }
-  return [...usable.values()];
-};
-
-const Coverage = Type.Object({
-  match: Type.Union([Type.Literal("yes"), Type.Literal("maybe"), Type.Literal("no")]),
-  messages: Type.Array(Type.Integer()),
-  why: Type.String({ minLength: 1, maxLength: 300 }),
-  condition: Type.String({ pattern: '^I [^\\n\\r{}<>"]{5,300}$' }),
-  link: Type.Union([Type.Integer(), Type.Null()]),
-});
-
-const coverageInstructions = `"settlement" is one class action settlement, "page" is the text of its page, "links" are the links of that page, and "messages" are emails that one person received. A name in double braces, such as {{state}}, stands for a detail of this person, so {{state}} on the page means the state where the person lives. It can also hide a short word such as "or". Say whether the messages show that the person is covered: the right product or service, the right place and the right time.
-- "yes": the messages show all three.
-- "maybe": the messages show the product or service, and nothing speaks against the place or the time.
-- "no": anything else.
-In "messages", list the numbers of the messages that show it.
-In "why", write one short sentence to the person ("you") that says what the messages show, and what they don't show.
-In "condition", write everything that the person must have done or been to be covered, as the page says it, with the product, the place and the dates. Write it as the person, in one sentence that starts with "I", without quotation marks and without double braces, such as: I bought a Shark vacuum between 2019 and 2023
-In "link", write the number of the link that leads to the claim form of this settlement, or else to its official site. Write null when no link clearly does.`;
-
-const inFull = (time: number) =>
-  new Date(time).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 const inWords = (time: number) =>
-  new Date(time).getFullYear() === new Date().getFullYear()
-    ? new Date(time).toLocaleDateString("en-US", { month: "long", day: "numeric" })
-    : inFull(time);
+  new Date(time).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    ...(new Date(time).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+  });
 
-const titleFor = ({ payout, isFund, deadline }: Settlement) => {
+const titleFor = ({ payout, isFund, deadline }: Candidate) => {
   const when = inWords(deadline);
   if (!payout) return `Claim by ${when}`;
   return `${isFund ? `A share of ${payout}` : payout}, claim by ${when}`;
 };
 
-const numbersIn = (text: string) => text.match(/\d+/g) ?? [];
+const statementsFor = ({ statement }: Rule) =>
+  `${statement}. The name, email and postal address that I saved in DeClawter are mine`;
 
-const checkedCondition = (said: string, source: string) => {
-  const known = new Set(numbersIn(source));
-  if (numbersIn(said).some((number) => !known.has(number))) {
-    throw new Error("The condition holds a number that the page does not show");
-  }
-  return oneLine(said, 300).replace(/[\s.]+$/, "");
-};
-
-const statementsFor = (condition: string, evidence: Evidence[]) => {
-  const days = [...new Set(evidence.map(({ at }) => inFull(at)))];
-  const mails = evidence.length === 1 ? "an email" : `${evidence.length} emails`;
-  return [
-    condition,
-    `I got ${mails} about this, on ${days.join(" and on ")}`,
-    "The name, email and postal address that I saved in DeClawter are mine",
-  ].join(". ");
-};
-
-const planFor = (
-  { name, proofNeeded, caseUrl }: Settlement,
-  statements: string,
-  claim: URL | undefined,
-): Plan => {
+const planFor = ({ name, proofNeeded, caseUrl, claim }: Candidate, statements: string): Plan => {
   if (!claim) {
     return {
       title: `Claim it yourself: ${name}`,
@@ -295,7 +58,9 @@ const planFor = (
       `State only this in the claim: ${statements}`,
       "Hand every question that this does not answer to you",
       "Choose the payout without proof when there is a choice. Upload no file",
-      ...(proofNeeded ? ["This claim may ask for proof. Then you get the page and add it yourself"] : []),
+      ...(proofNeeded !== false
+        ? ["This claim may ask for proof. Then you get the page and add it yourself"]
+        : []),
       "Send the claim. This can't be undone",
     ],
     openings: [{ type: "use-site", site: claim.host }],
@@ -305,137 +70,124 @@ const planFor = (
   };
 };
 
-const look = async (work: Work, { settlement, messages: paired }: Candidate, test?: TestPlaces) => {
-  const [page, ...texts] = await Promise.all([
-    work.read(settlement.caseUrl),
-    ...paired.map((message) => withText(work, message)),
-  ]);
-  const messages = texts.flat();
-  if (messages.length === 0) throw new Error("The paired emails could not be read");
-  return { settlement, page, links: claimLinks(page, test), messages };
-};
+const foundFrom = (candidate: Candidate, rule: Rule, key: string, group: Group): Found => ({
+  key,
+  company: candidate.name,
+  title: titleFor(candidate),
+  facts: {
+    payout: candidate.payout,
+    deadline: candidate.deadline,
+    proofNeeded: candidate.proofNeeded !== false,
+    question: rule.question,
+    sources: listSites.filter((site) => group.some(({ source }) => source === site)),
+    caseUrl: candidate.caseUrl,
+  },
+  plan: planFor(candidate, statementsFor(rule)),
+  seenAt: Date.now(),
+});
 
-type Verdict = { found: Found } | { over: string };
-
-const judgeCoverage = async (
-  work: Work,
-  { settlement, page, links, messages }: Awaited<ReturnType<typeof look>>,
-): Promise<Verdict> => {
-  const { key, name, fullName, payout, deadline, proofNeeded, about, caseUrl } = settlement;
-  const text = page.text.slice(0, longestPage);
-  const answer = await work.judge({
-    instructions: coverageInstructions,
-    schema: Coverage,
-    data: {
-      settlement: { name: fullName, about },
-      page: text,
-      links: links.map(({ text, url }, number) => ({ number, text, url: url.href })),
-      messages: messages.map((message, number) => ({
-        number,
-        from: message.headers.from ?? "",
-        date: dayOf(message.at),
-        subject: subjectOf(message),
-        text: (message.text ?? "").slice(0, longestMessage),
-      })),
-    },
-  });
-  const evidence: Evidence[] = messages
-    .filter((_message, number) => answer.messages.includes(number))
-    .toSorted((a, b) => b.at - a.at)
-    .slice(0, mostEvidence)
-    .map((message) => ({ subject: subjectOf(message), at: message.at }));
-  const [newest] = evidence;
-  if (answer.match === "no" || !newest) return { over: key };
-  const claim = links[answer.link ?? -1]?.url;
-  const condition = checkedCondition(answer.condition, `${fullName} ${about} ${text}`);
+const readLists = async (work: Work, test?: TestPlaces) => {
+  const lists = [
+    { ...directory, parse: readDirectory },
+    ...[caseList, claimList].map((list) => ({
+      ...list,
+      parse: (page: Parameters<typeof readDirectory>[0]) => readWebList(work, list, page, test),
+    })),
+  ];
+  const readings: Promise<Listed | Error>[] = [];
+  for (const { site, page, parse } of lists) {
+    work.signal.throwIfAborted();
+    const read = await work.read(page).catch((problem) => new Error(`${site}: ${messageOf(problem)}`));
+    readings.push(
+      read instanceof Error
+        ? Promise.resolve(read)
+        : parse(read).catch((problem) => new Error(messageOf(problem))),
+    );
+  }
+  const answers = await Promise.all(readings);
+  work.signal.throwIfAborted();
+  const problems = answers.filter((answer) => answer instanceof Error);
+  if (problems.length === lists.length) throw new Error(problems.map(messageOf).join(". "));
   return {
-    found: {
-      key,
-      company: name,
-      title: titleFor(settlement),
-      facts: {
-        payout,
-        deadline,
-        proofNeeded,
-        match: answer.match,
-        why: oneLine(answer.why, 300),
-        evidence,
-        caseUrl,
-      },
-      plan: planFor(settlement, statementsFor(condition, evidence), claim),
-      seenAt: newest.at,
-    },
+    candidates: answers.flatMap((answer) => (answer instanceof Error ? [] : answer.candidates)),
+    notes: answers.flatMap((answer, index) => {
+      const site = lists[index]?.site;
+      if (answer instanceof Error) return [`The list on ${site} could not be read`];
+      return answer.isPartial ? [`Only a part of the list on ${site} could be read`] : [];
+    }),
   };
 };
 
-const check = async (work: Work, candidates: Candidate[], test?: TestPlaces) => {
-  const answers: Promise<Verdict | undefined>[] = [];
-  for (const candidate of candidates) {
-    work.signal.throwIfAborted();
-    const looked = await look(work, candidate, test).catch(() => undefined);
-    answers.push(looked ? judgeCoverage(work, looked).catch(() => undefined) : Promise.resolve(undefined));
-  }
-  const verdicts = (await Promise.all(answers)).flatMap((verdict) => verdict ?? []);
-  work.signal.throwIfAborted();
-  if (candidates.length > 0 && verdicts.length === 0) {
-    throw new Error("DeClawter could not check any of the settlements that may fit you");
-  }
-  return verdicts;
-};
+const isOpen = (work: Work, group: Group) =>
+  group.every(({ isClaimable }) => isClaimable) && !isClaimed(work, group);
 
-const pairAll = async (work: Work, settlements: Settlement[], messages: Message[]) => {
-  if (messages.length === 0) return [];
-  const senders = groupBySender(messages);
-  const pairs = await Promise.all(
-    inBatches(settlements, settlementsAtOnce).map((batch) => pair(work, batch, senders)),
-  );
-  return pairs.flat().toSorted((a, b) => a.settlement.deadline - b.settlement.deadline);
+const checkCases = async (work: Work, groups: Group[], test?: TestPlaces): Promise<Candidate[]> => {
+  const stopAt = Date.now() + longestReading;
+  const answers: Promise<Candidate>[] = [];
+  const cases = groups.flatMap((group) => group.find(({ rule }) => !rule) ?? []).slice(0, mostCasePages);
+  for (const candidate of cases) {
+    work.signal.throwIfAborted();
+    const unchecked = { ...candidate, isUnchecked: true };
+    const page = Date.now() < stopAt ? await work.read(candidate.caseUrl).catch(() => undefined) : undefined;
+    answers.push(
+      page ? judgeCase(work, candidate, page, test).catch(() => unchecked) : Promise.resolve(unchecked),
+    );
+  }
+  const checked = await Promise.all(answers);
+  work.signal.throwIfAborted();
+  return groups.flat().map((candidate) => checked[cases.indexOf(candidate)] ?? candidate);
 };
 
 const find = async (work: Work, test?: TestPlaces): Promise<Search> => {
-  const listed = readList(await work.read(listPage));
-  const isOpen = ({ isClaimable, deadline }: Settlement) => isClaimable && deadline >= Date.now();
-  const open = listed.filter((settlement) => isOpen(settlement) && !work.lastDone(settlement.key));
-  const { messages, more } = await readMail(work, { search, most: mostMessages });
-  const paired = await pairAll(work, open, messages);
-  const candidates = paired.slice(0, mostCandidates);
-  const verdicts = await check(work, candidates, test);
-  const unchecked = paired.length - verdicts.length;
-  const notes = [
-    ...(more ? [`Only the newest ${mostMessages} of these emails were read, so a match can be missing`] : []),
-    ...(unchecked > 0 ? [`Settlements that may fit but could not be checked: ${unchecked}`] : []),
-  ];
+  const { candidates, notes } = await readLists(work, test);
+  const isOver = ({ deadline }: Candidate) => deadline < Date.now();
+  const listed = groupSame(candidates.filter((candidate) => !isOver(candidate)));
+  const [open, closed] = [true, false].map((wanted) =>
+    listed.filter((group) => isOpen(work, group) === wanted),
+  );
+  const checked = await checkCases(work, inOrder(open ?? []), test);
+  const groups = groupSame([...checked, ...(closed ?? []).flat()]);
+  const claimable = groups.filter((group) => isOpen(work, group));
+  const ready = inOrder(claimable.filter(askable));
+  const waiting = claimable.filter((group) => !askable(group));
+  const unchecked = waiting.filter((group) => group.some(({ isUnchecked }) => isUnchecked));
+  const found = ready.slice(0, mostListed).flatMap((group) => {
+    const first = askable(group);
+    return first?.rule ? [foundFrom(first, first.rule, keyFor(work, first, groups), group)] : [];
+  });
+  if (found.length === 0 && unchecked.length > 0) {
+    throw new Error("DeClawter could not check any of the settlements that may fit you");
+  }
+  const more = ready.length - found.length + waiting.length - unchecked.length;
+  const kept = new Set([...found.map(({ key }) => key), ...unchecked.flatMap(keysOf)]);
+  const note = [
+    ...notes,
+    ...(unchecked.length > 0 ? [`Settlements that could not be checked: ${unchecked.length}`] : []),
+    ...(more > 0 ? [`Open settlements that are not on this list: ${more}`] : []),
+  ].join(". ");
   return {
-    found: verdicts.flatMap((verdict) => ("found" in verdict ? [verdict.found] : [])),
-    over: [
-      ...listed.filter((settlement) => !isOpen(settlement)).map(({ key }) => key),
-      ...verdicts.flatMap((verdict) => ("over" in verdict ? [verdict.over] : [])),
-    ],
-    ...(notes.length > 0 ? { note: notes.join(". ") } : {}),
+    found,
+    over: [...new Set(keysOf([...candidates.filter(isOver), ...groups.flat()]))].filter(
+      (key) => !kept.has(key),
+    ),
+    ...(note ? { note } : {}),
   };
 };
 
-const claimGoal = (work: Work, { company, facts }: Finding, confirmed: string) => {
-  const own = Object.fromEntries(identifying.map((name) => [name, [work.detail(name)]]));
-  const evidence = (facts.evidence as Evidence[]).map(
-    ({ subject, at }) => `- An email of ${dayOf(at)} with the subject ${JSON.stringify(cover(subject, own))}`,
-  );
-  return [
+const claimGoal = ({ company }: Finding, confirmed: string) =>
+  [
     `File the person's claim in the class action settlement "${company}".`,
     `The person confirmed these statements: "${confirmed}"`,
-    "The evidence:",
-    ...evidence,
     "Rules:",
-    "- Fill in only what the evidence and the confirmed statements show, and the personal words you may type.",
+    "- Fill in only what the confirmed statements show, and the personal words you may type.",
     "- Never guess an answer.",
-    "- Never claim more than the evidence shows: no other product, number, amount, date or place.",
+    "- Never claim more than the confirmed statements show: no other product, number, amount, date or place.",
     "- Never upload a file.",
     "- Choose the payout without proof when there is a choice.",
-    `- Stop and report "needs-person" with the link of the page when a question can't be answered from the plan and the evidence.`,
+    `- Stop and report "needs-person" with the link of the page when a question can't be answered from the plan and the confirmed statements.`,
     `- Stop and report "needs-person" with the link of the page when a signature under penalty of perjury needs more than the person confirmed.`,
     `- Report "done" only when the page confirms that it received the claim. Put the claim number in the summary when the page shows one.`,
   ].join("\n");
-};
 
 const LastPage = Type.Object({ received: Type.Boolean() });
 const lastPageInstructions = `This is the text of the last page that was open after a try to file one claim in a class action settlement. Say in "received" whether the page confirms that the claim was sent or received. A form that is still open, an error or a page to check the answers does not confirm it. When you are not sure, say false.`;
@@ -473,7 +225,7 @@ const remove = async (work: Work, finding: Finding, test?: TestPlaces): Promise<
   if (!start || !confirm || !isOnApprovedSite(start, openings, test)) {
     return { status: "failed", summary: "The claim form changed. Look at the plan again before you approve" };
   }
-  const result = await work.browse({ goal: claimGoal(work, finding, confirm), start });
+  const result = await work.browse({ goal: claimGoal(finding, confirm), start });
   return result.status === "done" ? confirmReceived(work, result, start) : result;
 };
 
@@ -484,13 +236,12 @@ export const createSettlements = (test?: TestPlaces): Feature<Search> => ({
     plan: {
       title: "Look for class action settlements that you can claim each day",
       steps: [
-        `Read the public list of open settlements on ${listSite}, and the pages of those that may fit you`,
-        "Read who sent your mail of the last 3 years that looks like an order, a receipt, an account or a booking, and the subjects",
-        "Read the text of up to 3 of these emails for each sender that fits a settlement",
-        "Claude compares them. It has no tools and can't change anything",
-        `Share none of your details with ${listSite}`,
+        `Read the public lists of open settlements on ${listSites.join(", ")}`,
+        `Read the pages of up to ${mostCasePages} of these settlements on ${directory.site} and ${caseList.site}`,
+        "Claude sorts them. It has no tools and can't change anything",
+        "Share none of your details with these sites",
       ],
-      openings: [{ type: "gmail-read" }, { type: "read-site", site: listSite }],
+      openings: listSites.map((site) => ({ type: "read-site", site })),
       details: [],
     },
     find: (work) => find(work, test),
