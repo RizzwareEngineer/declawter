@@ -5,6 +5,7 @@ import { type Static, type TSchema, Type } from "typebox";
 import { Parse } from "typebox/value";
 import { canOpen } from "../core/sites.ts";
 import type { Login } from "../core/types.ts";
+import type { TestPlaces } from "../openshell/policy.ts";
 import type { Shell } from "../openshell/shell.ts";
 
 const Item = Type.Object({
@@ -38,11 +39,11 @@ const siteOf = ({ urls = [] }: Static<typeof Item>) => {
   return first?.host;
 };
 
-const toLogins = (item: Static<typeof Item>): Login[] => {
+const toLogins = (item: Static<typeof Item>, test?: TestPlaces): Login[] => {
   const site = siteOf(item);
   if (!site) return [];
   const login = { name: nameFor(item.id), site };
-  return canOpen({ openings: [{ type: "use-site", site }], details: [], login }) ? [login] : [];
+  return canOpen({ openings: [{ type: "use-site", site }], details: [], login }, test) ? [login] : [];
 };
 
 const open = (file: string) => {
@@ -70,7 +71,9 @@ const readToken = (file: string) => {
   }
 };
 
-export const createLogins = ({ run, tokenFile, vault }: { run: Shell; tokenFile: string; vault: string }) => {
+type Parts = { run: Shell; tokenFile: string; vault: string; test?: TestPlaces };
+
+export const createLogins = ({ run, tokenFile, vault, test }: Parts) => {
   const turns = new Map<string, Promise<unknown>>();
   let addingProfile: Promise<void> | undefined;
 
@@ -105,7 +108,9 @@ export const createLogins = ({ run, tokenFile, vault }: { run: Shell; tokenFile:
   const list = async (): Promise<Login[]> => {
     const token = readToken(tokenFile);
     if (!token) return [];
-    return (await itemsOf(token, "1Password did not give a list of logins")).flatMap(toLogins);
+    return (await itemsOf(token, "1Password did not give a list of logins")).flatMap((item) =>
+      toLogins(item, test),
+    );
   };
 
   const read = async ({ name, site }: Login) => {
@@ -116,7 +121,7 @@ export const createLogins = ({ run, tokenFile, vault }: { run: Shell; tokenFile:
     if (!listed) throw new Error(`The login for ${site} is no longer in 1Password`);
     const item = await askOnePassword(FullItem, token, ["get", listed.id, "--reveal"], problem);
     if (item.id !== listed.id) throw new Error(problem);
-    if (toLogins(item)[0]?.site !== site)
+    if (toLogins(item, test)[0]?.site !== site)
       throw new Error(`The login for ${site} now has another web address`);
     const oneValue = (purpose: string) => {
       const [field, ...more] = item.fields.filter((candidate) => candidate.purpose === purpose);
@@ -125,7 +130,7 @@ export const createLogins = ({ run, tokenFile, vault }: { run: Shell; tokenFile:
       }
       return field.value;
     };
-    return { DECLAWTER_USERNAME: oneValue("USERNAME"), DECLAWTER_PASSWORD: oneValue("PASSWORD") };
+    return { username: oneValue("USERNAME"), password: oneValue("PASSWORD") };
   };
 
   const providers = (problem: string) =>
@@ -163,22 +168,24 @@ export const createLogins = ({ run, tokenFile, vault }: { run: Shell; tokenFile:
     return addingProfile;
   };
 
-  const lendNow = async <T>(login: Login, use: () => Promise<T>): Promise<T> => {
+  const lendNow = async <T>(login: Login, use: (username: string) => Promise<T>): Promise<T> => {
     const problem = `OpenShell did not take the login for ${login.site}`;
     await ensureProfile("OpenShell did not take the profile for logins");
     const old = await find(login.name, problem);
     if (old && old.type !== profile) throw new Error(problem);
     if (old) await remove(login.name, problem);
-    const values = await read(login);
+    const { username, password } = await read(login);
     let result: T;
     try {
-      const keys = Object.keys(values).flatMap((key) => ["--credential", key]);
       await quietly(
-        ["openshell", "provider", "create", "--name", login.name, "--type", profile, ...keys],
+        [
+          ...["openshell", "provider", "create", "--name", login.name, "--type", profile],
+          ...["--credential", "DECLAWTER_PASSWORD"],
+        ],
         problem,
-        values,
+        { DECLAWTER_PASSWORD: password },
       );
-      result = await use();
+      result = await use(username);
     } catch (failure) {
       try {
         await takeBack(login);
@@ -192,7 +199,7 @@ export const createLogins = ({ run, tokenFile, vault }: { run: Shell; tokenFile:
     return result;
   };
 
-  const lend = <T>(login: Login, use: () => Promise<T>): Promise<T> => {
+  const lend = <T>(login: Login, use: (username: string) => Promise<T>): Promise<T> => {
     const work = () => lendNow(login, use);
     const turn = (turns.get(login.name) ?? Promise.resolve()).then(work, work);
     turns.set(login.name, turn);

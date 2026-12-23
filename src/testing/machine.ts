@@ -49,7 +49,8 @@ export const testMachine = (behaviour: Behaviour = {}) => {
           input: options?.input ?? "",
         };
         execs.push(call);
-        return ok((await behaviour.exec?.(call)) ?? "");
+        const held = call.argv[0] === "printenv" ? `openshell:resolve:env:v1_${call.argv[1]}` : "";
+        return ok((await behaviour.exec?.(call)) ?? held);
       }
       case "docker ps":
         return ok("container\n");

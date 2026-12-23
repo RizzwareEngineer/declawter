@@ -183,7 +183,8 @@ test("a missing token file gives no logins, and one that others can read is refu
 test("a login is lent for the work and is gone afterwards", async () => {
   const world = setUp();
   const login = await loginOf(world);
-  const result = await world.lend(login, async () => {
+  const result = await world.lend(login, async (name) => {
+    assert.equal(name, username);
     assert.deepEqual(world.providers, [{ name: login.name, type: profile }]);
     return "done";
   });
@@ -192,9 +193,9 @@ test("a login is lent for the work and is gone afterwards", async () => {
   const made = world.calls.find(({ command }) => command === "openshell provider create");
   assert.deepEqual(made?.argv, [
     ...["openshell", "provider", "create", "--name", login.name, "--type", profile],
-    ...["--credential", "DECLAWTER_USERNAME", "--credential", "DECLAWTER_PASSWORD"],
+    ...["--credential", "DECLAWTER_PASSWORD"],
   ]);
-  assert.deepEqual(made?.env, { DECLAWTER_USERNAME: username, DECLAWTER_PASSWORD: password });
+  assert.deepEqual(made?.env, { DECLAWTER_PASSWORD: password });
 });
 
 test("a login is gone after work that throws, and a failed removal is told next to it", async () => {
@@ -287,7 +288,7 @@ test("two jobs with one login take turns", async () => {
   assert.deepEqual(world.providers, []);
 });
 
-test("the profile has two credentials and no sites, and is imported once", async () => {
+test("the profile has one credential and no sites, and is imported once", async () => {
   const world = setUp({ items: [shop, item("shop2", "https://example.org")] });
   const logins = await world.list();
   await Promise.all(logins.map((login) => world.lend(login, async () => "done")));
@@ -299,7 +300,7 @@ test("the profile has two credentials and no sites, and is imported once", async
   assert.equal(endpoints, undefined);
   assert.deepEqual(
     credentials.map((credential: { env_vars: string[] }) => credential.env_vars),
-    [["DECLAWTER_USERNAME"], ["DECLAWTER_PASSWORD"]],
+    [["DECLAWTER_PASSWORD"]],
   );
 });
 

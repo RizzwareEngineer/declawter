@@ -23,7 +23,7 @@ export type Command = { command: (typeof commands)[number]; target?: string; tex
 const longestPage = 24_000;
 const takesTarget = new Set(["goto", "click", "fill", "select", "check", "uncheck", "hover", "tab-select"]);
 const takesText = new Set(["find", "fill", "select", "press"]);
-const loginWords = { username: "DECLAWTER_USERNAME", password: "DECLAWTER_PASSWORD" } as const;
+export type SignIn = { username: string; password: string };
 
 export const approvedDetail = (name: DetailName, plan: Plan, details: Details) => {
   if (!plan.details.includes(name)) throw new Error(`The person did not approve sharing their ${name}`);
@@ -48,12 +48,12 @@ const approvedPart = (name: "first name" | "last name", plan: Plan, details: Det
   );
 };
 
-export const fillIn = (text: string, plan: Plan, details: Details) =>
+export const fillIn = (text: string, plan: Plan, details: Details, signIn?: SignIn) =>
   text.replace(/\{\{([^{}]*)\}\}/g, (_all, inner: string) => {
     const name = inner.trim().toLowerCase();
     if (name === "username" || name === "password") {
-      if (!plan.login) throw new Error("This job has no approved login");
-      return `openshell:resolve:env:${loginWords[name]}`;
+      if (!signIn) throw new Error("This job has no approved login");
+      return signIn[name];
     }
     if (name === "first name" || name === "last name") return approvedPart(name, plan, details);
     const detail = detailNames.find((known) => known === name);
@@ -77,10 +77,11 @@ const partsToCover = (fullName: string) => {
 const shortState = ({ name, value }: { name: string; value: string }) =>
   name === "state" && value.length === 2;
 
-export const cover = (page: string, details: Details) => {
+export const cover = (page: string, details: Details, username?: string) => {
   const known = [
     ...detailNames.flatMap((name) => (details[name] ?? []).map((value) => ({ name, value }))),
     ...(details["full name"] ?? []).flatMap(partsToCover),
+    ...(username ? [{ name: "username", value: username }] : []),
   ].sort((a, b) => b.value.length - a.value.length);
   if (known.length === 0) return page;
   const values = known
@@ -94,11 +95,13 @@ export const cover = (page: string, details: Details) => {
   );
 };
 
-export const coverAll = (value: unknown, details: Details): unknown => {
-  if (typeof value === "string") return cover(value, details);
-  if (Array.isArray(value)) return value.map((item) => coverAll(item, details));
+export const coverAll = (value: unknown, details: Details, username?: string): unknown => {
+  if (typeof value === "string") return cover(value, details, username);
+  if (Array.isArray(value)) return value.map((item) => coverAll(item, details, username));
   if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, coverAll(item, details)]));
+  return Object.fromEntries(
+    Object.entries(value).map(([name, item]) => [name, coverAll(item, details, username)]),
+  );
 };
 
 const plain = (value: string | undefined, what: string) => {
@@ -107,11 +110,16 @@ const plain = (value: string | undefined, what: string) => {
   return value;
 };
 
-export const argumentsFor = ({ command, target, text }: Command, plan: Plan, details: Details) => {
+export const argumentsFor = (
+  { command, target, text }: Command,
+  plan: Plan,
+  details: Details,
+  signIn?: SignIn,
+) => {
   if (!commands.includes(command)) throw new Error(`There is no command ${command}`);
   const values: string[] = [];
   if (takesTarget.has(command)) values.push(plain(target, "target"));
-  if (takesText.has(command)) values.push(fillIn(plain(text, "text"), plan, details));
+  if (takesText.has(command)) values.push(fillIn(plain(text, "text"), plan, details, signIn));
   if (command === "goto" && !/^https?:\/\//.test(values[0] ?? "")) {
     throw new Error("Only web addresses can be opened");
   }
@@ -125,6 +133,12 @@ export const readPage = `() => JSON.stringify({
   text: document.body.innerText,
   links: [...document.links].map((link) => ({ text: link.innerText.trim().slice(0, 200), url: link.href })),
 })`;
+
+export const withoutLimit = (target: string) => [
+  "eval",
+  "(field) => field.removeAttribute('maxlength')",
+  target,
+];
 
 export const shorten = (page: string) =>
   page.length <= longestPage

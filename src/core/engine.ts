@@ -13,13 +13,15 @@ import {
   cover,
   coverAll,
   readPage,
+  type SignIn,
   shorten,
+  withoutLimit,
 } from "./browser.ts";
 import type { Feature, Report, Search, Work } from "./feature.ts";
 import type { createJudge } from "./judge.ts";
 import { isOnApprovedSite } from "./sites.ts";
 import type { Result, State } from "./state.ts";
-import type { Details, Job, Kind, Login, Plan } from "./types.ts";
+import type { Details, Job, Kind, Login } from "./types.ts";
 
 export type AskAgent = (request: {
   sessionKey: string;
@@ -39,7 +41,7 @@ export type EngineParts = {
   closedPolicy: string;
   keepProof: (jobId: string, picture: Buffer) => Promise<void>;
   logins?: {
-    lend: <T>(login: Login, use: () => Promise<T>) => Promise<T>;
+    lend: <T>(login: Login, use: (username: string) => Promise<T>) => Promise<T>;
     removeLeftOvers: () => Promise<void>;
   };
   onChange?: () => void;
@@ -50,7 +52,7 @@ export type EngineParts = {
   longestJob?: number;
 };
 
-type Visit = { sandbox: string; plan: Plan; report?: Report; busy: boolean };
+type Visit = { sandbox: string; job: Job; signIn?: SignIn; report?: Report; busy: boolean };
 
 const PageRead = Type.Object({
   text: Type.String(),
@@ -84,6 +86,7 @@ export const createEngine = (parts: EngineParts) => {
     return "Something on this computer failed. The log of OpenClaw says what";
   };
   const visits = new Map<string, Visit>();
+  const usernames = new Map<string, string>();
   const active = new Map<string, { stop: AbortController; ended: Promise<void> }>();
   let stopped = false;
 
@@ -132,6 +135,18 @@ export const createEngine = (parts: EngineParts) => {
     await inside(sandbox, browserCommand(["screenshot", "--filename=/tmp/proof.png"]));
     return Buffer.from(await inside(sandbox, ["base64", "-w0", "/tmp/proof.png"]), "base64");
   };
+
+  const signInFor = async (job: Job, sandbox: string): Promise<SignIn | undefined> => {
+    const username = usernames.get(job.id);
+    if (username === undefined) return undefined;
+    const password = (await inside(sandbox, ["printenv", "DECLAWTER_PASSWORD"])).trim();
+    if (!/^openshell:resolve:env:\w+$/.test(password)) {
+      throw new Error("OpenShell did not hand the saved login to the sandbox");
+    }
+    return { username, password };
+  };
+
+  const coverFor = (job: Job, text: string) => cover(text, parts.details(), usernames.get(job.id));
 
   const wasBlocked = async (sandbox: string, site: string) =>
     (await readLog(run, sandbox)).some(
@@ -214,19 +229,23 @@ export const createEngine = (parts: EngineParts) => {
       lastPage,
       judge: (question) => {
         signal.throwIfAborted();
-        return parts.judge({ ...question, data: coverAll(question.data, parts.details()) }, signal);
+        return parts.judge(
+          { ...question, data: coverAll(question.data, parts.details(), usernames.get(job.id)) },
+          signal,
+        );
       },
       browse: async ({ goal, start }) => {
         signal.throwIfAborted();
         await startBrowser();
         const sessionKey = `${sessionPrefix}${job.id}`;
-        const visit: Visit = { sandbox, plan: job.plan, busy: false };
+        const signIn = await signInFor(job, sandbox);
+        const visit: Visit = { sandbox, job, busy: false, ...(signIn ? { signIn } : {}) };
         visits.set(sessionKey, visit);
         try {
           const shared = job.plan.details.flatMap((name) =>
             name === "full name" ? ["{{full name}}", "{{first name}}", "{{last name}}"] : [`{{${name}}}`],
           );
-          const words = [...shared, ...(job.plan.login ? ["{{username}}", "{{password}}"] : [])];
+          const words = [...shared, ...(signIn ? ["{{username}}", "{{password}}"] : [])];
           const message = [
             `Goal: ${goal}`,
             `Start at: ${start}`,
@@ -285,11 +304,10 @@ export const createEngine = (parts: EngineParts) => {
   };
 
   const keepActivity = async (job: Job, sandbox: string) => {
-    const details = parts.details();
     const entries = await readLog(run, sandbox);
     state.addActivity(
       job.id,
-      entries.map((entry) => ({ ...entry, target: cover(entry.target, details) })),
+      entries.map((entry) => ({ ...entry, target: coverFor(job, entry.target) })),
     );
   };
 
@@ -329,7 +347,8 @@ export const createEngine = (parts: EngineParts) => {
     try {
       if (!parts.logins)
         throw new Error("This job needs a saved login, and no password manager is connected");
-      await parts.logins.lend(login, async () => {
+      await parts.logins.lend(login, async (username) => {
+        usernames.set(job.id, username);
         stop.signal.throwIfAborted();
         result = await workInSandbox(job, stop);
       });
@@ -343,7 +362,7 @@ export const createEngine = (parts: EngineParts) => {
   const perform = async (job: Job, stop: AbortController) => {
     const { login } = job.plan;
     const result = await (login ? workWithLogin(job, login, stop) : workInSandbox(job, stop));
-    state.finish(job.id, { ...result, summary: cover(result.summary, parts.details()) });
+    state.finish(job.id, { ...result, summary: coverFor(job, result.summary) });
   };
 
   const tick = () => {
@@ -355,6 +374,7 @@ export const createEngine = (parts: EngineParts) => {
         .catch((problem) => parts.onProblem?.(problem))
         .finally(() => {
           active.delete(job.id);
+          usernames.delete(job.id);
           changed();
           tick();
         });
@@ -391,13 +411,16 @@ export const createEngine = (parts: EngineParts) => {
     if (visit.busy) throw new Error("Wait for the last command first");
     visit.busy = true;
     try {
-      const details = parts.details();
-      const args = argumentsFor(command, visit.plan, details);
+      const args = argumentsFor(command, visit.job.plan, parts.details(), visit.signIn);
+      const [, field = "", typed] = args;
+      if (visit.signIn && typed?.includes(visit.signIn.password)) {
+        await inside(visit.sandbox, browserCommand(withoutLimit(field))).catch(() => undefined);
+      }
       const answer = await inside(visit.sandbox, browserCommand(args)).catch((problem) => messageOf(problem));
       const looks = ["snapshot", "find", "tab-list"].includes(command.command);
       const page = looks ? answer : await inside(visit.sandbox, browserCommand(["snapshot"]));
       const refusal = !looks && /### Error|failed:/.test(answer) ? `${answer.slice(-1500)}\n\n` : "";
-      return shorten(cover(`${refusal}${page}`, details));
+      return shorten(coverFor(visit.job, `${refusal}${page}`));
     } finally {
       visit.busy = false;
     }

@@ -34,10 +34,12 @@ test("a form with two name fields gets the first and the last name", () => {
   assert.throws(() => fillIn("{{first name}}", { ...plan, details: [] }, longer), /did not approve/);
 });
 
-test("a login is typed as a name that only OpenShell can turn into the password", () => {
-  const withLogin = { ...plan, login: { name: "shop-login", site: "www.example.com" } };
-  assert.equal(fillIn("{{password}}", withLogin, {}), "openshell:resolve:env:DECLAWTER_PASSWORD");
-  assert.equal(fillIn("{{username}}", withLogin, {}), "openshell:resolve:env:DECLAWTER_USERNAME");
+test("a login is typed only from what the job was lent, and its user name is covered on the page", () => {
+  const signIn = { username: "lamp.reader", password: "openshell:resolve:env:v1_DECLAWTER_PASSWORD" };
+  assert.equal(fillIn("{{username}}/{{ Password }}", plan, {}, signIn), Object.values(signIn).join("/"));
+  assert.throws(() => fillIn("{{username}}", plan, {}), /no approved login/);
+  assert.equal(cover("Hi Lamp.Reader, lamp-reader", {}, "lamp.reader"), "Hi {{username}}, lamp-reader");
+  assert.deepEqual(coverAll({ text: ["lamp.reader"] }, {}, "lamp.reader"), { text: ["{{username}}"] });
 });
 
 test("page text shows the names of the details and not their values", () => {

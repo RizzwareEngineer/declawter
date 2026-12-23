@@ -293,7 +293,7 @@ test("a start removes left logins after the sandboxes that used them, and goes o
   const { engine, state, machine } = setUp({
     machine: { sandboxes: ["dcjob-0123456789ab"] },
     logins: lending(
-      (_login, use) => use(),
+      (_login, use) => use("lamp.reader"),
       async () => {
         events.push(`${machine.sandboxes.size} sandboxes, ${state.jobs().length} jobs`);
         throw new Error("The login is still there");
@@ -480,7 +480,7 @@ test("a login is lent before the sandbox is made and taken back after it is gone
     logins: lending(async (login, use) => {
       assert.deepEqual(login, signIn.login);
       events.push(`lent with ${machine.made.length} made`);
-      const result = await use();
+      const result = await use("lamp.reader");
       events.push(`back with ${machine.closed.length} closed and ${machine.sandboxes.size} left`);
       return result;
     }),
@@ -493,6 +493,51 @@ test("a login is lent before the sandbox is made and taken back after it is gone
   assert.equal(state.job(id).proof.closed, true);
 });
 
+test("the agent signs in without the password, and nobody but the page gets the user name", async () => {
+  const placeholder = "openshell:resolve:env:v7587_DECLAWTER_PASSWORD";
+  const pages: string[] = [];
+  const { engine, state, machine, approve } = setUp({
+    plan: signIn,
+    machine: { exec: ({ argv }) => (argv[0] === "printenv" ? placeholder : "Hello lamp.reader") },
+    agent: async (running, sessionKey, message) => {
+      pages.push(message);
+      for (const text of ["{{username}}", "{{password}}"]) {
+        pages.push(await running.useBrowser(sessionKey, { command: "fill", target: "e7", text }));
+      }
+      running.takeReport(sessionKey, { outcome: "done", summary: "Lamp.Reader is out" });
+    },
+    logins: lending((_login, use) => use("lamp.reader")),
+  });
+  const id = approve();
+  await engine.idle();
+  const typed = machine.execs.map(({ argv }) => argv.slice(4)).filter(([, field]) => field !== undefined);
+  assert.deepEqual(
+    typed.filter(([command]) => command === "fill" || command === "eval"),
+    [
+      ["fill", "e7", "lamp.reader"],
+      ["eval", "(field) => field.removeAttribute('maxlength')", "e7"],
+      ["fill", "e7", placeholder],
+    ],
+  );
+  assert.equal(state.job(id).summary, "{{username}} is out");
+  assert.deepEqual(pages.slice(1), ["Hello {{username}}", "Hello {{username}}"]);
+  assert.doesNotMatch(pages[0] ?? "", /lamp\.reader|openshell/);
+});
+
+test("a sandbox that holds anything but a placeholder for the password gets no agent", async () => {
+  for (const held of ["", "real-password", "openshell:resolve:env:", "x openshell:resolve:env:v1_A"]) {
+    const { engine, state, approve } = setUp({
+      plan: signIn,
+      machine: { exec: ({ argv }) => (argv[0] === "printenv" ? held : "") },
+      agent: async () => assert.fail("must not run"),
+      logins: lending((_login, use) => use("lamp.reader")),
+    });
+    const id = approve();
+    await engine.idle();
+    assert.equal(state.job(id).summary, "OpenShell did not hand the saved login to the sandbox");
+  }
+});
+
 test("a login is taken back after a job that fails", async () => {
   let left: number | undefined;
   const { engine, state, machine, approve } = setUp({
@@ -503,7 +548,7 @@ test("a login is taken back after a job that fails", async () => {
       },
     },
     logins: lending(async (_login, use) => {
-      const result = await use();
+      const result = await use("lamp.reader");
       left = machine.sandboxes.size;
       return result;
     }),
@@ -541,7 +586,7 @@ test("a login that can't be taken back is named next to the result of the job", 
     plan: signIn,
     agent: reports({ outcome: "done", summary: "You are out" }),
     logins: lending(async (_login, use) => {
-      await use();
+      await use("lamp.reader");
       throw new Error("The login is still there");
     }),
   });
@@ -559,7 +604,7 @@ test("a job that is stopped while it waits for its login makes no sandbox", asyn
     plan: signIn,
     logins: lending(async (_login, use) => {
       await turn.promise;
-      return use();
+      return use("lamp.reader");
     }),
   });
   const id = approve();

@@ -5,13 +5,6 @@
   "category": "other",
   "credentials": [
     {
-      "name": "username",
-      "env_vars": ["DECLAWTER_USERNAME"],
-      "required": true,
-      "auth_style": "bearer",
-      "header_name": "authorization"
-    },
-    {
       "name": "password",
       "env_vars": ["DECLAWTER_PASSWORD"],
       "required": true,
