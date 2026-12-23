@@ -6,14 +6,12 @@ import {
   askWords,
   emptyWords,
   headline,
-  inBatches,
   linkWords,
   marksOf,
   money,
   planWords,
   reachWords,
   rowText,
-  safeLink,
   searchWords,
   startWords,
   when,
@@ -177,26 +175,7 @@ test("the shown hash is sent, and a plan with an open statement stays behind", (
   ]);
 });
 
-test("more than 200 approvals go in batches", () => {
-  const sizes = inBatches(Array.from({ length: 450 }, (_, index) => index)).map(({ length }) => length);
-  assert.deepEqual(sizes, [200, 200, 50]);
-  assert.deepEqual(inBatches([]), []);
-});
-
-test("only a plain web or mail link opens", () => {
-  assert.equal(safeLink("https://acme.example.com/a?b=c"), "https://acme.example.com/a?b=c");
-  assert.equal(safeLink("mailto:leave@example.com?subject=Hi"), "mailto:leave@example.com?subject=Hi");
-  for (const link of [
-    undefined,
-    "",
-    "http://acme.example.com/",
-    "javascript:alert(1)",
-    " JavaScript:alert(1)",
-    "data:text/html,x",
-    "//acme.example.com",
-    "https://user:pass@example.net/",
-  ])
-    assert.equal(safeLink(link), undefined, link);
+test("a link says where it goes", () => {
   assert.equal(linkWords("https://acme.example.com/a"), "Open acme.example.com");
   assert.equal(linkWords("mailto:leave@example.com"), "Open the email");
 });

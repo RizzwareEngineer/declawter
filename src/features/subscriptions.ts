@@ -1,5 +1,7 @@
 import { type Static, Type } from "typebox";
+import { inBatches } from "../core/common.ts";
 import type { Feature, Search, Work } from "../core/feature.ts";
+import { judgeLastPage } from "../core/last-page.ts";
 import { type Message, readMail, senderOf, signersOf } from "../core/mail.ts";
 import { nameFrom } from "../core/names.ts";
 import { canOpen, isOnApprovedSite, isWithin, ownDomain } from "../core/sites.ts";
@@ -33,7 +35,6 @@ const sendersAtOnce = 4;
 const longestSender = 60_000;
 const longestMessage = 3000;
 const shortestMessage = 600;
-const longestLastPage = 20_000;
 const day = 24 * 60 * 60_000;
 
 const fixedPages = [
@@ -1001,10 +1002,9 @@ const isOver = ({ cancelledAt, lastCharge, messages, price }: Subscription) =>
 const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promise<Search> => {
   const { messages, more } = await readMail(work, { search, most: mostMessages, body: true });
   const senders = groupBySender(messages.filter((message) => !isPassedOn(message)));
-  const batches = Array.from({ length: Math.ceil(senders.length / sendersAtOnce) }, (_, index) =>
-    senders.slice(index * sendersAtOnce, (index + 1) * sendersAtOnce),
-  );
-  const answers = (await Promise.all(batches.map((batch) => ask(work, batch)))).flat();
+  const answers = (
+    await Promise.all(inBatches(senders, sendersAtOnce).map((batch) => ask(work, batch)))
+  ).flat();
   const saved = await logins();
   const subscriptions = answers.flatMap(({ sender, services }) =>
     oneForEachKey(services.flatMap((service) => check(sender, service, saved, test))),
@@ -1058,12 +1058,11 @@ const pageInstructions = `This is the text of the last page that was open after 
 - "unclear": it says none of this, or you are not sure.`;
 
 const checkLastPage = async (work: Work, company: string, result: Result): Promise<Result> => {
-  const read = async () => {
-    const { text } = await work.lastPage();
-    const data = { service: company, text: text.slice(0, longestLastPage) };
-    return (await work.judge({ instructions: pageInstructions, schema: LastPage, data })).shows;
-  };
-  const shows = await read().catch(() => "unclear" as const);
+  const { shows } = await judgeLastPage(work, {
+    instructions: pageInstructions,
+    schema: LastPage,
+    about: { service: company },
+  }).catch(() => ({ shows: "unclear" as const }));
   if (shows === "ended") return result;
   const problem = {
     pause: `The last page speaks of a pause, so ${company} is not cancelled`,

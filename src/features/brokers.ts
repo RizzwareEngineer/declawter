@@ -1,11 +1,11 @@
 import { Type } from "typebox";
 import type { Feature, Work } from "../core/feature.ts";
+import { judgeLastPage } from "../core/last-page.ts";
 import type { Result } from "../core/state.ts";
 import type { Found } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 
 const quietDays = 45;
-const longestLastPage = 20_000;
 const removalSite = "suppression.peopleconnect.us";
 const brands = "Intelius, TruthFinder, Instant Checkmate and US Search";
 const personOnly = [
@@ -75,16 +75,12 @@ const instructions = `This is the text of the last page that was open after a re
 - "removed": it confirms that the removal is done or accepted, and the person has nothing left to do.
 - "unclear": it says none of this, or you are not sure.`;
 
-const lookAtLastPage = async (work: Work) => {
-  const { text } = await work.lastPage();
-  const data = { text: text.slice(0, longestLastPage) };
-  return (await work.judge({ instructions, schema: LastPage, data })).shows;
-};
-
 const askPeopleConnect = async (work: Work, start: string): Promise<Result> => {
   const result = await work.browse({ goal, start });
   if (result.status === "failed") return result;
-  const shows = await lookAtLastPage(work).catch(() => "unclear" as const);
+  const { shows } = await judgeLastPage(work, { instructions, schema: LastPage }).catch(() => ({
+    shows: "unclear" as const,
+  }));
   if (shows === "email") {
     return {
       status: "needs-person",

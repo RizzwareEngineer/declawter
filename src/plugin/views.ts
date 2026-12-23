@@ -1,3 +1,4 @@
+import { safeLink } from "../core/common.ts";
 import type { Feature } from "../core/feature.ts";
 import { planHash } from "../core/plan.ts";
 import type { State } from "../core/state.ts";
@@ -51,7 +52,6 @@ const viewJob = (job: Job, hasPicture: boolean, { allowed, blocked }: Counts): J
 });
 
 const forPeople = (text: string) => text.replace(/\{\{([a-z ]+)\}\}/g, "your $1");
-const isOpenable = (link: string) => /^(https:\/\/|mailto:)/.test(link);
 
 export const createViews = (parts: {
   state: State;
@@ -108,7 +108,7 @@ export const createViews = (parts: {
           kind,
           company,
           reason: forPeople(reason),
-          ...(link && isOpenable(link) ? { link } : {}),
+          ...(link && safeLink(link) ? { link } : {}),
         };
       });
     },

@@ -19,6 +19,7 @@ import {
   type SignIn,
   shorten,
 } from "./browser.ts";
+import { messageOf } from "./common.ts";
 import type { Feature, Report, Search, Work } from "./feature.ts";
 import type { createJudge } from "./judge.ts";
 import { canOpen, isOnApprovedSite, ownDomain, whyClosed } from "./sites.ts";
@@ -68,7 +69,6 @@ const day = 24 * 60 * minute;
 export const sessionPrefix = `agent:${app.id}:job-`;
 const prefix = "dcjob-";
 const sandboxFor = (job: Job) => `${prefix}${job.id.replaceAll("-", "").slice(0, 12)}`;
-const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
 const outputOf = (problem: unknown) =>
   problem instanceof ProgramFailure ? problem.output : messageOf(problem);
 const isForPeople = (problem: unknown): problem is Error =>

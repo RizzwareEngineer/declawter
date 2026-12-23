@@ -1,6 +1,7 @@
 import type { ControlUiView } from "openclaw/plugin-sdk/control-ui";
 import { createFeatureClient } from "openclaw/plugin-sdk/feature-contract";
 import { type ComponentChildren, h, render } from "preact";
+import { inBatches, messageOf } from "../../core/common.ts";
 import type { FindingView, Overview } from "../contract.ts";
 import { browserContract, type Contract } from "./client.ts";
 import { arrange, isFirstVisit, onList, removed, standing, stateOf } from "./list.ts";
@@ -14,10 +15,10 @@ import { type Review, reviewView } from "./review-view.ts";
 import type { Acts, Screen } from "./screen.ts";
 import { detailFields, detailsIn, startView, whyDetails } from "./start-view.ts";
 import { style } from "./style.ts";
-import { approvalsFor, askWords, count, inBatches, when } from "./words.ts";
+import { approvalsFor, askWords, count, when } from "./words.ts";
 
 const retryAfter = 3000;
-const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
+const mostApprovals = 200;
 
 const changesIn = (before: Everything, after: Everything) => {
   const states = new Map(before.findings.map((finding) => [finding.id, stateOf(finding)]));
@@ -310,7 +311,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
       openReview({ title, items, yes }, async (confirmed) => {
         const refusedIds = new Set<string>();
         try {
-          for (const batch of inBatches(approvalsFor(items, confirmed))) {
+          for (const batch of inBatches(approvalsFor(items, confirmed), mostApprovals)) {
             const { refused } = await client.invoke("approve", { items: batch });
             const sent = batch.map(({ id }) => id);
             for (const { id } of refused) refusedIds.add(id);

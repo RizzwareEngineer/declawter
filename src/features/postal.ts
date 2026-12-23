@@ -1,5 +1,6 @@
 import { type Static, Type } from "typebox";
 import { coverAll } from "../core/browser.ts";
+import { escaped } from "../core/common.ts";
 import type { Feature, Work } from "../core/feature.ts";
 import { nameFrom } from "../core/names.ts";
 import { canOpen } from "../core/sites.ts";
@@ -63,7 +64,6 @@ const instructions = `This is the text of one paper letter, read from a photo. S
 
 const squash = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const printed = (value: string, text: string) => {
   const parts = value

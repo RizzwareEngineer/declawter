@@ -3,7 +3,6 @@ import type { FindingView, PlanView, SearchView } from "../contract.ts";
 import { isSearching, type Money, readFacts, stateOf } from "./list.ts";
 
 const day = 24 * 60 * 60_000;
-const mostAtOnce = 200;
 const soon = 14;
 
 export const count = (amount: number, one: string, many = `${one}s`) =>
@@ -151,17 +150,6 @@ export const approvalsFor = (shown: Shown[], confirmed: ReadonlySet<string>) =>
     const isConfirmed = plan.confirm !== undefined && confirmed.has(id);
     return plan.confirm && !isConfirmed ? [] : [{ id, hash: plan.hash, confirmed: isConfirmed }];
   });
-
-export const inBatches = <Item>(items: Item[]) =>
-  Array.from({ length: Math.ceil(items.length / mostAtOnce) }, (_, index) =>
-    items.slice(index * mostAtOnce, (index + 1) * mostAtOnce),
-  );
-
-export const safeLink = (link: string | undefined) => {
-  const url = URL.parse(link ?? "");
-  if (!url || url.username || url.password) return undefined;
-  return url.protocol === "https:" || url.protocol === "mailto:" ? url.href : undefined;
-};
 
 export const linkWords = (link: string) => {
   const url = new URL(link);

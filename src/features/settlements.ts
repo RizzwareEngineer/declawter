@@ -1,6 +1,8 @@
 import { Type } from "typebox";
 import { cover } from "../core/browser.ts";
+import { inBatches } from "../core/common.ts";
 import type { Feature, Page, Search, Work } from "../core/feature.ts";
+import { judgeLastPage } from "../core/last-page.ts";
 import { type Message, readMail, senderOf } from "../core/mail.ts";
 import { nameFrom } from "../core/names.ts";
 import { canOpen, isOnApprovedSite, isWithin } from "../core/sites.ts";
@@ -20,7 +22,6 @@ const settlementsAtOnce = 40;
 const longestAbout = 600;
 const longestMessage = 4000;
 const longestPage = 12_000;
-const longestLastPage = 20_000;
 const second = 1000;
 const shared: DetailName[] = ["full name", "email", "street address", "city", "state", "zip code"];
 const identifying: DetailName[] = ["full name", "email", "street address"];
@@ -385,10 +386,9 @@ const check = async (work: Work, candidates: Candidate[], test?: TestPlaces) => 
 const pairAll = async (work: Work, settlements: Settlement[], messages: Message[]) => {
   if (messages.length === 0) return [];
   const senders = groupBySender(messages);
-  const batches = Array.from({ length: Math.ceil(settlements.length / settlementsAtOnce) }, (_, index) =>
-    settlements.slice(index * settlementsAtOnce, (index + 1) * settlementsAtOnce),
+  const pairs = await Promise.all(
+    inBatches(settlements, settlementsAtOnce).map((batch) => pair(work, batch, senders)),
   );
-  const pairs = await Promise.all(batches.map((batch) => pair(work, batch, senders)));
   return pairs.flat().toSorted((a, b) => a.settlement.deadline - b.settlement.deadline);
 };
 
@@ -441,12 +441,11 @@ const LastPage = Type.Object({ received: Type.Boolean() });
 const lastPageInstructions = `This is the text of the last page that was open after a try to file one claim in a class action settlement. Say in "received" whether the page confirms that the claim was sent or received. A form that is still open, an error or a page to check the answers does not confirm it. When you are not sure, say false.`;
 
 const confirmReceived = async (work: Work, result: Result, link: string): Promise<Result> => {
-  const read = async () => {
-    const { text } = await work.lastPage();
-    const data = { text: text.slice(0, longestLastPage) };
-    return (await work.judge({ instructions: lastPageInstructions, schema: LastPage, data })).received;
-  };
-  if (await read().catch(() => false)) return result;
+  const { received } = await judgeLastPage(work, {
+    instructions: lastPageInstructions,
+    schema: LastPage,
+  }).catch(() => ({ received: false }));
+  if (received) return result;
   return {
     status: "needs-person",
     summary: "DeClawter could not see on the last page that the claim was received",

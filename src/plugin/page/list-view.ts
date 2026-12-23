@@ -1,4 +1,5 @@
 import { type ComponentChildren, h } from "preact";
+import { safeLink } from "../../core/common.ts";
 import type { FindingView, StepView } from "../contract.ts";
 import {
   arrange,
@@ -26,7 +27,6 @@ import {
   money,
   moneys,
   rowText,
-  safeLink,
   searchWords,
   when,
 } from "./words.ts";

@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { inBatches } from "../core/common.ts";
 import type { Feature, Search, Work } from "../core/feature.ts";
 import { type Message, readMail, senderOf, signersOf, trashMail } from "../core/mail.ts";
 import { nameFrom } from "../core/names.ts";
@@ -100,7 +101,7 @@ const instructions = `Each entry is one sender of bulk mail, with the subjects t
 - "marketing": offers, promotions, product news, surveys, social network nudges.
 - "newsletter": regular reading that a person signs up for.
 - "useful": anything the person may need, such as bills, orders, bookings, banking, security, health, work, school or government. When you are not sure, say "useful".
-In "keep", list the numbers of the subjects that are not promotion or reading: receipts, orders, deliveries, bookings, account, security, legal or personal messages. When you are not sure about a subject, keep it. Answer for every sender.`;
+In "keep", list the numbers of the subjects that are not promotion or reading: receipts, orders, deliveries, bookings, account, security, legal or personal messages. A subject that only sounds vague, such as "Spring is here", is promotion when its sender is marketing. Keep a subject when it could be one of those messages. Answer for every sender.`;
 
 const sort = async (work: Work, senders: Sender[]) => {
   const { senders: verdicts } = await work.judge({
@@ -159,10 +160,9 @@ const find = async (work: Work, test: TestPlaces | undefined): Promise<Search> =
     most: mostMessages,
   });
   const senders = groupBySender(messages, test);
-  const batches = Array.from({ length: Math.ceil(senders.length / sendersAtOnce) }, (_, index) =>
-    senders.slice(index * sendersAtOnce, (index + 1) * sendersAtOnce),
-  );
-  const sorted = (await Promise.all(batches.map((batch) => sort(work, batch)))).flat();
+  const sorted = (
+    await Promise.all(inBatches(senders, sendersAtOnce).map((batch) => sort(work, batch)))
+  ).flat();
   const offered = new Set(sorted.map(({ key }) => key));
   const read = new Set(messages.map((message) => senderOf(message).address).filter(Boolean));
   return {

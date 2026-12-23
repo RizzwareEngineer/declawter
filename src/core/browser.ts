@@ -11,6 +11,7 @@ import {
   streetShape,
   unitInText,
 } from "../guard/spellings.ts";
+import { escaped } from "./common.ts";
 import { type DetailName, type Details, detailNames, type Plan } from "./types.ts";
 
 export const commands = [
@@ -81,8 +82,6 @@ export const fillIn = (text: string, plan: Plan, details: Details, signIn?: Sign
     if (!detail) throw new Error(`There is no personal detail called ${name}`);
     return approvedDetail(detail, plan, details);
   });
-
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const partsToCover = (fullName: string) => {
   const parts = splitName(fullName);
