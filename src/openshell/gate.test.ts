@@ -185,7 +185,7 @@ test("the prover compares the live policy, with its folders, to the approval", a
 test("a policy that the sandbox did not load counts neither as open nor as closed", async () => {
   let loads = false;
   const shell = fakeOpenShell({ loads: () => loads });
-  const gate = createGate(shell.run);
+  const gate = createGate(shell.run, undefined, 0);
   await assert.rejects(gate.open("job-1", shop), /has not loaded.*has not loaded/s);
   await assert.rejects(gate.close("job-1"), /has not loaded/);
   loads = true;
@@ -280,9 +280,21 @@ test("everything closes when the folders or any other rule changed while it open
 test("a sandbox whose newest policy is not loaded is not opened", async () => {
   const shell = fakeOpenShell();
   shell.state.version = 2;
-  await assert.rejects(createGate(shell.run).open("job-1", shop), /has not loaded/);
+  await assert.rejects(createGate(shell.run, undefined, 0).open("job-1", shop), /has not loaded/);
   assert.deepEqual(shell.state.providers, []);
   assert.equal(shell.state.version, 2);
+});
+
+test("a new sandbox that is still loading its first policy gets time to load it", async () => {
+  const shell = fakeOpenShell();
+  shell.state.loaded = 0;
+  let reads = 0;
+  const run: typeof shell.run = async (argv) => {
+    if (argv.includes("--rev") && ++reads === 4) shell.state.loaded = 1;
+    return shell.run(argv);
+  };
+  const proof = await createGate(run, undefined, 0).open("job-1", shop);
+  assert.equal(proof.prover, "within_boundary");
 });
 
 test("a closing that OpenShell did not load is written again", async () => {
@@ -317,7 +329,7 @@ test("a policy of an unknown version, or of another version than the live one, i
     if (!argv.includes("--rev")) return answer;
     return { ...answer, stdout: JSON.stringify({ ...JSON.parse(answer.stdout), active_version: 9 }) };
   };
-  await assert.rejects(createGate(run).open("job-1", shop), /has not loaded/);
+  await assert.rejects(createGate(run, undefined, 0).open("job-1", shop), /has not loaded/);
 });
 
 test("the logins of an approval may come in any order", async () => {

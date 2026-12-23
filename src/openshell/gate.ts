@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   type Access,
@@ -14,6 +15,8 @@ import {
   type TestPlaces,
 } from "./policy.ts";
 import { type Shell, succeed } from "./shell.ts";
+
+const loadingTries = 40;
 
 export type Proof = { policyHash: string; policyVersion: number; prover: "within_boundary" };
 type Revision = { status: string; active_version: number };
@@ -76,7 +79,7 @@ const queued = () => {
   };
 };
 
-export const createGate = (run: Shell, test?: TestPlaces) => {
+export const createGate = (run: Shell, test?: TestPlaces, betweenTries = 500) => {
   const inTurn = queued();
   const ask = async (...argv: string[]) => JSON.parse(await succeed(run, ["openshell", ...argv]));
 
@@ -97,6 +100,15 @@ export const createGate = (run: Shell, test?: TestPlaces) => {
     const live = await read(sandbox);
     if (!(await isLoaded(sandbox, live))) throw new Error(`${sandbox} has not loaded its newest policy`);
     return live;
+  };
+
+  const readOnceLoaded = async (sandbox: string): Promise<Live> => {
+    for (let left = loadingTries; left > 0; left--) {
+      const live = await read(sandbox);
+      if (await isLoaded(sandbox, live)) return live;
+      await pause(betweenTries);
+    }
+    return readLoaded(sandbox);
   };
 
   const write = (sandbox: string, policy: Policy) =>
@@ -175,7 +187,7 @@ export const createGate = (run: Shell, test?: TestPlaces) => {
   const openNow = async (sandbox: string, access: Access): Promise<Proof> => {
     const wanted = networkFor(access, test);
     const providers = providersFor(access, test);
-    const before = await readLoaded(sandbox);
+    const before = await readOnceLoaded(sandbox);
     readsPlainly(before.policy);
     if (!(await isClosed(sandbox, before))) {
       throw new Error(`${sandbox} is already open for something else`);
