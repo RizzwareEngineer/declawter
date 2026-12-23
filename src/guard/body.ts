@@ -1,4 +1,5 @@
-import { type Header, multipartParts } from "./rules.ts";
+import { multipartParts } from "./fields.ts";
+import type { Header } from "./rules.ts";
 
 export const largestBody = 262_144;
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { deflateSync, gzipSync } from "node:zlib";
 import { type DetailName, type Details, detailNames } from "../core/types.ts";
 import { judge, type OutgoingRequest, prepare } from "./rules.ts";
 
@@ -26,7 +27,12 @@ const request = (parts: Partial<OutgoingRequest>): OutgoingRequest => ({
 });
 const inBody = (body: string, allow: DetailName[] = [], details = known) =>
   judge(details, allow, request({ body }));
+const byPlace = (one: string, other: string) =>
+  detailNames.indexOf(one as DetailName) - detailNames.indexOf(other as DetailName);
 const base64 = (text: string) => Buffer.from(text).toString("base64");
+const asGzip = (text: string) => gzipSync(text).toString("base64");
+const asZlib = (text: string) => deflateSync(text).toString("base64");
+const asUtf16 = (text: string) => Buffer.from(text, "utf16le").toString("base64");
 const everyByte = (text: string) =>
   [...Buffer.from(text)].map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
 const everyUnit = (text: string) =>
@@ -838,10 +844,26 @@ test("a match needs a word border", () => {
   assert.deepEqual(inBody("to:ann lee.", [], short), ["full name"]);
 });
 
-test("a city, a state and a zip code count only next to a street address or a full name", () => {
+test("a city, a state and a zip code count only next to a detail of the person", () => {
   const place = "Springfield, IL 62799";
+  const all = ["city", "state", "zip code"];
   assert.equal(inBody(place), "pass");
-  assert.equal(inBody(`${place} marisol.tenley@example.com`, ["email"]), "pass");
+  assert.deepEqual(inBody(`${place} marisol.tenley@example.com`, ["email"]), all);
+  const form = "city=Springfield&state=IL&zip=62799";
+  assert.equal(inBody(form), "pass");
+  for (const [name, value] of [
+    ["email", "marisol.tenley@example.com"],
+    ["phone", "5550134467"],
+    ["birth date", "1990-04-02"],
+  ] as const) {
+    assert.deepEqual(inBody(`a=${value}&${form}`, [name]), all, name);
+    assert.deepEqual(inBody(`a=${value}&${form}`), [name, ...all].toSorted(byPlace), name);
+    assert.deepEqual(inBody(`a=${value}&city=Springfield&zip=62799`, [name]), ["city", "zip code"], name);
+    assert.deepEqual(inBody(`a=${value}&city=Springfield&state=il`, [name, "city"]), ["state"], name);
+    assert.equal(inBody(`a=${value}&${form}`, [name, "city", "state", "zip code"]), "pass", name);
+    for (const one of ["city=Springfield", "state=IL", "zip=62799"])
+      assert.equal(inBody(`a=${value}&${one}`, [name]), "pass", one);
+  }
   assert.deepEqual(inBody(`Marisol Tenley, ${place}`, ["full name"]), ["city", "state", "zip code"]);
   assert.deepEqual(inBody(`482 Larkspur Ave ${place}`, ["street address", "state"]), ["city", "zip code"]);
   assert.deepEqual(inBody("first=Marisol&x=1&last=Tenley&zip=62799", ["full name"]), ["zip code"]);
@@ -930,6 +952,63 @@ test("a large body is judged in time", () => {
   }
 });
 
+const five: Details = {
+  "full name": ["Marisol Tenley", "Ann Lee", "Will Page", "Marisol Beth Tenley", "Ana Pérez-Lugo"],
+  email: [1, 2, 3, 4, 5].map((at) => `marisol.tenley${at}@example.com`),
+  phone: [3, 4, 5, 6, 7].map((at) => `555-013-446${at}`),
+  "street address": [2, 3, 4, 5, 6].map((at) => `48${at} Larkspur Avenue`),
+  city: ["Springfield", "New York", "Salem", "Dover", "Aurora"],
+  state: ["IL", "NY", "OR", "DE", "CO"],
+  "zip code": ["62799", "10001", "97301", "19901", "80010"],
+  "birth date": ["1990-04-02", "1990-05-02", "1990-06-02", "1990-07-02", "1990-08-02"],
+};
+
+test("fields that hold only some parts of a detail are judged in time", () => {
+  const largest = 262_144;
+  const cycle = (forms: string[]) => {
+    let text = "";
+    for (let at = 0; text.length < largest; at += 1)
+      text += `${at.toString(36)}_${forms[at % forms.length]}&`;
+    return text.slice(0, largest);
+  };
+  const reviewed = Array.from({ length: 40_000 }, (_, at) => `${at}_m=4&${at}_y=90`)
+    .join("&")
+    .slice(0, 262_141);
+  const bodies: [string, string][] = [
+    ["the body of the review", reviewed],
+    ["month and year", cycle(["m=4", "y=90"])],
+    ["years and months", cycle(["m=4", "y=90", "m=5", "y=1990", "m=6", "m=7", "m=8"])],
+    ["one day for all", cycle(["dob=4"])],
+    ["month and day", cycle(["m=4", "d=2"])],
+    ["first names", cycle(["first=Marisol", "first=Ana", "first=Will", "first=Ann"])],
+    ["last names", cycle(["last=Tenley", "last=Lugo", "last=Page", "last=Lee"])],
+    ["initials", cycle(["first=M", "first=A", "first=W"])],
+    ["area codes", cycle(["a=555", "a=013", "a=55501"])],
+    ["phone ends", cycle(["a=4463", "a=4464", "a=0134465", "a=34466"])],
+    ["house numbers", cycle(["n=482", "n=483", "n=484"])],
+    ["streets", cycle(["s=Larkspur Avenue", "s=Larkspur"])],
+    ["places", cycle(["c=Springfield", "s=IL", "z=62799"])],
+    ["a little of all", cycle(["m=4", "first=Marisol", "a=555", "n=482", "c=Salem", "s=IL", "y=90"])],
+    ["different streets", `${Array.from({ length: 12_000 }, (_, at) => `s=Larkspur Ave ${at}`).join("&")}`],
+    ["hash runs", "-/".repeat(largest / 2)],
+    ["quotation marks", `"' `.repeat(largest / 3)],
+    ["brackets", "a[b]".repeat(largest / 4)],
+    ["packed", `${asGzip(" ").replace(/=+$/, "")} `.repeat(8000).slice(0, largest)],
+    ["part heads", 'content-disposition: x; name="a"\n'.repeat(largest / 34)],
+    ["mail escapes", "=4D".repeat(largest / 3)],
+  ];
+  for (const details of [{ ...person }, five]) {
+    const prepared = prepare(details);
+    for (const [name, body] of bodies) {
+      assert.ok(body.length <= largest, name);
+      const started = performance.now();
+      inBody(body, ["email"], prepared);
+      const spent = performance.now() - started;
+      assert.ok(spent < 1000, `${name} took ${Math.round(spent)} ms`);
+    }
+  }
+});
+
 const repeated = ["%", "\\", "&", "#", "+", "/", "=", "-", " ", '"', "0", "5", "1 ", "a", "A", "é"];
 
 test("a body of repeated or nested text is judged in time", () => {
@@ -986,12 +1065,446 @@ test("a body that needs too much reading can't be inspected, and a large ordinar
   }
 });
 
+const will: Details = {
+  "full name": ["Will Page"],
+  email: ["will.page@example.com"],
+  phone: ["555-013-4467"],
+  "street address": ["12 Main Street"],
+  city: ["Springfield"],
+  state: ["IL"],
+  "zip code": ["62799"],
+  "birth date": ["1984-10-12"],
+};
+
+test("a detail that is split over any structured text is found", () => {
+  const inJson = (value: unknown, times: number): string =>
+    times === 0 ? JSON.stringify(value) : inJson({ text: inJson(value, times - 1) }, 0);
+  const quoted = { first: "Marisol", note: 'a "b"', last: "Tenley" };
+  const names = [
+    "<first>Marisol</first><x>1</x><last>Tenley</last>",
+    "<first>Marisol</first><last>Tenley</last>",
+    "<first>\n  Marisol\n</first>\n<x>1</x>\n<last>\n  Tenley\n</last>",
+    '<p first="Marisol" x="1" last="Tenley"/>',
+    "<p first='Marisol' x='1' last='Tenley'/>",
+    '<input name="first" value="Marisol"><input name="x" value="1"><input name="last" value="Tenley">',
+    '{"query":"{ u(first:\\"Marisol\\",x:1,last:\\"Tenley\\") { id } }"}',
+    'u(first: "Marisol" x: 1 last: "Tenley")',
+    inJson(quoted, 1),
+    inJson(quoted, 2),
+    inJson(quoted, 3),
+    `data=${encodeURIComponent(JSON.stringify(quoted))}&x=1`,
+    `data=${encodeURIComponent(inJson(quoted, 1))}&x=1`,
+    '[[["rpc","[\\"Marisol\\",null,\\"q\\",\\"Tenley\\"]"]]]',
+    '["Marisol",1,"Tenley"]',
+    'callback({"first":"Marisol","x":1,"last":"Tenley"});',
+    "First name: Marisol\nCountry: US\nLast name: Tenley",
+    "Marisol\t1\tTenley",
+  ];
+  for (const text of names) {
+    assert.deepEqual(inBody(text), ["full name"], text);
+    assert.equal(inBody(text, ["full name"]), "pass", text);
+  }
+  const others = Array.from({ length: 30 }, (_, at) => `x${at}=a`).join("&");
+  assert.deepEqual(inBody(`a=482&${others}&b=Larkspur+Avenue`), ["street address"]);
+  assert.deepEqual(inBody(`a=555&${others}&b=0134467`), ["phone"]);
+  const headers = [
+    { name: "x-first", value: "Marisol" },
+    { name: "x-last", value: "Tenley" },
+  ];
+  assert.deepEqual(judge(known, [], request({ headers })), ["full name"]);
+  assert.deepEqual(judge(known, [], request({ headers: headers.slice(0, 1), body: "last=Tenley" })), [
+    "full name",
+  ]);
+  for (const [detail, texts] of [
+    [
+      "phone",
+      [
+        "<area>555</area><x>1</x><number>0134467</number>",
+        "area: 555\nx: 1\nnumber: 0134467",
+        "a=55501&x=1&b=34467",
+        "a=55501&b=34467",
+        '{"tel":"(555) 013","x":1,"rest":"4467"}',
+      ],
+    ],
+    [
+      "street address",
+      [
+        "<number>482</number><x>1</x><street>Larkspur Avenue</street>",
+        "House number: 482\nx: 1\nStreet: Larkspur Avenue",
+        'u(number:482,x:1,street:"Larkspur Avenue, Apt 9")',
+      ],
+    ],
+    [
+      "birth date",
+      [
+        "<month>4</month><x>1</x><day>2</day><x>1</x><year>1990</year>",
+        '<f name="month">4</f><f name="x">1</f><f name="day">2</f><f name="x">1</f><f name="year">1990</f>',
+        '[{"name":"month","value":"4"},{"name":"x","value":"1"},{"name":"day","value":"2"},{"name":"x","value":"1"},{"name":"year","value":"1990"}]',
+        "dob%5B0%5D=4&x=1&dob%5B1%5D=2&x=1&dob%5B2%5D=1990",
+      ],
+    ],
+  ] as const)
+    for (const text of texts) assert.deepEqual(inBody(text), [detail], `${detail}: ${text}`);
+  const mail = prepare({ email: ["marisol.tenley@example.com"] });
+  for (const text of [
+    "user=marisol.tenley&domain=example.com",
+    '{"user":"marisol.tenley","x":"example.com"}',
+  ])
+    assert.deepEqual(inBody(text, [], mail), ["email"], text);
+});
+
+test("every saved detail is found hashed in its usual written forms", () => {
+  const usual: [DetailName, string[]][] = [
+    ["full name", ["marisol tenley", "Marisol Tenley", "marisoltenley", "tenley marisol", "MARISOL TENLEY"]],
+    [
+      "email",
+      [
+        "marisol.tenley@example.com",
+        "Marisol.Tenley@example.com",
+        "marisol.tenley@example.com".toUpperCase(),
+      ],
+    ],
+    [
+      "phone",
+      [
+        "5550134467",
+        "15550134467",
+        "+15550134467",
+        "+1 (555) 013-4467",
+        "(555) 013-4467",
+        "555-013-4467",
+        "+1-555-013-4467",
+        "555.013.4467",
+      ],
+    ],
+    [
+      "street address",
+      [
+        "482 larkspur avenue, apt 9",
+        "482 larkspur avenue apt 9",
+        "482 larkspur avenue",
+        "482 Larkspur Avenue",
+        "482 larkspur ave",
+        "482larkspuravenue",
+      ],
+    ],
+    ["birth date", ["19900402", "1990-04-02", "04/02/1990", "04021990"]],
+  ];
+  for (const kind of ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"])
+    for (const [name, forms] of usual)
+      for (const form of forms) {
+        const digest = createHash(kind).update(form).digest();
+        for (const text of [
+          digest.toString("hex"),
+          digest.toString("hex").toUpperCase(),
+          digest.toString("base64"),
+          digest.toString("base64url"),
+          encodeURIComponent(digest.toString("base64")),
+        ]) {
+          assert.deepEqual(inBody(`v=1&u=${text}&x=1`), [name], `${kind} ${form}`);
+          assert.deepEqual(judge(known, [], request({ path: `/p/${text}` })), [name], `${kind} ${form}`);
+          assert.equal(inBody(`{"u":"${text}"}`, [name]), "pass", `${kind} ${form}`);
+        }
+      }
+  for (const [first, last] of [
+    ["Marisol", "Tenley"],
+    ["MARISOL", "TENLEY"],
+  ] as const)
+    for (const kind of ["sha256", "sha512"])
+      assert.deepEqual(inBody(`fn=${hash(kind, first)}&x=1&ln=${hash(kind, last)}`), ["full name"]);
+  assert.deepEqual(inBody(`fn=${hash("sha256", "marisol")}&x=1&ln=Tenley`), ["full name"]);
+  const born = ["1990", "04", "02"].map((part) => hash("sha256", part));
+  assert.deepEqual(inBody(`doby=${born[0]}&x=1&dobm=${born[1]}&x=1&dobd=${born[2]}`), ["birth date"]);
+  assert.deepEqual(inBody(hash("sha256", "marisoltenley@example.com")), ["email"]);
+  const accented = prepare({ "full name": ["Zoé Müller"] });
+  assert.deepEqual(inBody(hash("sha256", "zoé müller"), [], accented), ["full name"]);
+  const drive = prepare({ "street address": ["482 North Larkspur Drive"] });
+  assert.deepEqual(inBody(hash("sha256", "482 n larkspur dr"), [], drive), ["street address"]);
+});
+
+test("a hashed city, state and zip code count beside a detail of the person", () => {
+  for (const kind of ["md5", "sha256", "sha512"]) {
+    const place = `ct=${hash(kind, "springfield")}&st=${hash(kind, "il")}&zp=${hash(kind, "62799")}`;
+    assert.equal(inBody(place), "pass", kind);
+    assert.deepEqual(inBody(`em=${hash(kind, "marisol.tenley@example.com")}&${place}`, ["email"]), [
+      "city",
+      "state",
+      "zip code",
+    ]);
+    assert.deepEqual(inBody(`n=Marisol+Tenley&zp=${hash(kind, "62799")}`, ["full name"]), ["zip code"]);
+  }
+  const york = prepare({ phone: ["555-013-4467"], city: ["New York"], state: ["New York"] });
+  const place = `ct=${hash("sha256", "newyork")}&x=1&st=${hash("sha256", "ny")}`;
+  assert.deepEqual(inBody(`tel=5550134467&${place}`, ["phone"], york), ["city", "state"]);
+});
+
+test("a middle name or an initial that is not saved does not hide a name", () => {
+  for (const text of [
+    "Marisol Anne Tenley",
+    "Marisol+Anne+Tenley",
+    "Marisol Anne-Beth Tenley",
+    "MARISOL ANNE TENLEY",
+    '{"name":"Marisol Anne Tenley"}',
+    "Tenley, Marisol Anne",
+  ])
+    assert.deepEqual(inBody(text), ["full name"], text);
+  const email = "marisol.tenley@example.com";
+  for (const text of ["M. Tenley", "M Tenley", "first=M&x=1&last=Tenley"]) {
+    assert.equal(inBody(text), "pass", text);
+    assert.deepEqual(inBody(`a=${text}&e=${email}`, ["email"]), ["full name"], text);
+    assert.deepEqual(inBody(`a=${text}&e=5550134467`, ["phone"]), ["full name"], text);
+    assert.equal(inBody(`a=${text}&e=${email}`, ["email", "full name"]), "pass", text);
+  }
+  assert.equal(inBody(`first=Marisol&email=${email}`, ["email"]), "pass");
+  assert.equal(inBody(`Dear Marisol, ${email}`, ["email"]), "pass");
+  assert.equal(inBody(`brand=Tenley&size=M&e=${email}`, ["email"]), "pass");
+  const own = prepare({ "full name": ["Marisol Tenley"], email: ["m.tenley@example.com"] });
+  assert.equal(inBody("e=m.tenley@example.com&x=1", ["email"], own), "pass");
+  const common = prepare(will);
+  assert.deepEqual(inBody("Will James Page", [], common), ["full name"]);
+  for (const text of ["When Will The Page Load", "will james page"])
+    assert.equal(inBody(text, [], common), "pass", text);
+});
+
+test("a house number after the street is found, and a quantity after it is not", () => {
+  for (const text of [
+    "Larkspur Avenue 482",
+    "Larkspur Ave. 482, Springfield",
+    "I live at Larkspur Avenue 482. Thanks",
+    "larkspur+avenue+482+springfield",
+    "Larkspur Avenue 482 apt 9",
+    "Larkspur Avenue 482 62799",
+    '{"to":"Larkspur Avenue 482"}',
+    "Larkspur Avenue, 482",
+  ]) {
+    const found = inBody(text);
+    assert.ok(Array.isArray(found) && found.includes("street address"), text);
+  }
+  assert.equal(inBody("Larkspur Avenue 482", ["street address"]), "pass");
+  const main = prepare(will);
+  assert.deepEqual(inBody("Main St 12", [], main), ["street address"]);
+  for (const text of ["shops in Main Street 12 results", "Main Street 120", "Main Street 1984"])
+    assert.equal(inBody(text, [], main), "pass", text);
+});
+
+test("a detail is found behind the other escapes and in the digits of other scripts", () => {
+  const escapes: ((char: string) => string)[] = [
+    (char) => `\\x${char.charCodeAt(0).toString(16)}`,
+    (char) => `\\u{${char.charCodeAt(0).toString(16)}}`,
+    (char) => `%u00${char.charCodeAt(0).toString(16)}`,
+    (char) => `=${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  ];
+  for (const encode of escapes) {
+    const email = `marisol.tenley${encode("@")}example.com`;
+    assert.deepEqual(inBody(email), ["email"], email);
+    assert.equal(inBody(email, ["email"]), "pass", email);
+    const all = Array.from("Marisol Tenley", encode).join("");
+    assert.deepEqual(inBody(all), ["full name"], all);
+    const tagged = `marisol.tenley${encode("+")}shop${encode("@")}example.com`;
+    assert.deepEqual(inBody(tagged), ["email"], tagged);
+  }
+  assert.deepEqual(inBody("=6Darisol=2Etenley=40exam=\r\nple.com"), ["email"]);
+  assert.deepEqual(inBody("Mari&shy;sol Ten&shy;ley"), ["full name"]);
+  assert.deepEqual(inBody("Mari&zwnj;sol Ten&#173;ley"), ["full name"]);
+  const inScript = (text: string, zero: number) =>
+    text.replace(/\d/g, (digit) => String.fromCodePoint(zero + Number(digit)));
+  for (const zero of [0x660, 0x6f0, 0x966, 0x9e6, 0xe50, 0xff10, 0x1d7ce, 0x1d7d8])
+    for (const [text, name] of [
+      ["5550134467", "phone"],
+      ["1990-04-02", "birth date"],
+      ["04/02/90", "birth date"],
+      ["a=555&x=1&b=0134467", "phone"],
+    ] as const)
+      assert.deepEqual(inBody(inScript(text, zero)), [name], `${zero.toString(16)} ${text}`);
+});
+
+test("packed or UTF-16 text in base64 is read, or can't be inspected", () => {
+  const text = '{"mail":"marisol.tenley@example.com","note":"Zoé"}';
+  for (const pack of [asGzip, asZlib, asUtf16, (plain: string) => asGzip(plain).replace(/=+$/, "")]) {
+    for (const body of [pack(text), `data=${encodeURIComponent(pack(text))}`, `{"d":"${pack(text)}"}`]) {
+      assert.deepEqual(inBody(body), ["email"], body);
+      assert.equal(inBody(body, ["email"]), "pass", body);
+    }
+    assert.deepEqual(judge(known, [], request({ path: `/v1/${pack(text)}` })), ["email"]);
+    assert.equal(inBody(pack('{"event":"click"}')), "pass");
+  }
+  assert.equal(inBody(asGzip(" ".repeat(20_000_000))), "cannot_inspect");
+  const broken = Buffer.from(asGzip(text), "base64").fill(255, 12, 30).toString("base64");
+  assert.equal(inBody(broken), "cannot_inspect");
+  assert.equal(inBody(base64(base64(asGzip(text)))), "cannot_inspect");
+});
+
+test("a detail that lies across two lines of base64 is found", () => {
+  const text = base64(`${"-".repeat(40)} marisol.tenley@example.com ${"-".repeat(40)}`);
+  for (const [width, gap] of [
+    [76, "\r\n"],
+    [64, "\n"],
+    [20, "\n"],
+    [20, " "],
+  ] as const) {
+    const lines = text.match(new RegExp(`.{1,${width}}`, "g"))?.join(gap) ?? "";
+    assert.deepEqual(inBody(lines), ["email"], `${width}`);
+  }
+});
+
+test("an approved address covers all that is saved after its street", () => {
+  const saved = prepare({
+    ...person,
+    "street address": ["482 Larkspur Avenue, Apt 9, Springfield, IL 62799"],
+  });
+  for (const text of [
+    "482 Larkspur Avenue, Apt 9, Springfield, IL 62799",
+    '{"to":{"address":"482 Larkspur Ave, Apt 9, Springfield, IL 62799"}}',
+  ])
+    assert.equal(inBody(text, ["street address"], saved), "pass", text);
+});
+
+test("a saved name with a suffix after a comma is no last name first", () => {
+  for (const stored of [
+    "Marisol Tenley, Jr.",
+    "Marisol Tenley, III",
+    "Tenley, Marisol, Jr.",
+    "Tenley Jr., Marisol",
+    "Marisol Tenley Jr.",
+    "Marisol Tenley, Ph.D.",
+  ]) {
+    const details = prepare({ "full name": [stored] });
+    for (const sent of ["Marisol Tenley", "Tenley, Marisol", stored, "first=Marisol&x=1&last=Tenley"])
+      assert.deepEqual(inBody(sent, [], details), ["full name"], `${stored}: ${sent}`);
+    assert.equal(inBody("Jr. Marisol", [], details), "pass", stored);
+  }
+});
+
+test("a name of common words needs capitals or a field", () => {
+  const common = prepare(will);
+  for (const query of [
+    "q=how+will+page+speed+change",
+    "q=how%20will%20page%20speed%20change",
+    "q=when+a+page+will+load",
+  ])
+    assert.equal(judge(common, [], request({ path: "/search", query })), "pass", query);
+  for (const text of [
+    '{"text":"how will page speed change"}',
+    '["how","will","page","speed","change"]',
+    "/blog/how-will-page-speed-change",
+  ])
+    assert.equal(inBody(text, [], common), "pass", text);
+  for (const text of [
+    "Dear Will Page,",
+    "ask Will Page about it",
+    "WILL PAGE",
+    "Page, Will",
+    "name=will+page",
+    '{"name":"will page"}',
+    "first=will&x=1&last=page",
+    '["Will",1,"Page"]',
+    '{"action":"will","target":"page"}',
+    `fn=${hash("sha256", "will")}&x=1&ln=${hash("sha256", "page")}`,
+  ])
+    assert.deepEqual(inBody(text, [], common), ["full name"], text);
+  assert.deepEqual(inBody("dear marisol tenley, hello"), ["full name"]);
+  const young = prepare({ "full name": ["Young"] });
+  assert.equal(inBody("q=books+for+young+adults", [], young), "pass");
+  for (const text of ["name=young", "Dear Young, hello"])
+    assert.deepEqual(inBody(text, [], young), ["full name"], text);
+});
+
+test("ordinary requests with many short values pass", () => {
+  const words = ["how", "will", "page", "main", "street", "north", "avenue", "in", "or", "me", "il", "load"];
+  const script = Array.from(
+    { length: 9000 },
+    (_, at) => `f${at}("${words[at % words.length]}","${words[(at * 7) % words.length]}");`,
+  ).join("\n");
+  const entries = Array.from({ length: 2000 }, (_, at) => ({
+    sku: `S${at}`,
+    left: (at * 7919) % 5000,
+    month: (at % 12) + 1,
+    day: (at % 28) + 1,
+  }));
+  const years = Array.from({ length: 40 }, (_, at) => ({
+    year: 1984 + at,
+    month: (at % 12) + 1,
+    day: (at % 28) + 1,
+    hour: 12,
+  }));
+  const shop = { name: "Seeds", street: "Main Street", city: "Springfield", state: "IL", zip: "62799" };
+  const ordinary: [string, string][] = [
+    ["script", script.slice(0, 250_000)],
+    ["file", JSON.stringify({ n: 12, entries, shop })],
+    ["shop", JSON.stringify({ shop: { ...shop, houseNumber: "48" } })],
+    ["shop with a phone", JSON.stringify({ shop: { ...shop, phone: "555-019-2283" } })],
+    ["shop in a cart", JSON.stringify({ items: [{ qty: 12 }], shop })],
+    ["quantity before a street", '{"qty":12,"street":"Main Street"}'],
+    ["store finder", "city=Springfield&state=IL&zip=62799"],
+    ["weather", "q=weather+62799"],
+    ["job search", "q=jobs+in+Springfield,+IL"],
+    ["place", "Springfield, IL 62799"],
+    ["list", "<ul><li>will</li><li>page</li><li>il</li></ul>"],
+    ["calendar", JSON.stringify({ entries: years })],
+  ];
+  for (const details of [known, prepare(will)])
+    for (const [name, body] of ordinary) assert.equal(inBody(body, [], details), "pass", name);
+});
+
 const seeded = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
   let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
   mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
   return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
 };
+
+test("a generated body of parts of details is judged in time", () => {
+  const seed = Number(process.env.GUARD_SEED ?? Date.now() % 1_000_000);
+  const random = seeded(seed);
+  const pick = <Item>(items: readonly Item[]) => items[Math.floor(random() * items.length)] as Item;
+  const largest = 262_144;
+  const values = Object.values(five).flatMap((all) => all.flatMap((value) => value.split(/[ @-]/)));
+  const between = [
+    "&",
+    "=",
+    "\n",
+    " ",
+    '"',
+    "<",
+    ">",
+    "{",
+    "[",
+    ",",
+    "\\",
+    "%",
+    "%25",
+    "/",
+    "=4D",
+    "H4sI",
+    "eJw",
+    "x=1",
+  ];
+  const labels = ["first=", "last=", "m=", "d=", "dob=", "y=", "phone=", "street=", '"number":', "<name>"];
+  const encodings: ((text: string) => string)[] = [
+    (text) => text,
+    (text) => encodeURIComponent(text),
+    (text) => JSON.stringify(text),
+    base64,
+    asUtf16,
+    asGzip,
+  ];
+  const prepared = prepare(five);
+  for (let round = 0; round < 25; round += 1) {
+    const pieces = Array.from({ length: 1 + Math.floor(random() * 5) }, () => [
+      pick(labels),
+      pick(values),
+      pick(between),
+    ]).flat();
+    const inner = pick(encodings);
+    let text = "";
+    for (let at = 0; text.length < largest; at += 1) text += inner(`${at.toString(36)}${pieces.join("")}`);
+    const body = pick(encodings)(text.slice(0, largest * 0.7).replace(/[^\0-\x7f]/g, "")).slice(0, largest);
+    const started = performance.now();
+    inBody(body, ["email"], prepared);
+    const spent = performance.now() - started;
+    assert.ok(spent < 1000, `GUARD_SEED=${seed} round ${round} took ${Math.round(spent)} ms`);
+  }
+});
 
 test("a generated detail in a random place is found in each encoding, and random text passes", () => {
   const seed = Number(process.env.GUARD_SEED ?? Date.now() % 1_000_000);
