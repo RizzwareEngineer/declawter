@@ -229,7 +229,7 @@ const mailtoFor = (company: string, email: string, number: string) => {
     ...(number ? [`The number on your letter: ${number}`] : []),
     "",
     "Thank you.",
-    "my name and address as printed on your letter",
+    "My name and address are the ones printed on your letter.",
   ].join("\r\n");
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 };
@@ -246,7 +246,7 @@ const handOver = ({ company, facts }: Finding): Result => {
         link: mailtoFor(company, email, number),
       }
     : {
-        reason: `If the letter came by first class mail and is unopened, write "Refused, return to sender" on it and put it back in the mail. Or write to ${to}: "${request}${reference} {{full name}}, {{street address}}"`,
+        reason: `If the letter came by first class mail and is unopened, write "Refused, return to sender" on it and put it back in the mail. Or write to ${to}: "${request}${reference}" Add your name and address`,
       };
   return {
     status: "needs-person",

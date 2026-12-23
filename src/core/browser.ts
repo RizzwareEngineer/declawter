@@ -32,6 +32,11 @@ export const approvedDetail = (name: DetailName, plan: Plan, details: Details) =
   return value;
 };
 
+const nameWords: Record<string, (words: string[]) => string> = {
+  "first name": (words) => words[0] ?? "",
+  "last name": (words) => words.slice(1).at(-1) ?? "",
+};
+
 export const fillIn = (text: string, plan: Plan, details: Details) =>
   text.replace(/\{\{([^{}]*)\}\}/g, (_all, inner: string) => {
     const name = inner.trim().toLowerCase();
@@ -39,6 +44,8 @@ export const fillIn = (text: string, plan: Plan, details: Details) =>
       if (!plan.login) throw new Error("This job has no approved login");
       return `openshell:resolve:env:${loginWords[name]}`;
     }
+    const part = nameWords[name]?.(approvedDetail("full name", plan, details).split(/\s+/));
+    if (part) return part;
     const detail = detailNames.find((known) => known === name);
     if (!detail) throw new Error(`There is no personal detail called ${name}`);
     return approvedDetail(detail, plan, details);

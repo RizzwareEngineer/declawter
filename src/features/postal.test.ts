@@ -138,7 +138,7 @@ test("without a web address the person gets a finished email", async () => {
   assert.equal(link.searchParams.get("subject"), "Stop sending me mail (Lamps & Shades?)");
   const body = link.searchParams.get("body") ?? "";
   assert.match(body, /\r\n.*LS-4471\r\n/);
-  assert.ok(body.endsWith("my name and address as printed on your letter"));
+  assert.ok(body.endsWith("My name and address are the ones printed on your letter."));
 });
 
 test("without a web address or email the person returns the letter or writes", async () => {
@@ -147,7 +147,7 @@ test("without a web address or email the person returns the letter or writes", a
   assert.equal(step?.link, undefined);
   assert.match(step?.reason ?? "", /Refused, return to sender.*unopened|unopened.*Refused, return to sender/);
   assert.match(step?.reason ?? "", /PO Box 900, Dayton, OH 45401/);
-  assert.match(step?.reason ?? "", /\{\{full name\}\}, \{\{street address\}\}/);
+  assert.match(step?.reason ?? "", /Add your name and address/);
 });
 
 test("values that hold the person's covered city or state are read from the letter", async () => {

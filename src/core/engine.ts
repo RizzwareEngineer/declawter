@@ -184,7 +184,9 @@ export const createEngine = (parts: EngineParts) => {
         const visit: Visit = { sandbox, plan: job.plan, busy: false };
         visits.set(sessionKey, visit);
         try {
-          const shared = job.plan.details.map((name) => `{{${name}}}`);
+          const shared = job.plan.details.flatMap((name) =>
+            name === "full name" ? ["{{full name}}", "{{first name}}", "{{last name}}"] : [`{{${name}}}`],
+          );
           const words = [...shared, ...(job.plan.login ? ["{{username}}", "{{password}}"] : [])];
           const message = [
             `Goal: ${goal}`,
