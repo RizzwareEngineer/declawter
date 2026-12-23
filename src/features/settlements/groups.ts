@@ -3,7 +3,7 @@ import type { Known } from "../../core/types.ts";
 import { type Candidate, money } from "./candidate.ts";
 
 export type Trace = { source: string; key?: string; title: string; deadline: number; link?: string };
-export type Group = { known?: Known; traces: Trace[]; members: Candidate[]; isAlike?: boolean };
+export type Group = { known?: Known; traces: Trace[]; members: Candidate[]; isAlike?: boolean; twin?: Known };
 
 const hostOf = ({ host }: URL) => host.replace(/^www\./, "");
 
@@ -78,7 +78,10 @@ const isSame = (one: Trace, two: Trace) => {
 const isAlike = (one: Trace, two: Trace) => {
   const isSameDay = one.deadline === two.deadline;
   if (hasSameWords(one, two) || (isSameDay && isSameName(one, two))) return true;
-  return isSameDay && !!linksOf(one, two)?.isSameHost && sharesWord(one, two);
+  const links = linksOf(one, two);
+  if (!links?.isSameHost) return false;
+  const isSameLink = pathOf(links.first) === pathOf(links.second);
+  return isSameLink || one.source !== two.source || (isSameDay && sharesWord(one, two));
 };
 
 export const traceOf = ({ source, key, fullName: title, deadline, claim }: Candidate): Trace => ({
@@ -97,39 +100,58 @@ export const holdsSame = (traces: Trace[], candidate: Candidate) =>
 export const holdsAlike = (traces: Trace[], candidate: Candidate) =>
   traces.some((trace) => isAlike(trace, traceOf(candidate)));
 
+const isOnSameSite = (one: Trace, two: Trace) =>
+  one.source !== two.source && one.deadline === two.deadline && !!linksOf(one, two)?.isSameHost;
+
 export const isDecided = ({ isTried, status }: Known) => isTried || status === "dismissed";
 
-const joined = (groups: Group[], candidate: Candidate): Group => {
+const joined = (groups: Group[]): Group => {
   const known = groups.flatMap((group) => group.known ?? []);
   const first = known.find(isDecided) ?? known[0];
   return {
     ...(first ? { known: first } : {}),
-    traces: [...groups.flatMap(({ traces }) => traces), traceOf(candidate)],
-    members: [...groups.flatMap(({ members }) => members), candidate],
+    traces: groups.flatMap(({ traces }) => traces),
+    members: groups.flatMap(({ members }) => members),
   };
 };
 
 const isOnOneList = (one: Group, two: Group) =>
   one.members.some(({ source }) => two.members.some((other) => other.source === source));
 
+const isGroupDecided = ({ known }: Group) => !!known && isDecided(known);
+
+const areOneCase = (one: Group, two: Group) =>
+  !isGroupDecided(one) &&
+  !isGroupDecided(two) &&
+  !isOnOneList(one, two) &&
+  one.traces.some((trace) => two.traces.some((other) => isOnSameSite(trace, other)));
+
 export const groupSame = (candidates: Candidate[], known: Known[]): Group[] => {
   let groups: Group[] = known.map((one) => ({ known: one, traces: tracesOf(one), members: [] }));
   for (const candidate of candidates) {
     const same = new Set(groups.filter(({ traces }) => holdsSame(traces, candidate)));
-    groups = [...groups.filter((group) => !same.has(group)), joined([...same], candidate)];
+    const own = { traces: [traceOf(candidate)], members: [candidate] };
+    groups = [...groups.filter((group) => !same.has(group)), joined([...same, own])];
   }
-  const decided = groups.filter((group) => group.known && isDecided(group.known));
+  for (const group of [...groups]) {
+    const other = groups.includes(group) && groups.find((one) => one !== group && areOneCase(one, group));
+    if (other) groups = [...groups.filter((one) => one !== group && one !== other), joined([other, group])];
+  }
+  const decided = groups.filter(isGroupDecided);
   return groups
     .filter(({ members }) => members.length > 0)
-    .map((group) => ({
-      ...group,
-      isAlike:
-        !decided.includes(group) &&
-        decided.some(
-          (other) =>
-            !isOnOneList(group, other) && group.members.some((member) => holdsAlike(other.traces, member)),
-        ),
-    }));
+    .map((group) => {
+      if (isGroupDecided(group)) return group;
+      const alike = decided.filter(({ traces }) =>
+        group.members.some((member) => holdsAlike(traces, member)),
+      );
+      const twin = alike[0]?.known;
+      return {
+        ...group,
+        isAlike: alike.some((other) => !isOnOneList(group, other)),
+        ...(twin ? { twin } : {}),
+      };
+    });
 };
 
 export const askable = ({ members }: Group) => {

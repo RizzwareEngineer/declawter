@@ -64,7 +64,7 @@ test("only open settlements that a person can claim without an ID from a notice 
   const { names, note } = await scan({
     entries: [krave, tofurky, goodRx, highFive, roundup, ...notClaimable],
   });
-  assert.match(note, /Settlements without a clear date, link or question: 4$/);
+  assert.match(note, /Settlements without a clear date, link or question: 2$/);
   assert.deepEqual(
     names.map((name) => name.split(" ")[0]),
     ["GoodRx", "High", "Krave", "Tofurky", "Roundup"],
@@ -420,6 +420,22 @@ test("the list holds 40, first those without proof, then the nearest deadline, a
   assert.equal(next.found.length, 0);
   const more = [...lamps("Late", 30, "March 1, 2027", "No proof"), ...lamps("New", 3, "April 1, 2027", "No")];
   assert.equal((await scan({ state, entries: more })).found.length, 3);
+});
+
+test("a page that is not the list any more takes no settlement off yours", async () => {
+  const state = openState(":memory:");
+  const lists = {
+    [claimListUrl]: claimPage([{ name: "Lamp Settlement" }]),
+    [caseListUrl]: casesPage([{ name: "Desk Settlement" }]),
+  };
+  const before = await scan({ state, pages: lists });
+  const short: Page = { text: "Checking your browser", links: [] };
+  for (const page of [listUrl, claimListUrl, caseListUrl]) {
+    const { over, note } = await scan({ state, pages: { ...lists, [page]: short } });
+    assert.match(note, /could not be read/);
+    assert.deepEqual(over, [], page);
+  }
+  assert.equal(state.findings().filter(({ status }) => status === "open").length, before.found.length);
 });
 
 test("a list that fails is named and does not stop the others, and when all fail the search fails", async () => {

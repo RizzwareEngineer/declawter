@@ -3,7 +3,19 @@ import { chmodSync, closeSync, openSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { findingId, planHash } from "./plan.ts";
-import type { Activity, Finding, Found, Job, JobStatus, Kind, Known, Opening, Plan, Step } from "./types.ts";
+import type {
+  Activity,
+  Finding,
+  Found,
+  Job,
+  JobStatus,
+  Kind,
+  Known,
+  NewFacts,
+  Opening,
+  Plan,
+  Step,
+} from "./types.ts";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -198,7 +210,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
     return { ...finding(subject), company: String(row?.company), facts: parse(row?.facts), plan };
   };
 
-  const record = (kind: Kind, found: Found[], over: string[] = []) =>
+  const record = (kind: Kind, found: Found[], over: string[] = [], facts: NewFacts[] = []) =>
     together(() => {
       const fresh = new Set<string>();
       for (const item of found) {
@@ -221,6 +233,13 @@ export const openState = (file: string, now: () => number = Date.now) => {
           item.seenAt,
         );
         if (known?.status !== "open") fresh.add(id);
+      }
+      for (const { key, facts: changed } of facts) {
+        run(
+          "update finding set facts = json_patch(facts, ?) where id = ?",
+          JSON.stringify(changed),
+          findingId(kind, key),
+        );
       }
       for (const key of over) {
         run(

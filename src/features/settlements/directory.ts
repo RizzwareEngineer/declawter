@@ -27,6 +27,8 @@ const payoutOf = (fullName: string) => {
 };
 
 const isAutomatic = /automatic payment/i;
+const nothingToClaim =
+  /Deadline: [^·]*\b(?:opt[- ]?out|object|automatic|no claim|none|pending|not (?:set|open)|approv)/i;
 const withoutId = /\b(?:no|without(?: an?| the)?) (?:\w+ )?(?:ID|code|PIN)\b/gi;
 const needsId =
   /\b(?:ID|code|PIN|number)\b.*\bfrom (?:\w+ ){0,3}(?:notice|postcard|letter)|\b(?:ID|PIN)s?\b.*\brequired/i;
@@ -83,5 +85,8 @@ export const readDirectory = async ({ text }: Page): Promise<Listed> => {
     }
   }
   if (entries.length < directory.fewest) throw tooFew(entries.length, directory.site);
-  return { candidates: entries, refused: listed.filter((line) => readEntry(line).length === 0) };
+  return {
+    candidates: entries,
+    refused: listed.filter((line) => readEntry(line).length === 0 && !nothingToClaim.test(line)),
+  };
 };

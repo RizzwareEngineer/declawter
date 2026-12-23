@@ -216,8 +216,8 @@ export const createEngine = (parts: EngineParts) => {
     const find = featureFor(job.kind).scan?.find;
     if (!find) throw new Error("This feature does not search");
     const answer = await find(work);
-    const { found, over, note }: Search = Array.isArray(answer) ? { found: answer } : answer;
-    const count = state.record(job.kind, found, over);
+    const { found, over, facts, note }: Search = Array.isArray(answer) ? { found: answer } : answer;
+    const count = state.record(job.kind, found, over, facts);
     if (count > 0) parts.onFound?.(job, count);
     return { status: "done", summary: [`Found ${found.length}`, note].filter(Boolean).join(". ") };
   };

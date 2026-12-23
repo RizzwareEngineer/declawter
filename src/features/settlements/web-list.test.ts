@@ -297,8 +297,10 @@ test("a settlement you decided on stays away when its link, its date or both cha
 
 test("a second case with the same name stays when one list shows it next to the one you decided on", async () => {
   const second = { ...bolt, deadline: "4/30/27", url: "https://second.example.com/" };
-  const { found, note } = await read([bolt, second], [], { state: await decided(bolt) });
-  assert.equal(found.filter(({ company }) => company === "Bolt Bank Data Breach").length, 1);
+  const { found, note } = await read([acme, bolt, second], [], { state: await decided(bolt) });
+  const steps = (name: string) => found.find(({ company }) => company === name)?.plan.steps.join(" ");
+  assert.match(steps("Bolt Bank Data Breach") ?? "", /may be "Bolt Bank Data Breach", which you already/);
+  assert.doesNotMatch(steps("Acme Lamp") ?? "", /already decided/);
   assert.doesNotMatch(note, /already decided/);
 });
 
@@ -327,6 +329,91 @@ test("an entry that fits an open case and a claimed one is not offered", async (
     claim(state, claimed, "needs-person");
     const both = { name: "Hyundai Cars Settlement", url: `${site}/` };
     assert.deepEqual(await companies([both], [], { state }), [], claimed);
+  }
+});
+
+const bare = { ...bolt, url: "https://www.bbincident.com/" };
+
+test("a settlement you decided on stays away at the same front page, whatever its name and date", async () => {
+  for (const decide of ["claim", "dismiss"] as const) {
+    const state = await decided(bare, decide);
+    const later = { ...bare, name: "BB Bancorp Settlement", deadline: "4/30/27" };
+    const { found, note } = await read([later], [], { state });
+    assert.deepEqual(
+      found.map(({ company }) => company),
+      ["Lamp"],
+    );
+    assert.match(note, /not listed: 1 \(BB Bancorp\)/);
+  }
+});
+
+test("a settlement you decided on stays away when its name changes first and its link and date later", async () => {
+  for (const decide of ["claim", "dismiss"] as const) {
+    const state = await decided(bolt, decide);
+    const renamed = { ...bolt, name: "Savings Leak Settlement" };
+    assert.deepEqual(await companies([renamed], [], { state }), []);
+    const moved = { ...renamed, url: "https://other.example.com/form", deadline: "4/30/27" };
+    assert.deepEqual(await companies([moved], [], { state }), []);
+  }
+});
+
+test("a second case stays on the list while the page that shows it can't be read", async () => {
+  const state = openState(":memory:");
+  const second = { ...bolt, deadline: "4/30/27", url: "https://second.example.com/" };
+  await read([bolt, second], [], { state });
+  state.dismiss(
+    state.findings().find(({ facts }) => facts.key === "claims.portal-example.com/bolt")?.id ?? "",
+  );
+  const { cases, pages } = onCaseList("Bolt Bank Data Breach Settlement", `${portal}/bolt`);
+  await read([], cases, { state, pages, unread: [claimListUrl] });
+  const left = state.findings().filter(({ status }) => status === "open");
+  assert.deepEqual(left.map(({ facts }) => facts.key).toSorted(), [
+    "lamp-class-action-settlement.com",
+    "second.example.com",
+  ]);
+});
+
+const caseUrl = `${caseListUrl}/tofu`;
+const onCaseList = (name: string, link: string, deadline = "March 30, 2027") => ({
+  cases: [{ name, url: caseUrl, deadline }],
+  pages: { [caseUrl]: { text: about, links: [{ text: "Official site", url: link }] } },
+});
+
+test("two lists that name one case after two companies show it once when both lead to its site", async () => {
+  const claims = [{ name: "Turtle Island Foods Settlement", url: "https://www.soyproteincase.com/" }];
+  const { cases, pages } = onCaseList("Tofurky Settlement", "https://soyproteincase.com/claim");
+  const { found } = await read(claims, cases, { pages });
+  const [one, ...others] = found.filter(({ company }) => company !== "Lamp");
+  assert.deepEqual(others, []);
+  assert.deepEqual(one?.facts.sources, ["www.classaction.org", "www.claimdepot.com"]);
+});
+
+test("a list that shows two cases on one site keeps them apart when another list shows one of them", async () => {
+  const { cases, pages } = onCaseList("Bolt Bank Data Breach Settlement", `${portal}/`);
+  const names = await companies([acme, bolt], cases, { pages });
+  assert.deepEqual(names.toSorted(), ["Acme Lamp", "Bolt Bank Data Breach"]);
+});
+
+test("two cases on one site with other dates stay two, and a later case there is a finding of its own", async () => {
+  const { cases, pages } = onCaseList("Cedar Settlement", `${portal}/cedar`, "April 30, 2027");
+  assert.deepEqual((await companies([acme], cases, { pages })).toSorted(), ["Acme Lamp", "Cedar"]);
+  const state = openState(":memory:");
+  await read([acme], [], { state });
+  await read([bolt], [], { state });
+  const open = state.findings().filter(({ status }) => status === "open");
+  assert.ok(open.some(({ facts }) => facts.key === "claims.portal-example.com/bolt"));
+});
+
+test("a case on the site of one you decided on stays away on another list, whatever its name and date", async () => {
+  const state = await decided(bolt);
+  for (const deadline of ["March 30, 2027", "April 30, 2027"]) {
+    const { cases, pages } = onCaseList("Savings Leak Settlement", `${portal}/file`, deadline);
+    const { found, note } = await read([bolt], cases, { state, pages });
+    assert.deepEqual(
+      found.map(({ company }) => company),
+      ["Lamp"],
+    );
+    assert.match(note, alike);
   }
 });
 

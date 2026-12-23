@@ -1,6 +1,6 @@
 import type { Static, TSchema } from "typebox";
 import type { Result } from "./state.ts";
-import type { DetailName, Finding, Found, Job, Kind, Known, Plan } from "./types.ts";
+import type { DetailName, Finding, Found, Job, Kind, Known, NewFacts, Plan } from "./types.ts";
 
 export type Report = {
   outcome: "done" | "needs-person" | "needs-site" | "failed";
@@ -12,7 +12,7 @@ export type Report = {
 
 export type Page = { text: string; links: { text: string; url: string }[] };
 
-export type Search = { found: Found[]; over?: string[]; note?: string };
+export type Search = { found: Found[]; over?: string[]; facts?: NewFacts[]; note?: string };
 
 export type Work = {
   job: Job;

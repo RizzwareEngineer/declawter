@@ -54,11 +54,23 @@ const titleFor = ({ payout, isFund, deadline }: Candidate) => {
 const statementsFor = ({ statement }: Rule) =>
   `${statement}. The name, email and postal address that I saved in DeClawter are mine`;
 
-const planFor = ({ name, proofNeeded, caseUrl, claim }: Candidate, statements: string): Plan => {
+const planFor = (
+  { name, proofNeeded, caseUrl, claim }: Candidate,
+  statements: string,
+  twin: Known | undefined,
+): Plan => {
+  const warning = twin
+    ? [
+        `This may be "${twin.company}", which you already decided on. Go on only when it is another settlement`,
+      ]
+    : [];
   if (!claim) {
     return {
       title: `Claim it yourself: ${name}`,
-      steps: ["DeClawter found no safe link to the claim form. It gives you the page about this settlement"],
+      steps: [
+        ...warning,
+        "DeClawter found no safe link to the claim form. It gives you the page about this settlement",
+      ],
       openings: [],
       details: [],
       start: caseUrl,
@@ -67,6 +79,7 @@ const planFor = ({ name, proofNeeded, caseUrl, claim }: Candidate, statements: s
   return {
     title: `File a claim: ${name}`,
     steps: [
+      ...warning,
       `Fill in the claim form on ${claim.host} with your name, email and postal address`,
       `State only this in the claim: ${statements}`,
       "Hand every question that this does not answer to you",
@@ -84,6 +97,9 @@ const planFor = ({ name, proofNeeded, caseUrl, claim }: Candidate, statements: s
   };
 };
 
+const listedIn = ({ traces }: Group) =>
+  traces.filter((trace, index, all) => all.findIndex((other) => isDeepStrictEqual(other, trace)) === index);
+
 const foundFrom = (candidate: Candidate, rule: Rule, key: string, group: Group): Found => ({
   key,
   company: candidate.name,
@@ -96,12 +112,10 @@ const foundFrom = (candidate: Candidate, rule: Rule, key: string, group: Group):
     reach: rule.reach,
     sources: listSites.filter((site) => group.members.some(({ source }) => source === site)),
     key,
-    listed: group.traces.filter(
-      (trace, index, all) => all.findIndex((other) => isDeepStrictEqual(other, trace)) === index,
-    ),
+    listed: listedIn(group),
     caseUrl: candidate.caseUrl,
   },
-  plan: planFor(candidate, statementsFor(rule)),
+  plan: planFor(candidate, statementsFor(rule), group.twin),
   seenAt: Date.now(),
 });
 
@@ -129,6 +143,9 @@ const readLists = async (work: Work, test?: TestPlaces) => {
   }
   const answers = await Promise.all(readings);
   work.signal.throwIfAborted();
+  for (const [index, { site }] of lists.entries()) {
+    if (answers[index] instanceof Error) texts.delete(site);
+  }
   const problems = answers.filter((answer) => answer instanceof Error);
   if (problems.length === lists.length) throw new Error(problems.map(messageOf).join(". "));
   return {
@@ -168,6 +185,8 @@ const checkCases = async (work: Work, groups: Group[], test?: TestPlaces): Promi
     .map((candidate) => checked[cases.indexOf(candidate)] ?? candidate);
 };
 
+const isRead = (known: Known, texts: Map<string, string>) =>
+  tracesOf(known).some(({ source }) => texts.has(source));
 const isStillListed = (known: Known, texts: Map<string, string>) =>
   tracesOf(known).some(({ source, title }) => texts.get(source)?.includes(title) ?? true);
 
@@ -195,7 +214,9 @@ const find = async (work: Work, test?: TestPlaces): Promise<Search> => {
   if (found.length === 0 && unchecked.length > 0) {
     throw new Error("DeClawter could not check any of the settlements that may fit you");
   }
-  const alike = groups.filter((group) => group.isAlike && isClaimable(group)).length;
+  const alike = groups
+    .filter((group) => group.isAlike && isClaimable(group))
+    .flatMap(({ members }) => members[0]?.name ?? []);
   const more = ready.length - found.length + waiting.length - unchecked.length;
   const kept = new Set([
     ...found.map(({ key }) => key),
@@ -203,19 +224,28 @@ const find = async (work: Work, test?: TestPlaces): Promise<Search> => {
   ]);
   const decided = groups.flatMap((group) => (group.known && isDecided(group.known) ? group.members : []));
   const isOver = (one: Known) =>
-    decided.some((candidate) => holdsAlike(tracesOf(one), candidate)) ||
+    (isRead(one, texts) && decided.some((candidate) => holdsAlike(tracesOf(one), candidate))) ||
     [...checked, ...closed, ...ended].some((candidate) => holdsSame(tracesOf(one), candidate)) ||
     !isStillListed(one, texts);
   const note = [
     ...notes,
     ...(unchecked.length > 0 ? [`Settlements that could not be checked: ${unchecked.length}`] : []),
     ...(refused > 0 ? [`Settlements without a clear date, link or question: ${refused}`] : []),
-    ...(alike > 0 ? [`Settlements that look like one you already decided on, not listed: ${alike}`] : []),
+    ...(alike.length > 0
+      ? [
+          `Settlements that look like one you already decided on, not listed: ${alike.length} (${alike.join(", ")})`,
+        ]
+      : []),
     ...(more > 0 ? [`Open settlements that are not on this list: ${more}`] : []),
   ].join(". ");
   return {
     found,
     over: known.filter((one) => !one.isTried && !kept.has(keyOf(one)) && isOver(one)).map(keyOf),
+    facts: groups.flatMap((group) =>
+      group.known && isDecided(group.known)
+        ? [{ key: keyOf(group.known), facts: { listed: listedIn(group) } }]
+        : [],
+    ),
     ...(note ? { note } : {}),
   };
 };

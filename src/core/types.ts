@@ -50,6 +50,7 @@ export type Finding = Omit<Found, "key"> & {
   cameBack: boolean;
 };
 
+export type NewFacts = Pick<Found, "key" | "facts">;
 export type Known = Finding & { isTried: boolean };
 
 export type JobStatus = "waiting" | "running" | "needs-person" | "done" | "failed";

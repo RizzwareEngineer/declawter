@@ -220,8 +220,8 @@ export const scan = async ({
     return JSON.stringify({ ...usual, ...coverage(data) });
   });
   work.judge = (question) => judge(question, work.signal);
-  const { found, over = [], note = "" } = (await search.find(work)) as Search;
-  state?.record("settlement", found, over);
+  const { found, over = [], facts, note = "" } = (await search.find(work)) as Search;
+  state?.record("settlement", found, over, facts);
   return {
     found,
     over,
