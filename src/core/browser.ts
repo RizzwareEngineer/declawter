@@ -74,7 +74,7 @@ const partsToCover = (fullName: string) => {
     });
 };
 
-const shortState = ({ name, value }: { name: DetailName; value: string }) =>
+const shortState = ({ name, value }: { name: string; value: string }) =>
   name === "state" && value.length === 2;
 
 export const cover = (page: string, details: Details) => {
