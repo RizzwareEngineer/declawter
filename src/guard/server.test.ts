@@ -72,7 +72,13 @@ const setUp = async (t: TestContext, details: object | null = person) => {
     const answer = () =>
       ready.length > 0
         ? Promise.resolve(ready.shift())
-        : new Promise<Answer | undefined>((settle) => waiting.push(settle));
+        : new Promise<Answer | undefined>((settle, fail) => {
+            const late = setTimeout(() => fail(new Error("The guard gave no answer in 5 seconds")), 5000);
+            waiting.push((given) => {
+              clearTimeout(late);
+              settle(given);
+            });
+          });
     return { stream, answer };
   };
   return { ask, open, openSession, lines, write };
@@ -219,12 +225,18 @@ test("a name in the query and a city in the body are judged together", async (t)
   const guard = await setUp(t, { ...person, city: "Springfield" });
   const sent = { allow: ["full name"], query: "q=Marisol+Tenley" };
   assert.deepEqual(labels(await sendBody(guard, sent, "city=Springfield")), ["city"]);
+  const inHeader = { allow: ["full name"], headers: [{ name: "x-note", value: "Marisol Tenley" }] };
+  assert.deepEqual(labels(await sendBody(guard, inHeader, "city=Springfield")), ["city"]);
 });
 
 test("a request that the guard can't read is denied", async (t) => {
   const guard = await setUp(t);
   for (const data of [Buffer.from([0xff, 0xfe]), Buffer.from("a\0b")])
     assert.equal(code(await sendBody(guard, {}, data)), "cannot_inspect");
+  let escaped = "a b";
+  for (let level = 0; level < 6; level += 1) escaped = encodeURIComponent(escaped);
+  assert.equal(code(await sendBody(guard, {}, escaped)), "cannot_inspect");
+  assert.equal(code(await sendHead(guard, { query: escaped })), "cannot_inspect");
   for (const sent of [
     { declared: 262145 },
     { declared: 5, modes: [] },
@@ -385,6 +397,7 @@ test("a request that differs in any part from the approved one is denied", async
     { query: "" },
     { query: `${link.query}&more=1` },
     { query: link.query.replace("t=1", "t=2") },
+    { query: link.query.replace("@", "%40") },
     { method: "PUT" },
   ];
   for (const change of heads) {
@@ -392,7 +405,13 @@ test("a request that differs in any part from the approved one is denied", async
     assert.equal(code(denied), "another_request", JSON.stringify(change));
   }
   assert.equal(code(await sendHead(guard, exact)), "another_request");
-  for (const body of ["", `${link.body}&phone=1`, "list-unsubscribe=one-click"]) {
+  for (const body of [
+    "",
+    `${link.body}&phone=1`,
+    `${link.body}\n`,
+    ` ${link.body}`,
+    "list-unsubscribe=one-click",
+  ]) {
     const denied = await sendBody(guard, { ...exact, declared: null }, body);
     assert.equal(code(denied), "another_request", body);
   }

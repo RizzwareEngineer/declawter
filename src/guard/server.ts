@@ -181,7 +181,7 @@ const evaluate = (stream: ServerDuplexStream<Event, object>, details: () => Know
 
   const readWholeBody = ({ data = new Uint8Array(), trailers = [] }: NonNullable<Event["whole_body"]>) => {
     const body = request && readBody(request.headers, data);
-    if (!request || (!known && !only) || body === undefined) return finish("cannot_inspect");
+    if (!request || body === undefined) return finish("cannot_inspect");
     if (only && body !== only.body) return finish("another_request");
     const headers = [...request.headers, ...trailers];
     const verdict = known ? judge(known, allow, { ...request, headers, body: only ? "" : body }) : "pass";

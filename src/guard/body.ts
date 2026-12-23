@@ -23,8 +23,7 @@ const isReadableMultipart = (type: string, text: string) => {
   const [, quoted, bare] = /;\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(type) ?? [];
   const boundary = quoted ?? bare;
   if (!boundary || text.split(/\r?\n/, 1)[0] !== `--${boundary}`) return false;
-  const parts = multipartParts(text);
-  return parts.length > 0 && parts.every(isReadablePart);
+  return multipartParts(text).every(isReadablePart);
 };
 
 export const readBody = (headers: Header[], bytes: Uint8Array): string | undefined => {
