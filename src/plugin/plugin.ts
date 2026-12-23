@@ -36,6 +36,8 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
     isToolAvailable: (_operation, { sessionKey }) => sessionKey?.startsWith(sessionPrefix) ?? false,
     setup: (api, events) => {
       const model = createModel(api);
+      const background = api.lifecycle.runInBackgroundContext;
+      if (!background) throw new Error(`${app.name} needs OpenClaw 2026.12.18 or newer`);
       const postal = createPostal(test);
       const features = [
         createInbox(test),
@@ -78,9 +80,9 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
         id: app.id,
         start: async ({ stateDir }) => {
           const started = start(join(stateDir, app.id));
-          const timer = setInterval(started.engine.startDueScans, hour);
+          const timer = background(() => setInterval(() => background(started.engine.startDueScans), hour));
           running = { ...started, timer };
-          await started.engine.start().catch((problem) => api.logger.error(String(problem)));
+          await background(started.engine.start).catch((problem) => api.logger.error(String(problem)));
         },
         stop: async () => {
           if (!running) return;
@@ -108,7 +110,7 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
               return [{ id, reason: problem instanceof Error ? problem.message : String(problem) }];
             }
           });
-          engine.tick();
+          background(engine.tick);
           changed();
           return { refused };
         },
@@ -117,11 +119,12 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
           const plan = features.find((feature) => feature.kind === kind)?.scan?.plan;
           if (!plan) throw new Error("This feature does not search");
           state.approveScan(kind, plan, hash, confirmed);
-          engine.startScan(kind);
+          background(() => engine.startScan(kind));
           return {};
         },
         search: ({ kind }) => {
-          now().engine.startScan(kind);
+          const { engine } = now();
+          background(() => engine.startScan(kind));
           return {};
         },
         dismiss: ({ id }) => {
