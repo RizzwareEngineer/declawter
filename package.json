@@ -13,7 +13,8 @@
     "types": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\" \"checks/**/*.test.ts\"",
     "live": "node --test \"src/**/*.live.ts\"",
-    "build": "node build.ts && openclaw plugins build"
+    "build": "node build.ts && openclaw plugins build",
+    "setup": "node src/setup/main.ts"
   },
   "files": [
     "dist",

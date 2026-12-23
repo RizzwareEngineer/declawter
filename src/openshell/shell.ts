@@ -1,13 +1,21 @@
 import { spawn } from "node:child_process";
 
 export type Answer = { code: number; stdout: string; stderr: string };
-export type Shell = (argv: string[], options?: { input?: string; timeoutMs?: number }) => Promise<Answer>;
+export type Shell = (
+  argv: string[],
+  options?: { input?: string; timeoutMs?: number; env?: Record<string, string> },
+) => Promise<Answer>;
 
 const largestAnswer = 32 * 1024 * 1024;
 
-export const shell: Shell = ([program = "", ...args], { input = "", timeoutMs = 60_000 } = {}) =>
+export const shell: Shell = ([program = "", ...args], { input = "", timeoutMs = 60_000, env } = {}) =>
   new Promise((settle, fail) => {
-    const child = spawn(program, args, { stdio: "pipe", timeout: timeoutMs, killSignal: "SIGKILL" });
+    const child = spawn(program, args, {
+      stdio: "pipe",
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+      env: { ...process.env, ...env },
+    });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;

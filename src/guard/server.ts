@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import {
   Server,
   ServerCredentials,
@@ -7,6 +6,7 @@ import {
   type sendUnaryData,
   status,
 } from "@grpc/grpc-js";
+import about from "../../package.json" with { type: "json" };
 import type { DetailName } from "../core/types.ts";
 import { canonicalPath, guardName } from "../openshell/policy.ts";
 import { isEncoded, largestBody, readBody } from "./body.ts";
@@ -41,13 +41,10 @@ type Verdict = "pass" | "cannot_inspect" | "another_request" | DetailName[];
 const largestMessage = 4_718_592;
 const wholeBody = "HTTP_BODY_MODE_WHOLE_BODY";
 const usualMethods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
-  version: string;
-};
 
 const manifest = {
   name: guardName,
-  service_version: version,
+  service_version: about.version,
   bindings: [
     {
       operation: "SUPERVISOR_MIDDLEWARE_OPERATION_HTTP_REQUEST",
@@ -58,7 +55,7 @@ const manifest = {
   extension: {
     protocol_version: { major: 1, minor: 0 },
     implementation_name: "declawter/guard",
-    implementation_version: version,
+    implementation_version: about.version,
     supported_capabilities: [
       "openshell.supervisor-middleware.contract",
       "openshell.supervisor-middleware.http-hooks",
