@@ -342,6 +342,13 @@ export const openState = (file: string, now: () => number = Date.now) => {
       );
       return row && toJob(row);
     },
+    lastDone: (kind: Kind, key: string) => {
+      const row = one(
+        "select * from job where finding_id = ? and status = 'done' order by ended_at desc, rowid desc limit 1",
+        findingId(kind, key),
+      );
+      return row && toJob(row);
+    },
     claim,
     job,
     jobs: (most = 200) =>

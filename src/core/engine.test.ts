@@ -1,0 +1,366 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Type } from "typebox";
+import { testMachine } from "../testing/machine.ts";
+import { type AskAgent, createEngine, type EngineParts } from "./engine.ts";
+import type { Feature, Report } from "./feature.ts";
+import { planHash } from "./plan.ts";
+import { openState } from "./state.ts";
+import type { Details, Plan } from "./types.ts";
+
+const search: Plan = {
+  title: "Look for shops",
+  steps: [],
+  openings: [{ type: "read-site", site: "list.example.com" }],
+  details: [],
+};
+const leave: Plan = {
+  title: "Leave the shop",
+  steps: ["Unsubscribe on www.example.com"],
+  openings: [{ type: "use-site", site: "www.example.com" }],
+  details: ["email"],
+};
+const details: Details = { email: ["marisol@example.com"], phone: ["5550104477"] };
+const shops: Feature = {
+  kind: "inbox",
+  title: "Shops",
+  scan: {
+    plan: search,
+    find: async () => [
+      { key: "shop", company: "Shop", title: "3 emails", facts: {}, plan: leave, seenAt: 1 },
+    ],
+  },
+  remove: (work) => work.browse({ goal: "Unsubscribe", start: "https://www.example.com/leave" }),
+};
+
+type Setup = {
+  machine?: Parameters<typeof testMachine>[0];
+  feature?: Partial<Feature>;
+  agent?: (engine: ReturnType<typeof createEngine>, sessionKey: string, message: string) => Promise<void>;
+} & Partial<EngineParts>;
+
+const setUp = ({ machine: behaviour, feature, agent, ...parts }: Setup = {}) => {
+  const machine = testMachine(behaviour);
+  const state = parts.state ?? openState(":memory:", parts.now);
+  const pictures: string[] = [];
+  const askAgent: AskAgent = async ({ sessionKey, message }) => {
+    await agent?.(engine, sessionKey, message);
+  };
+  const engine = createEngine({
+    state,
+    gate: machine.gate,
+    run: machine.run,
+    features: [{ ...shops, ...feature }],
+    judge: async () => assert.fail("nothing to judge"),
+    askAgent,
+    details: () => details,
+    image: "image:1",
+    closedPolicy: "/closed.json",
+    keepProof: async (jobId) => {
+      pictures.push(jobId);
+    },
+    ...parts,
+  });
+  const approve = () => {
+    state.record("inbox", [
+      { key: "shop", company: "Shop", title: "3 emails", facts: {}, plan: leave, seenAt: 1 },
+    ]);
+    const [finding] = state.findings();
+    assert.ok(finding);
+    const job = state.approve(finding.id, planHash(leave));
+    engine.tick();
+    return job.id;
+  };
+  return { engine, state, machine, pictures, approve };
+};
+
+const reports =
+  (report: Report): Setup["agent"] =>
+  async (engine, sessionKey) =>
+    engine.takeReport(sessionKey, report);
+
+test("an approved search runs in its own sandbox, which opens for it alone and is gone afterwards", async () => {
+  const { engine, state, machine } = setUp({ machine: { blocked: ["ads.example.org"] } });
+  assert.throws(() => engine.startScan("inbox"), /not approved/);
+  state.approveScan("inbox", search, planHash(search));
+  const { id } = engine.startScan("inbox");
+  await engine.idle();
+  assert.equal(state.job(id).status, "done");
+  assert.equal(state.job(id).summary, "Found 1");
+  assert.deepEqual(state.job(id).proof, {
+    policyHash: "hash",
+    policyVersion: 2,
+    prover: "within_boundary",
+    closed: true,
+    quietDays: 0,
+  });
+  assert.equal(state.findings()[0]?.company, "Shop");
+  assert.equal(machine.made.length, 1);
+  assert.deepEqual(machine.opened, [
+    { sandbox: machine.made[0], access: { openings: search.openings, details: [] } },
+  ]);
+  assert.deepEqual(machine.closed, machine.made);
+  assert.equal(machine.sandboxes.size, 0);
+  assert.deepEqual(
+    state.activity().map(({ jobId, verdict, target }) => [jobId, verdict, target]),
+    [[id, "blocked", "ads.example.org"]],
+  );
+});
+
+test("the agent types approved details without seeing them, and the job keeps a picture", async () => {
+  const pages: string[] = [];
+  const setup = setUp({
+    machine: { exec: ({ argv }) => (argv.includes("snapshot") ? "Thanks MARISOL@example.com" : "") },
+    agent: async (engine, sessionKey, message) => {
+      assert.match(message, /\{\{email\}\}/);
+      assert.doesNotMatch(message, /marisol/);
+      const use = (text: string) =>
+        engine.useBrowser(sessionKey, { command: "fill", target: "e5", text: `{{${text}}}` });
+      pages.push(await use("email"));
+      await assert.rejects(use("phone"), /did not approve sharing their phone/);
+      await assert.rejects(use("password"), /no approved login/);
+      engine.takeReport(sessionKey, { outcome: "done", summary: "You are out" });
+      await assert.rejects(use("email"), /No job is running/);
+    },
+  });
+  const id = setup.approve();
+  await setup.engine.idle();
+  assert.equal(setup.state.job(id).status, "done");
+  assert.deepEqual(pages, ["Thanks {{email}}"]);
+  const typed = setup.machine.execs
+    .filter(({ argv }) => argv.includes("fill"))
+    .map(({ argv }) => argv.at(-1));
+  assert.deepEqual(typed, ["marisol@example.com"]);
+  assert.deepEqual(setup.pictures, [id]);
+  await assert.rejects(
+    setup.engine.useBrowser(`agent:web:job-${id}`, { command: "snapshot" }),
+    /No job is running/,
+  );
+});
+
+test("one browser command runs at a time", async () => {
+  const { engine, state, approve } = setUp({
+    agent: async (running, sessionKey) => {
+      const first = running.useBrowser(sessionKey, { command: "snapshot" });
+      await assert.rejects(running.useBrowser(sessionKey, { command: "snapshot" }), /Wait for the last/);
+      await first;
+      running.takeReport(sessionKey, { outcome: "done", summary: "ok" });
+    },
+  });
+  const id = approve();
+  await engine.idle();
+  assert.equal(state.job(id).status, "done");
+});
+
+test("a site that the sandbox blocked is added to the next plan, and any other site is not", async () => {
+  const report: Report = { outcome: "needs-site", summary: "It goes on elsewhere", site: "sso.example.net" };
+  const seen = setUp({ machine: { blocked: ["sso.example.net"] }, agent: reports(report) });
+  const first = seen.approve();
+  await seen.engine.idle();
+  assert.equal(seen.state.job(first).status, "failed");
+  assert.match(seen.state.job(first).summary, /Approve it again to open that site/);
+  assert.deepEqual(seen.state.findings()[0]?.plan.openings, [
+    ...leave.openings,
+    { type: "use-site", site: "sso.example.net" },
+  ]);
+  const unseen = setUp({ machine: { blocked: ["other.example.net"] }, agent: reports(report) });
+  const second = unseen.approve();
+  await unseen.engine.idle();
+  assert.equal(unseen.state.job(second).status, "failed");
+  assert.deepEqual(unseen.state.findings()[0]?.plan, leave);
+});
+
+test("a step for the person waits until they did it", async () => {
+  const { engine, state, approve } = setUp({
+    agent: reports({
+      outcome: "needs-person",
+      summary: "The site wants a code",
+      reason: "Type the code from your phone",
+      link: "https://www.example.com/code",
+    }),
+  });
+  const id = approve();
+  await engine.idle();
+  assert.equal(state.job(id).status, "needs-person");
+  const [step] = state.steps();
+  assert.ok(step);
+  assert.deepEqual(
+    [step.reason, step.link],
+    ["Type the code from your phone", "https://www.example.com/code"],
+  );
+});
+
+test("a job without a result has failed", async () => {
+  const { engine, state, approve } = setUp({ agent: async () => undefined });
+  const id = approve();
+  await engine.idle();
+  assert.equal(state.job(id).status, "failed");
+  assert.equal(state.findings()[0]?.status, "open");
+});
+
+test("nothing runs when the gate refuses, and the sandbox is removed", async () => {
+  const { engine, state, machine, approve } = setUp({
+    machine: {
+      opens: () => {
+        throw new Error("The prover did not confirm the policy");
+      },
+    },
+  });
+  const id = approve();
+  await engine.idle();
+  assert.deepEqual(
+    [state.job(id).status, state.job(id).summary],
+    ["failed", "The prover did not confirm the policy"],
+  );
+  assert.deepEqual(machine.execs, []);
+  assert.equal(machine.sandboxes.size, 0);
+});
+
+test("a sandbox that can't be closed or removed is named in the result", async () => {
+  const { engine, state, machine, approve } = setUp({
+    machine: {
+      fails: (command) => command === "openshell sandbox delete",
+      closes: () => {
+        throw new Error("no answer");
+      },
+    },
+    agent: reports({ outcome: "done", summary: "You are out" }),
+  });
+  const id = approve();
+  await engine.idle();
+  assert.equal(state.job(id).summary, `You are out. Its sandbox ${machine.made[0]} could not be closed`);
+  assert.equal(state.job(id).proof.closed, false);
+});
+
+const never = () => new Promise<never>(() => undefined);
+
+test("a job that takes too long is stopped and its sandbox is removed", async () => {
+  const { engine, state, machine, approve } = setUp({ longestJob: 40, feature: { remove: never } });
+  const id = approve();
+  const awake = setTimeout(() => undefined, 5000);
+  await engine.idle();
+  clearTimeout(awake);
+  assert.deepEqual(
+    [state.job(id).status, state.job(id).summary],
+    ["failed", "It took too long and was stopped"],
+  );
+  assert.equal(machine.sandboxes.size, 0);
+});
+
+test("stopping ends the running jobs and starts none of the waiting ones", async () => {
+  const { engine, state, machine, approve } = setUp({ mostAtOnce: 1, feature: { remove: never } });
+  const id = approve();
+  state.approveScan("inbox", search, planHash(search));
+  const { id: waiting } = engine.startScan("inbox");
+  await engine.stop();
+  assert.equal(state.job(id).summary, "DeClawter stopped before this was finished");
+  assert.equal(state.job(waiting).status, "waiting");
+  assert.equal(machine.sandboxes.size, 0);
+});
+
+test("a start removes the sandboxes that a crash left, and no others", async () => {
+  const { engine, state, machine } = setUp({
+    machine: { sandboxes: ["dcjob-0123456789ab", "someone-else"] },
+  });
+  state.approveScan("inbox", search, planHash(search));
+  state.startScan("inbox", search);
+  const crashed = state.claim(3);
+  assert.ok(crashed);
+  await engine.start();
+  await engine.idle();
+  assert.equal(state.job(crashed.id).status, "failed");
+  assert.deepEqual([...machine.sandboxes], ["someone-else"]);
+});
+
+test("an approved search runs once a day, and an unapproved one never", async () => {
+  let time = 1_000_000;
+  const { engine, state } = setUp({ now: () => time });
+  engine.startDueScans();
+  await engine.idle();
+  assert.equal(state.jobs().length, 0);
+  state.approveScan("inbox", search, planHash(search));
+  for (const later of [0, 86_399_999, 1]) {
+    time += later;
+    engine.startDueScans();
+    await engine.idle();
+  }
+  assert.equal(state.jobs().length, 2);
+});
+
+test("a job that opens nothing needs no sandbox", async () => {
+  const plan = { ...search, openings: [] };
+  const { engine, state, machine } = setUp({
+    feature: { scan: { plan, find: async () => [] } },
+    details: () => ({}),
+  });
+  state.approveScan("inbox", plan, planHash(plan));
+  const { id } = engine.startScan("inbox");
+  await engine.idle();
+  assert.equal(state.job(id).status, "done");
+  assert.deepEqual(machine.made, []);
+});
+
+test("no site opens while DeClawter does not know which details to protect", async () => {
+  const { engine, state, machine, approve } = setUp({ details: () => ({}) });
+  const id = approve();
+  await engine.idle();
+  assert.match(state.job(id).summary, /Fill in your details first/);
+  assert.deepEqual(machine.opened, []);
+});
+
+test("the person's details stay out of the activity, the results and the model", async () => {
+  const asked: unknown[] = [];
+  const { engine, state, approve } = setUp({
+    machine: { blocked: ["marisol@example.com"] },
+    judge: async ({ data }) => {
+      asked.push(data);
+      return {} as never;
+    },
+    feature: {
+      remove: async (work) => {
+        await work.judge({
+          instructions: "",
+          data: [{ a: "To marisol@example.com" }, 4],
+          schema: Type.Object({}),
+        });
+        return { status: "done", summary: `${work.detail("email")} is out` };
+      },
+    },
+  });
+  const id = approve();
+  await engine.idle();
+  assert.deepEqual(asked, [[{ a: "To {{email}}" }, 4]]);
+  assert.equal(state.job(id).summary, "{{email}} is out");
+  assert.deepEqual(
+    state.activity().map(({ target }) => target),
+    ["{{email}}"],
+  );
+});
+
+test("a page comes back as its text and its links", async () => {
+  const page = { text: "Offers", links: [{ text: "Leave", url: "https://list.example.com/leave" }] };
+  const { engine, state, machine } = setUp({
+    machine: {
+      exec: ({ argv }) => (argv.includes("eval") ? JSON.stringify(JSON.stringify(page)) : ""),
+    },
+    feature: {
+      scan: {
+        plan: search,
+        find: async (work) => {
+          const { text, links } = await work.read("https://list.example.com/");
+          return [{ key: "a", company: text, title: links[0]?.url ?? "", facts: {}, plan: leave, seenAt: 1 }];
+        },
+      },
+    },
+  });
+  state.approveScan("inbox", search, planHash(search));
+  engine.startScan("inbox");
+  await engine.idle();
+  assert.deepEqual(
+    state.findings().map(({ company, title }) => [company, title]),
+    [["Offers", "https://list.example.com/leave"]],
+  );
+  assert.ok(
+    machine.execs.some(({ argv }) => argv.includes("goto") && argv.at(-1) === "https://list.example.com/"),
+  );
+});

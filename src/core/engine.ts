@@ -1,8 +1,19 @@
+import { Type } from "typebox";
+import { Parse } from "typebox/value";
 import type { Gate } from "../openshell/gate.ts";
 import { readLog } from "../openshell/logs.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 import { type Shell, succeed } from "../openshell/shell.ts";
-import { argumentsFor, browserCommand, type Command, cover, shorten } from "./browser.ts";
+import {
+  approvedDetail,
+  argumentsFor,
+  browserCommand,
+  type Command,
+  cover,
+  coverAll,
+  readPage,
+  shorten,
+} from "./browser.ts";
 import type { Feature, Report, Work } from "./feature.ts";
 import type { createJudge } from "./judge.ts";
 import type { Result, State } from "./state.ts";
@@ -34,6 +45,11 @@ export type EngineParts = {
 };
 
 type Visit = { sandbox: string; plan: Plan; report?: Report; busy: boolean };
+
+const PageRead = Type.Object({
+  text: Type.String(),
+  links: Type.Array(Type.Object({ text: Type.String(), url: Type.String() })),
+});
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -142,6 +158,8 @@ export const createEngine = (parts: EngineParts) => {
     return {
       job,
       signal,
+      detail: (name) => approvedDetail(name, job.plan, parts.details()),
+      lastDone: (key) => state.lastDone(job.kind, key),
       run: (argv, options) => {
         signal.throwIfAborted();
         return inside(sandbox, argv, { ...options, env: mailPlace });
@@ -150,11 +168,14 @@ export const createEngine = (parts: EngineParts) => {
         signal.throwIfAborted();
         await startBrowser();
         await inside(sandbox, browserCommand(argumentsFor({ command: "goto", target: url }, job.plan, {})));
-        return inside(sandbox, browserCommand(["--raw", "eval", "() => document.body.innerText"]));
+        const answer = JSON.parse(
+          await inside(sandbox, browserCommand(["--raw", "eval", readPage])),
+        ) as unknown;
+        return Parse(PageRead, typeof answer === "string" ? JSON.parse(answer) : answer);
       },
       judge: (question) => {
         signal.throwIfAborted();
-        return parts.judge(question, signal);
+        return parts.judge({ ...question, data: coverAll(question.data, parts.details()) }, signal);
       },
       browse: async ({ goal, start }) => {
         signal.throwIfAborted();
@@ -193,74 +214,72 @@ export const createEngine = (parts: EngineParts) => {
     return { status: "done", summary: found.length === 1 ? "Found 1" : `Found ${found.length}` };
   };
 
-  const limited = <T>(work: Promise<T>, signal: AbortSignal) =>
-    Promise.race([
-      work,
-      new Promise<never>((_settle, fail) => {
-        signal.addEventListener("abort", () => fail(signal.reason), { once: true });
-      }),
+  const limited = <T>(work: () => Promise<T>, signal: AbortSignal) =>
+    new Promise<T>((settle, fail) => {
+      signal.throwIfAborted();
+      signal.addEventListener("abort", () => fail(signal.reason), { once: true });
+      work().then(settle, fail);
+    });
+
+  const doWork = (job: Job, sandbox: string, signal: AbortSignal) => {
+    const work = workFor(job, sandbox, signal);
+    const subject = job.findingId ? state.finding(job.findingId) : undefined;
+    return limited(() => (subject ? featureFor(job.kind).remove(work, subject) : scan(job, work)), signal);
+  };
+
+  const openSandbox = async ({ plan }: Job, sandbox: string, signal: AbortSignal) => {
+    const visits = plan.openings.some(({ type }) => type === "read-site" || type === "use-site");
+    if (visits && Object.keys(parts.details()).length === 0) {
+      throw new Error("Fill in your details first, so that DeClawter can keep them from leaving unapproved");
+    }
+    await succeed(run, [
+      ...["openshell", "sandbox", "create", "--name", sandbox, "--from", parts.image],
+      ...["--policy", parts.closedPolicy, "--detach", "--", "sleep", "infinity"],
     ]);
+    signal.throwIfAborted();
+    const { openings, details, login } = plan;
+    return gate.open(sandbox, { openings, details, ...(login ? { login } : {}) });
+  };
+
+  const keepActivity = async (job: Job, sandbox: string) => {
+    const details = parts.details();
+    const entries = await readLog(run, sandbox);
+    state.addActivity(
+      job.id,
+      entries.map((entry) => ({ ...entry, target: cover(entry.target, details) })),
+    );
+  };
+
+  const succeeded = (work: Promise<unknown>) =>
+    work.then(
+      () => true,
+      () => false,
+    );
 
   const perform = async (job: Job, stop: AbortController) => {
     const sandbox = sandboxFor(job);
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(longestJob)]);
+    const needsSandbox = job.plan.openings.length > 0;
     let result: Result = { status: "failed", summary: "It did not start" };
     let proof: Record<string, unknown> = {};
-    let made = false;
     try {
-      made = true;
-      await succeed(run, [
-        "openshell",
-        "sandbox",
-        "create",
-        "--name",
-        sandbox,
-        "--from",
-        parts.image,
-        "--policy",
-        parts.closedPolicy,
-        "--detach",
-        "--",
-        "sleep",
-        "infinity",
-      ]);
-      const details = job.plan.details;
-      proof = {
-        ...(await gate.open(sandbox, {
-          openings: job.plan.openings,
-          details,
-          ...(job.plan.login ? { login: job.plan.login } : {}),
-        })),
-      };
-      const work = workFor(job, sandbox, signal);
-      const task = job.findingId
-        ? featureFor(job.kind).remove(work, state.finding(job.findingId))
-        : scan(job, work);
-      result = await limited(task, signal);
+      if (needsSandbox) proof = { ...(await openSandbox(job, sandbox, signal)) };
+      result = await doWork(job, sandbox, signal);
     } catch (problem) {
       const late = signal.aborted && !stop.signal.aborted;
       result = { status: "failed", summary: late ? "It took too long and was stopped" : messageOf(problem) };
     }
-    if (made) {
-      try {
-        state.addActivity(job.id, await readLog(run, sandbox));
-      } catch (problem) {
-        parts.onProblem?.(problem);
-      }
-      const closed = await gate.close(sandbox).then(
-        () => true,
-        () => false,
-      );
-      const removed = await remove(sandbox).then(
-        () => true,
-        () => false,
-      );
+    if (needsSandbox) {
+      await keepActivity(job, sandbox).catch((problem) => parts.onProblem?.(problem));
+      const closed = await succeeded(gate.close(sandbox));
+      const removed = await succeeded(remove(sandbox));
       if (!closed && !removed) {
         result = { ...result, summary: `${result.summary}. Its sandbox ${sandbox} could not be closed` };
       }
       proof = { ...proof, closed: closed || removed };
     }
-    state.finish(job.id, { ...result, proof: { ...proof, ...result.proof } });
+    const summary = cover(result.summary, parts.details());
+    state.finish(job.id, { ...result, summary, proof: { ...proof, ...result.proof } });
   };
 
   const tick = () => {

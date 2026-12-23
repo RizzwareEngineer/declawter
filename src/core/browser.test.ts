@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { argumentsFor, type Command, cover, fillIn, shorten } from "./browser.ts";
+import type { Details, Plan } from "./types.ts";
+
+const plan: Plan = { title: "", steps: [], openings: [], details: ["email", "full name", "city"] };
+const details: Details = { email: ["m@example.com"], "full name": ["Marisol Tenley", "Marisol Q Tenley"] };
+
+test("approved words are filled in, and every other word is refused", () => {
+  assert.equal(fillIn("{{ Full Name }} <{{email}}>", plan, details), "Marisol Tenley <m@example.com>");
+  assert.throws(() => fillIn("{{phone}}", plan, details), /did not approve sharing their phone/);
+  assert.throws(() => fillIn("{{city}}", plan, details), /has not filled in their city/);
+  assert.throws(() => fillIn("{{social security}}", plan, details), /no personal detail/);
+  assert.throws(() => fillIn("{{password}}", plan, details), /no approved login/);
+});
+
+test("a login is typed as a name that only OpenShell can turn into the password", () => {
+  const withLogin = { ...plan, login: { name: "shop-login", site: "www.example.com" } };
+  assert.equal(fillIn("{{password}}", withLogin, {}), "openshell:resolve:env:DECLAWTER_PASSWORD");
+  assert.equal(fillIn("{{username}}", withLogin, {}), "openshell:resolve:env:DECLAWTER_USERNAME");
+});
+
+test("page text shows the names of the details and not their values", () => {
+  assert.equal(
+    cover("MARISOL Q TENLEY, Marisol Tenley, m@example.com, sam@example.com, Marisol Tenleys", details),
+    "{{full name}}, {{full name}}, {{email}}, sam@example.com, Marisol Tenleys",
+  );
+});
+
+test("a command can't carry an option or leave the web", () => {
+  const refused: [Command, RegExp][] = [
+    [{ command: "click", target: "--config=/tmp/x" }, /start with a dash/],
+    [{ command: "fill", target: "e1", text: "-x" }, /start with a dash/],
+    [{ command: "goto", target: "file:///etc/passwd" }, /Only web addresses/],
+    [{ command: "goto", target: "javascript:alert(1)" }, /Only web addresses/],
+    [{ command: "click" }, /needs a target/],
+    [{ command: "eval" as Command["command"], target: "1" }, /no command eval/],
+  ];
+  for (const [command, reason] of refused) assert.throws(() => argumentsFor(command, plan, details), reason);
+  assert.deepEqual(argumentsFor({ command: "press", target: "ignored", text: "Enter" }, plan, details), [
+    "press",
+    "Enter",
+  ]);
+});
+
+test("a long page is cut and says so", () => {
+  assert.equal(shorten("a".repeat(24_000)).length, 24_000);
+  assert.match(shorten("a".repeat(24_001)), /The page goes on/);
+});

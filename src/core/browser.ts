@@ -1,4 +1,4 @@
-import { type Details, detailNames, type Plan } from "./types.ts";
+import { type DetailName, type Details, detailNames, type Plan } from "./types.ts";
 
 export const commands = [
   "goto",
@@ -25,6 +25,13 @@ const takesTarget = new Set(["goto", "click", "fill", "select", "check", "unchec
 const takesText = new Set(["find", "fill", "select", "press"]);
 const loginWords = { username: "DECLAWTER_USERNAME", password: "DECLAWTER_PASSWORD" } as const;
 
+export const approvedDetail = (name: DetailName, plan: Plan, details: Details) => {
+  if (!plan.details.includes(name)) throw new Error(`The person did not approve sharing their ${name}`);
+  const value = details[name]?.[0];
+  if (!value) throw new Error(`The person has not filled in their ${name}`);
+  return value;
+};
+
 export const fillIn = (text: string, plan: Plan, details: Details) =>
   text.replace(/\{\{([^{}]*)\}\}/g, (_all, inner: string) => {
     const name = inner.trim().toLowerCase();
@@ -34,10 +41,7 @@ export const fillIn = (text: string, plan: Plan, details: Details) =>
     }
     const detail = detailNames.find((known) => known === name);
     if (!detail) throw new Error(`There is no personal detail called ${name}`);
-    if (!plan.details.includes(detail)) throw new Error(`The person did not approve sharing their ${detail}`);
-    const value = details[detail]?.[0];
-    if (!value) throw new Error(`The person has not filled in their ${detail}`);
-    return value;
+    return approvedDetail(detail, plan, details);
   });
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -54,6 +58,13 @@ export const cover = (page: string, details: Details) =>
         ),
       page,
     );
+
+export const coverAll = (value: unknown, details: Details): unknown => {
+  if (typeof value === "string") return cover(value, details);
+  if (Array.isArray(value)) return value.map((item) => coverAll(item, details));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, coverAll(item, details)]));
+};
 
 const plain = (value: string | undefined, what: string) => {
   if (!value) throw new Error(`This command needs a ${what}`);
@@ -74,6 +85,11 @@ export const argumentsFor = ({ command, target, text }: Command, plan: Plan, det
 
 const inBrowser = 'cd /sandbox && exec playwright-cli "$@"';
 export const browserCommand = (args: string[]) => ["bash", "-c", inBrowser, "browser", ...args];
+
+export const readPage = `() => JSON.stringify({
+  text: document.body.innerText,
+  links: [...document.links].map((link) => ({ text: link.innerText.trim().slice(0, 200), url: link.href })),
+})`;
 
 export const shorten = (page: string) =>
   page.length <= longestPage

@@ -1,0 +1,78 @@
+import type { Access } from "../openshell/policy.ts";
+import type { Shell } from "../openshell/shell.ts";
+
+type Exec = { sandbox: string; argv: string[]; env: string[]; input: string };
+type Behaviour = {
+  sandboxes?: string[];
+  exec?: (call: Exec) => string | Promise<string>;
+  blocked?: string[];
+  fails?: (command: string) => boolean;
+  opens?: (sandbox: string, access: Access) => void;
+  closes?: () => void;
+};
+
+const logLine = (host: string, action: string) => {
+  const time = Date.parse("2026-12-23T11:26:06.000Z");
+  const event = { class_uid: 4001, action, time, dst_endpoint: { domain: host, port: 443 } };
+  return `${new Date(time).toISOString()} OCSF-JSON ${JSON.stringify(event)}`;
+};
+
+export const testMachine = (behaviour: Behaviour = {}) => {
+  const sandboxes = new Set(behaviour.sandboxes);
+  const made: string[] = [];
+  const opened: { sandbox: string; access: Access }[] = [];
+  const closed: string[] = [];
+  const execs: Exec[] = [];
+  const run: Shell = async (argv, options) => {
+    await new Promise(setImmediate);
+    const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+    const command = argv.slice(0, argv[0] === "docker" ? 2 : 3).join(" ");
+    if (behaviour.fails?.(command)) return { code: 1, stdout: "", stderr: "no answer" };
+    switch (command) {
+      case "openshell sandbox create": {
+        const name = argv[argv.indexOf("--name") + 1] ?? "";
+        sandboxes.add(name);
+        made.push(name);
+        return ok();
+      }
+      case "openshell sandbox list":
+        return ok([...sandboxes].join("\n"));
+      case "openshell sandbox delete":
+        sandboxes.delete(argv[3] ?? "");
+        return ok();
+      case "openshell sandbox exec": {
+        const split = argv.indexOf("--");
+        const call = {
+          sandbox: argv[4] ?? "",
+          argv: argv.slice(split + 1),
+          env: argv.slice(0, split).filter((_word, index, words) => words[index - 1] === "--env"),
+          input: options?.input ?? "",
+        };
+        execs.push(call);
+        return ok((await behaviour.exec?.(call)) ?? "");
+      }
+      case "docker ps":
+        return ok("container\n");
+      case "docker logs":
+        return ok(
+          [
+            logLine("ready.example", "Allowed"),
+            ...(behaviour.blocked ?? []).map((host) => logLine(host, "Denied")),
+          ].join("\n"),
+        );
+    }
+    throw new Error(`The test machine does not know ${argv.join(" ")}`);
+  };
+  const gate = {
+    open: async (sandbox: string, access: Access) => {
+      behaviour.opens?.(sandbox, access);
+      opened.push({ sandbox, access });
+      return { policyHash: "hash", policyVersion: 2, prover: "within_boundary" as const };
+    },
+    close: async (sandbox: string) => {
+      behaviour.closes?.();
+      closed.push(sandbox);
+    },
+  };
+  return { run, gate, sandboxes, made, opened, closed, execs };
+};
