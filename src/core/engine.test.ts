@@ -233,8 +233,8 @@ test("nothing runs when the gate refuses, and the sandbox is removed", async () 
   assert.equal(machine.sandboxes.size, 0);
 });
 
-test("a sandbox that can't be closed or removed is named in the result", async () => {
-  const { engine, state, machine, approve } = setUp({
+test("the result says when an approval could not be closed", async () => {
+  const { engine, state, approve } = setUp({
     machine: {
       fails: (command) => command === "openshell sandbox delete",
       closes: () => {
@@ -245,7 +245,10 @@ test("a sandbox that can't be closed or removed is named in the result", async (
   });
   const id = approve();
   await engine.idle();
-  assert.equal(state.job(id).summary, `You are out. Its sandbox ${machine.made[0]} could not be closed`);
+  assert.equal(
+    state.job(id).summary,
+    "You are out. Its approval could not be closed. Restart OpenClaw to close it",
+  );
   assert.equal(state.job(id).proof.closed, false);
 });
 
@@ -742,6 +745,36 @@ test("a start page that does not open ends the job, and no agent runs", async ()
   });
   const { status, summary } = await finished(setup);
   assert.deepEqual([status, summary], ["failed", "www.example.com did not open"]);
+});
+
+test("a start page that leads to a closed site ends in an offer to open that site", async () => {
+  const failed = { code: 1, stdout: "", stderr: "### Error" };
+  const setup = setUp({
+    machine: {
+      blocked: ["www.example.com", "account.example.com", "ads.example.org", "login.example.com"],
+      exec: ({ argv }) => (argv.includes("goto") ? failed : ""),
+    },
+    agent: async () => assert.fail("must not run"),
+  });
+  assert.equal(
+    (await finished(setup)).summary,
+    "It also needs login.example.com, account.example.com. Approve it again to open those sites",
+  );
+  assert.deepEqual(setup.state.findings()[0]?.plan, {
+    ...leave,
+    steps: [...leave.steps, "Also open login.example.com, account.example.com"],
+    openings: [
+      ...leave.openings,
+      { type: "use-site", site: "login.example.com" },
+      { type: "use-site", site: "account.example.com" },
+    ],
+  });
+  const unread = setUp({
+    machine: { fails: (command) => command === "docker logs", exec: () => failed },
+    agent: async () => assert.fail("must not run"),
+  });
+  assert.deepEqual((await finished(unread)).status, "failed");
+  assert.deepEqual(unread.state.findings()[0]?.plan, leave);
 });
 
 test("a stop while the start page opens starts no agent", async () => {

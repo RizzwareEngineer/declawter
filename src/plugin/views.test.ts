@@ -183,6 +183,17 @@ test("a job says when part of its record is missing", () => {
   assert.equal(views().jobs()[0]?.partRecord, true);
 });
 
+test("a covered detail is named in plain words", () => {
+  const { jobId } = runOne();
+  state.finish(jobId, {
+    status: "needs-person",
+    summary: "They wrote to {{email}}",
+    steps: [{ reason: "Tell them your code, {{first name}}" }],
+  });
+  assert.equal(views().jobs()[0]?.summary, "They wrote to your email");
+  assert.equal(views().steps()[0]?.reason, "Tell them your code, your first name");
+});
+
 test("a step names its company, and a link that is not web or mail is left out", () => {
   const { jobId } = runOne();
   state.finish(jobId, {

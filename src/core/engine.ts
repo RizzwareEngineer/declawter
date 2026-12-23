@@ -21,7 +21,7 @@ import {
 } from "./browser.ts";
 import type { Feature, Report, Search, Work } from "./feature.ts";
 import type { createJudge } from "./judge.ts";
-import { isOnApprovedSite, whyClosed } from "./sites.ts";
+import { canOpen, isOnApprovedSite, ownDomain, whyClosed } from "./sites.ts";
 import type { Result, State } from "./state.ts";
 import type { Details, Job, Kind, Login, Plan } from "./types.ts";
 
@@ -168,10 +168,33 @@ export const createEngine = (parts: EngineParts) => {
 
   const coverFor = (job: Job, text: string) => cover(text, parts.details(), usernames.get(job.id));
 
-  const wasBlocked = async (sandbox: string, site: string) =>
-    (await readLog(run, sandbox)).some(
-      (entry) => entry.verdict === "blocked" && entry.target.split("/")[0] === site,
+  const blockedSites = async (sandbox: string) =>
+    (await readLog(run, sandbox)).flatMap(({ verdict, target }) =>
+      verdict === "blocked" ? (target.split("/")[0] ?? []) : [],
     );
+
+  const offer = ({ plan }: Job, site: string, blocked: string[]): Result => {
+    const withSites = (sites: string[]): Plan => ({
+      ...plan,
+      steps: [...plan.steps, `Also open ${sites.join(", ")}`],
+      openings: [...plan.openings, ...sites.map((name) => ({ type: "use-site" as const, site: name }))],
+    });
+    const reason = whyClosed(withSites([site]), test);
+    if (reason) return { status: "failed", summary: `It also needs ${site}. ${reason}` };
+    const domains = plan.openings.flatMap((opening) =>
+      "site" in opening ? (ownDomain(opening.site) ?? []) : [],
+    );
+    const related = [...new Set(blocked)].filter(
+      (name) =>
+        name !== site && domains.includes(ownDomain(name) ?? "") && canOpen(withSites([site, name]), test),
+    );
+    const sites = [site, ...related];
+    return {
+      status: "failed",
+      summary: `It also needs ${sites.join(", ")}. Approve it again to open ${sites.length === 1 ? "that site" : "those sites"}`,
+      nextPlan: withSites(sites),
+    };
+  };
 
   const toResult = async (
     job: Job,
@@ -195,19 +218,9 @@ export const createEngine = (parts: EngineParts) => {
       };
     }
     const { site } = report;
-    if (report.outcome === "needs-site" && site && (await wasBlocked(sandbox, site))) {
-      const nextPlan: Plan = {
-        ...job.plan,
-        steps: [...job.plan.steps, `Also open ${site}`],
-        openings: [...job.plan.openings, { type: "use-site", site }],
-      };
-      const reason = whyClosed(nextPlan, test);
-      if (reason) return { status: "failed", summary: `It also needs ${site}. ${reason}` };
-      return {
-        status: "failed",
-        summary: `It also needs ${site}. Approve it again to open that site`,
-        nextPlan,
-      };
+    if (report.outcome === "needs-site" && site) {
+      const blocked = await blockedSites(sandbox);
+      if (blocked.includes(site)) return offer(job, site, blocked);
     }
     return { status: "failed", summary };
   };
@@ -264,7 +277,21 @@ export const createEngine = (parts: EngineParts) => {
       browse: async ({ goal, start }) => {
         signal.throwIfAborted();
         const signIn = await signInFor(job, sandbox);
-        await openPage(start);
+        try {
+          await openPage(start);
+        } catch (problem) {
+          signal.throwIfAborted();
+          const approved = job.plan.openings.flatMap((opening) => ("site" in opening ? [opening.site] : []));
+          const blocked = (
+            await blockedSites(sandbox).catch((unread) => {
+              logProblem(unread);
+              return [];
+            })
+          ).filter((site) => !approved.includes(site));
+          const next = blocked.at(-1);
+          if (!next) throw problem;
+          return offer(job, next, blocked);
+        }
         const sessionKey = `${sessionPrefix}${job.id}`;
         const visit: Visit = { sandbox, job, start, busy: false, ...(signIn ? { signIn } : {}) };
         visits.set(sessionKey, visit);
@@ -371,7 +398,10 @@ export const createEngine = (parts: EngineParts) => {
       });
       const removed = await succeeded(remove(sandbox));
       if (!closed && !removed) {
-        result = { ...result, summary: `${result.summary}. Its sandbox ${sandbox} could not be closed` };
+        result = {
+          ...result,
+          summary: `${result.summary}. Its approval could not be closed. Restart OpenClaw to close it`,
+        };
       }
       proof = { ...proof, closed: closed || removed, ...(isWhole ? {} : { partRecord: true }) };
     }

@@ -37,7 +37,7 @@ const viewJob = (job: Job, hasPicture: boolean, { allowed, blocked }: Counts): J
   kind: job.kind,
   title: job.plan.title,
   status: job.status,
-  summary: job.summary,
+  summary: forPeople(job.summary),
   createdAt: job.createdAt,
   proven: job.proof.prover === "within_boundary",
   closed: job.proof.closed === true,
@@ -50,6 +50,7 @@ const viewJob = (job: Job, hasPicture: boolean, { allowed, blocked }: Counts): J
   ...(job.endedAt === null ? {} : { endedAt: job.endedAt }),
 });
 
+const forPeople = (text: string) => text.replace(/\{\{([a-z ]+)\}\}/g, "your $1");
 const isOpenable = (link: string) => /^(https:\/\/|mailto:)/.test(link);
 
 export const createViews = (parts: {
@@ -101,7 +102,14 @@ export const createViews = (parts: {
       return state.steps().map(({ id, jobId, reason, link }) => {
         const { kind, findingId, plan } = state.job(jobId);
         const company = companies.get(findingId ?? "") ?? plan.title;
-        return { id, jobId, kind, company, reason, ...(link && isOpenable(link) ? { link } : {}) };
+        return {
+          id,
+          jobId,
+          kind,
+          company,
+          reason: forPeople(reason),
+          ...(link && isOpenable(link) ? { link } : {}),
+        };
       });
     },
     jobs: (): JobView[] => state.jobs().map(viewer()),

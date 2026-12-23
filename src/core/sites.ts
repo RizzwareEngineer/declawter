@@ -3,6 +3,20 @@ import type { Opening } from "./types.ts";
 
 export const isWithin = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 
+const secondLevels = new Set(["co", "com", "net", "org"]);
+const flatCountries = new Set(["ai", "at", "be", "ca", "ch", "co", "de", "dk", "eu", "ie", "io", "nl", "tv"]);
+
+export const ownDomain = (host: string) => {
+  if (!/^([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(host)) return undefined;
+  const labels = host.split(".");
+  const [suffix = "", name = ""] = labels.toReversed();
+  const country = suffix.length === 2;
+  if (country && secondLevels.has(name)) return labels.length > 2 ? labels.slice(-3).join(".") : undefined;
+  if (labels.length === 2) return host;
+  if (name.length < (country ? 4 : 3) || (country && !flatCountries.has(suffix))) return undefined;
+  return labels.slice(-2).join(".");
+};
+
 export const whyClosed = (access: Access, test?: TestPlaces) => {
   try {
     networkFor(access, test);

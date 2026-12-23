@@ -2,7 +2,7 @@ import { type Static, Type } from "typebox";
 import type { Feature, Search, Work } from "../core/feature.ts";
 import { type Message, readMail, senderOf, signersOf } from "../core/mail.ts";
 import { nameFrom } from "../core/names.ts";
-import { canOpen, isOnApprovedSite, isWithin } from "../core/sites.ts";
+import { canOpen, isOnApprovedSite, isWithin, ownDomain } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
 import type { Finding, Found, Login, Plan } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
@@ -62,20 +62,6 @@ const sharedNames = new Set(
   postmarkapp proton protonmail quickbooks recurly sendgrid shopify shopifyemail square squareup stripe
   verifone xero yahoo ymail zendesk zoho`.split(/\s+/),
 );
-const secondLevels = new Set(["co", "com", "net", "org"]);
-const flatCountries = new Set(["ai", "at", "be", "ca", "ch", "co", "de", "dk", "eu", "ie", "io", "nl", "tv"]);
-
-const ownDomain = (host: string) => {
-  if (!/^([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(host)) return undefined;
-  const labels = host.split(".");
-  const [suffix = "", name = ""] = labels.toReversed();
-  const country = suffix.length === 2;
-  if (country && secondLevels.has(name)) return labels.length > 2 ? labels.slice(-3).join(".") : undefined;
-  if (labels.length === 2) return host;
-  if (name.length < (country ? 4 : 3) || (country && !flatCountries.has(suffix))) return undefined;
-  return labels.slice(-2).join(".");
-};
-
 const isShared = (domain: string) => sharedNames.has(domain.split(".")[0] ?? "");
 const domainOf = (address: string) => ownDomain(address.split("@").at(-1) ?? "");
 const fixedPageFor = (address: string) => fixedPages.find(({ sender }) => sender.test(address));
@@ -757,7 +743,8 @@ const ask = async (work: Work, senders: Sender[]) => {
   }));
 };
 
-type Place = { opening?: { type: "use-site"; site: string }; link?: string; login?: Login };
+type SiteOpening = { type: "use-site"; site: string };
+type Place = { openings: SiteOpening[]; link?: string; login?: Login };
 type Parts = { logins: () => Login[] | Promise<Login[]>; test?: TestPlaces; now?: () => number };
 
 const areSigned = (messages: Message[], domain: string | undefined) =>
@@ -766,18 +753,19 @@ const areSigned = (messages: Message[], domain: string | undefined) =>
 const placeFor = (sender: Sender, messages: Message[], logins: Login[], test?: TestPlaces): Place => {
   const { domain, address } = sender;
   const page = fixedPageFor(address)?.page;
-  if (!domain || (!page && isShared(domain))) return {};
-  const unsure = page ? { link: page } : {};
+  if (!domain || (!page && isShared(domain))) return { openings: [] };
+  const unsure = { openings: [], ...(page ? { link: page } : {}) };
   if (!areSigned(messages, domain)) return unsure;
   const fixedHost = page && new URL(page).host;
   const fits = (site: string) =>
     fixedHost ? site === fixedHost : isWithin(site.replace(/:\d+$/, ""), domain);
   const login = logins.find(({ site }) => fits(site));
   const site = login?.site ?? test?.sites.find(fits) ?? fixedHost ?? domain;
-  const opening = { type: "use-site" as const, site };
-  if (!canOpen({ openings: [opening], details: [], ...(login ? { login } : {}) }, test)) return unsure;
+  const sites = [site, ...(site === domain ? [`www.${site}`] : [])];
+  const openings = sites.map((name) => ({ type: "use-site" as const, site: name }));
+  if (!canOpen({ openings, details: [], ...(login ? { login } : {}) }, test)) return unsure;
   const link = page ?? `${test?.sites.includes(site) ? "http" : "https"}://${site}/`;
-  return { opening, link, ...(login ? { login } : {}) };
+  return { openings, link, ...(login ? { login } : {}) };
 };
 
 const nameFor = (said: string, { key, name, domain }: Sender, messages: Message[]) => {
@@ -859,7 +847,7 @@ const joinPayments = (subscriptions: Subscription[]) => {
   for (const payment of subscriptions.filter(isPayment)) {
     const same = joined.flatMap((own, index) =>
       own.isNamedAfterSender &&
-      own.place.opening &&
+      own.place.openings.length > 0 &&
       !fixedPageFor(own.sender.address) &&
       plainName(own.name) === plainName(payment.name) &&
       isSame(own.price, payment.price)
@@ -911,8 +899,9 @@ const titleFor = (
     .join(", ");
 };
 
-const planFor = ({ name, sender, place: { opening, link, login } }: Subscription): Plan => {
+const planFor = ({ name, sender, place: { openings, link, login } }: Subscription): Plan => {
   const isKnown = isSurelyFrom(name, sender.domain) || fixedPageFor(sender.address) !== undefined;
+  const [opening] = openings;
   if (!opening) {
     return {
       title: `Get help to cancel ${name} yourself`,
@@ -932,7 +921,7 @@ const planFor = ({ name, sender, place: { opening, link, login } }: Subscription
       `Cancel ${name}. You may lose access and an old price`,
       "Refuse every offer to stay: no new price, no pause, no cheaper plan",
     ],
-    openings: [opening],
+    openings,
     details: ["email"],
     ...(link ? { start: link } : {}),
     ...(login ? { login } : {}),
