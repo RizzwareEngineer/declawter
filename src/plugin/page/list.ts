@@ -12,7 +12,6 @@ export const kindTitles: Record<Kind, string> = {
 const kindOrder = Object.keys(kindTitles) as Kind[];
 
 const noteLabels = {
-  why: "Why it fits",
   lasts: "Lasts",
   takes: "Takes",
   limit: "Limit",
@@ -33,6 +32,8 @@ export type Facts = {
   emails?: number;
   complaint?: string;
   caseUrl?: string;
+  question?: string;
+  sources: string[];
   subjects: string[];
   proof: { subject: string; at: number }[];
   notes: { label: string; text: string }[];
@@ -44,7 +45,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 export const readFacts = (facts: Record<string, unknown>): Facts => {
-  const { currency, complaint, caseUrl } = facts;
+  const { currency, complaint, caseUrl, question } = facts;
   const numbers = (["price", "priceBefore", "yearly", "trialEnds", "deadline", "emails"] as const).flatMap(
     (name) => (Number.isFinite(facts[name]) ? [[name, facts[name]]] : []),
   );
@@ -53,8 +54,10 @@ export const readFacts = (facts: Record<string, unknown>): Facts => {
     ...(isText(currency) && /^[A-Z]{3}$/.test(currency) ? { currency } : {}),
     ...(isText(complaint) ? { complaint } : {}),
     ...(isText(caseUrl) ? { caseUrl } : {}),
+    ...(isText(question) ? { question } : {}),
+    sources: listOf(facts.sources).filter(isText),
     subjects: listOf(facts.subjects).filter(isText),
-    proof: listOf(facts.proof ?? facts.evidence).flatMap((item) =>
+    proof: listOf(facts.proof).flatMap((item) =>
       isRecord(item) && isText(item.subject) && typeof item.at === "number"
         ? [{ subject: item.subject, at: item.at }]
         : [],
@@ -99,6 +102,7 @@ const byValue = (a: FindingView, b: FindingView) => {
   return (
     Number(two.complaint !== undefined) - Number(one.complaint !== undefined) ||
     value(two) - value(one) ||
+    Number(a.facts.reach === "narrow") - Number(b.facts.reach === "narrow") ||
     (one.deadline ?? 0) - (two.deadline ?? 0) ||
     (two.emails ?? 0) - (one.emails ?? 0) ||
     b.seenAt - a.seenAt ||

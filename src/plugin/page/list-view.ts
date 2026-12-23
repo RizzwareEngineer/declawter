@@ -7,31 +7,18 @@ import {
   cancelled,
   isSearching,
   onList,
-  readFacts,
   removed,
-  type Section,
   sectionsOf,
-  standing,
   stateOf,
   yearlyOf,
 } from "./list.ts";
-import { band, button, name, pen, planBlock, tick } from "./parts.ts";
-import { countWords } from "./record.ts";
+import { band, button, name, pen, tile } from "./parts.ts";
+import { countWords, tally } from "./record.ts";
+import { cost } from "./row-view.ts";
 import type { Parts } from "./screen.ts";
-import {
-  askWords,
-  emptyWords,
-  headline,
-  linkWords,
-  marksOf,
-  money,
-  moneys,
-  rowText,
-  searchWords,
-  when,
-} from "./words.ts";
+import { sectionView } from "./section-view.ts";
+import { askWords, headline, linkWords, moneys, rowText, when } from "./words.ts";
 
-const mostRows = 12;
 const mostMarks = 100;
 
 const tallyMarks = (gone: number, goneBefore: number) => {
@@ -56,287 +43,20 @@ const tallyMarks = (gone: number, goneBefore: number) => {
         ),
       ),
     ),
-    h("p", null, h("strong", null, gone.toLocaleString("en-US")), " gone so far"),
+    h("span", null, gone.toLocaleString("en-US")),
   );
 };
 
-const link = (href: string, text: string) =>
-  h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
-
-const marks = (finding: FindingView, now: number) =>
-  marksOf(finding, now).map((mark) => h("b", { key: mark, class: name("mark") }, `${mark}. `));
-
-const more = (finding: FindingView, { overview, act, now }: Parts) => {
-  const facts = readFacts(finding.facts);
-  const casePage = safeLink(facts.caseUrl);
-  const list = (label: string, items: ComponentChildren[]) =>
-    items.length > 0 &&
-    h(
-      "div",
-      { class: name("fact") },
-      h("dt", null, label),
-      h(
-        "dd",
-        null,
-        items.map((item, index) => h("div", { key: index, dir: "auto" }, item)),
-      ),
-    );
-  return h(
+const figure = (label: string, value: ComponentChildren, extra?: ComponentChildren) =>
+  h(
     "div",
-    { class: name("more"), id: `declawter-more-${finding.id}` },
-    h(
-      "p",
-      { class: name("whole"), dir: "auto" },
-      marks(finding, now),
-      h("bdi", null, finding.company),
-      ": ",
-      finding.title,
-    ),
-    h(
-      "dl",
-      { class: name("facts") },
-      list(
-        "Your mail",
-        facts.proof.map(({ subject, at }) => `${subject}, ${when(at, now)}`),
-      ),
-      list("Last subjects", facts.subjects),
-      facts.notes.map(({ label, text }) => list(label, [text])),
-      list("The case", casePage ? [link(casePage, linkWords(casePage))] : []),
-    ),
-    facts.complaint && h("pre", { class: name("complaint"), dir: "auto" }, facts.complaint),
-    h("h4", { class: name("small-title") }, "If you say yes"),
-    planBlock(finding.plan, overview.knownDetails),
-    canChoose(finding) &&
-      h(
-        "div",
-        { class: name("actions") },
-        button(askWords([finding]).one, { onClick: () => act.review([finding]) }),
-        button("Keep it", { onClick: () => act.dismiss(finding), look: "quiet" }),
-      ),
+    { key: label, class: name("figure") },
+    h("dt", null, label),
+    h("dd", null, h("span", null, value), extra),
   );
-};
 
-const cost = (finding: FindingView) => {
-  const { yearly, currency } = readFacts(finding.facts);
-  if (yearly === undefined || !currency) return null;
-  return [money({ amount: yearly, currency }), h("small", null, " a year")];
-};
-
-const row = (finding: FindingView, parts: Parts) => {
-  const { screen, act, now } = parts;
-  const { id, company } = finding;
-  const state = stateOf(finding);
-  const refusal = standing(screen.refusals.get(id), finding);
-  const isOpened = screen.opened.has(id);
-  const isChosen = screen.chosen.has(id) && canChoose(finding);
-  const isOpen = state === "open" || state === "failed";
-  const { complaint } = readFacts(finding.facts);
-  const inputId = `declawter-row-${id}`;
-  return h(
-    "li",
-    {
-      key: id,
-      id: `declawter-item-${id}`,
-      "data-row": id,
-      tabIndex: -1,
-      class: name("row", `row-${state}`, isChosen && "row-chosen", refusal && isOpen && "row-refused"),
-    },
-    h(
-      "div",
-      { class: name("line") },
-      isOpen
-        ? tick({ id: inputId, checked: isChosen, onChange: (checked) => act.choose([id], checked) })
-        : h("span", { class: name("no-tick"), "aria-hidden": true }),
-      h(
-        isOpen ? "label" : "span",
-        { class: name("company"), ...(isOpen ? { for: inputId } : {}) },
-        h("bdi", { class: name("ink"), title: company }, h("span", { class: name("cut") }, company), pen(id)),
-      ),
-      h(
-        "span",
-        { class: name("say") },
-        h(
-          "span",
-          { class: name("text"), dir: "auto" },
-          isOpen && marks(finding, now),
-          rowText(finding, refusal),
-        ),
-        state === "failed" &&
-          button("Try again", {
-            onClick: () => act.review([finding]),
-            look: "quiet",
-            label: `Try again for ${company}`,
-          }),
-        isOpen &&
-          complaint &&
-          button("Copy the complaint", { onClick: () => act.copy(complaint), look: "quiet" }),
-        state === "needs-person" &&
-          button("Show me", {
-            onClick: () => act.goTo("declawter-your-part"),
-            look: "quiet",
-            label: `Show what only you can do for ${company}`,
-          }),
-      ),
-      h("span", { class: name("cost") }, cost(finding)),
-      h(
-        "span",
-        { class: name("tools") },
-        isOpen &&
-          button("Keep", {
-            onClick: () => act.dismiss(finding),
-            look: "quiet",
-            label: `Keep ${company}`,
-          }),
-        state !== "gone" &&
-          h(
-            "button",
-            {
-              type: "button",
-              class: name("turn"),
-              "aria-expanded": isOpened,
-              "aria-controls": `declawter-more-${id}`,
-              "aria-label": `More about ${company}`,
-              onClick: () => act.toggle(id),
-            },
-            h("svg", { viewBox: "0 0 16 16", "aria-hidden": true }, h("path", { d: "M3.5 6 8 10.5 12.5 6" })),
-          ),
-      ),
-    ),
-    isOpened && state !== "gone" && more(finding, parts),
-  );
-};
-
-const searchButton = ({ kind, title, search }: Section, { screen, act }: Parts) => {
-  if (!search || isSearching(search) || screen.busy.has(`search ${kind}`)) return null;
-  return search.approved
-    ? button("Search again", {
-        onClick: () => act.search(kind),
-        look: "quiet",
-        label: `Search again for ${title}`,
-      })
-    : button("Turn on", {
-        onClick: () => act.reviewSearch(kind, title, search.plan),
-        look: "quiet",
-        label: `Turn on the search for ${title}`,
-      });
-};
-
-const letterSlot = ({ screen, act }: Parts) => {
-  const { status, message, url } = screen.letter;
-  const isReading = status === "reading";
-  const picker = (text: string, camera: boolean) =>
-    h(
-      "label",
-      { class: name("button", "button-plain", "file", camera && "camera") },
-      text,
-      h("input", {
-        type: "file",
-        accept: "image/*",
-        disabled: isReading,
-        ...(camera ? { capture: "environment" } : {}),
-        onChange: (event: Event) => {
-          const input = event.currentTarget as HTMLInputElement;
-          act.addLetter(input.files?.[0]);
-          input.value = "";
-        },
-      }),
-    );
-  return h(
-    "div",
-    { class: name("letter", isReading && "letter-reading"), "aria-busy": isReading },
-    url && h("img", { src: url, alt: "Your photo of the letter" }),
-    h(
-      "div",
-      null,
-      h("p", { class: name("company") }, isReading ? "Reading your letter" : "Got a letter you don't want?"),
-      h(
-        "p",
-        { role: status === "failed" ? "alert" : undefined, class: name(status === "failed" && "warning") },
-        status === "idle"
-          ? "Drop a photo of it here. Claude reads who sent it, and it joins the list."
-          : message,
-      ),
-      !isReading &&
-        h("div", { class: name("actions") }, picker("Take a photo", true), picker("Choose a photo", false)),
-    ),
-  );
-};
-
-const margin = (section: Section, parts: Parts) => {
-  const { title, findings, search } = section;
-  const { screen, act, now } = parts;
-  const choosable = findings.filter(canChoose);
-  const chosen = choosable.filter(({ id }) => screen.chosen.has(id));
-  const { sums, without } = yearlyOf(findings.filter(({ status }) => status === "open"));
-  const all = choosable.map(({ id }) => id);
-  return [
-    sums.length > 0 &&
-      h(
-        "p",
-        { key: "sum" },
-        `${moneys(sums)} a year`,
-        without > 0 && h("span", null, `, and ${without} without a yearly price`),
-      ),
-    choosable.length > 1 &&
-      h(
-        "label",
-        { key: "all", class: name("all") },
-        tick({
-          checked: chosen.length === all.length,
-          mixed: chosen.length > 0 && chosen.length < all.length,
-          onChange: (checked) => act.choose(all, checked),
-        }),
-        `Select all ${all.length}`,
-        h("span", { class: name("hidden") }, ` in ${title}`),
-      ),
-    search && h("p", { key: "search" }, searchWords(search, now), " ", searchButton(section, parts)),
-  ];
-};
-
-const sectionView = (section: Section, parts: Parts) => {
-  const { kind, title, findings } = section;
-  const { screen, act, now } = parts;
-  const isEmpty = findings.length === 0;
-  const showsAll = screen.opened.has(kind);
-  const isLong = findings.length > mostRows + 3;
-  const shown = isLong && !showsAll ? findings.slice(0, mostRows) : findings;
-  const isPostal = kind === "postal";
-  const open = findings.filter(({ status }) => status === "open").length;
-  const drop = (event: DragEvent) => {
-    event.preventDefault();
-    if (event.type === "drop") act.addLetter(event.dataTransfer?.files[0]);
-  };
-  return band(
-    [title, open > 0 && h("span", { class: name("number") }, ` ${open}`)],
-    isEmpty ? null : margin(section, parts),
-    [
-      !isEmpty
-        ? h(
-            "ul",
-            { key: "rows", class: name("rows") },
-            shown.map((finding) => row(finding, parts)),
-          )
-        : h(
-            "p",
-            { key: "empty", class: name("empty") },
-            section.search ? emptyWords(section.search, now) : "Nothing here.",
-            " ",
-            searchButton(section, parts),
-          ),
-      isLong &&
-        button(showsAll ? "Show fewer" : `Show ${findings.length - mostRows} more`, {
-          onClick: () => act.toggle(kind),
-          look: "quiet",
-        }),
-      isPostal && letterSlot(parts),
-    ],
-    {
-      key: kind,
-      class: name("band", isEmpty && "band-quiet"),
-      ...(isPostal ? { onDrop: drop, onDragOver: drop } : {}),
-    },
-  );
-};
+const figures = (shown: ReturnType<typeof figure>[] | unknown[]) =>
+  shown.some(Boolean) && h("dl", { key: "figures", class: name("figures") }, shown as ComponentChildren[]);
 
 const stepRow = ({ id, company, reason, link }: StepView, { screen, act }: Parts) => {
   const href = safeLink(link);
@@ -378,7 +98,7 @@ const drawer = (title: string, findings: FindingView[], parts: Parts, text: (one
     [
       button(isOpened ? "Hide" : "Show", {
         onClick: () => parts.act.toggle(key),
-        look: "quiet",
+        look: "soft",
         label: `${isOpened ? "Hide" : "Show"} what is ${title.toLowerCase()}`,
       }),
       isOpened &&
@@ -393,17 +113,22 @@ const drawer = (title: string, findings: FindingView[], parts: Parts, text: (one
                 "div",
                 { class: name("line") },
                 h("span", { class: name("no-tick") }),
+                tile(finding.company),
                 h(
-                  "span",
-                  { class: name("company") },
+                  "div",
+                  { class: name("main") },
                   h(
-                    "bdi",
-                    { class: name("ink"), title: finding.company },
-                    h("span", { class: name("cut") }, finding.company),
-                    pen(finding.id),
+                    "span",
+                    { class: name("company") },
+                    h(
+                      "bdi",
+                      { class: name("ink"), title: finding.company },
+                      h("span", { class: name("cut") }, finding.company),
+                      pen(finding.id),
+                    ),
                   ),
+                  h("span", { class: name("say"), dir: "auto" }, text(finding)),
                 ),
-                h("span", { class: name("say"), dir: "auto" }, text(finding)),
                 h("span", { class: name("cost") }, cost(finding)),
                 h(
                   "span",
@@ -411,7 +136,7 @@ const drawer = (title: string, findings: FindingView[], parts: Parts, text: (one
                   finding.status === "dismissed" &&
                     button("Put back", {
                       onClick: () => parts.act.restore(finding),
-                      look: "quiet",
+                      look: "soft",
                       label: `Put ${finding.company} back on the list`,
                     }),
                 ),
@@ -446,6 +171,7 @@ export const listView = (parts: Parts) => {
   const cost = yearlyOf(listed.filter(({ kind, status }) => kind === "subscription" && status === "open"));
   const saved = yearlyOf(cancelled(findings));
   const underWay = listed.filter((finding) => ["waiting", "running"].includes(stateOf(finding))).length;
+  const { allowed, blocked } = tally(jobs);
   return [
     h(
       "header",
@@ -468,29 +194,23 @@ export const listView = (parts: Parts) => {
         h(
           "p",
           { class: name("lead") },
-          cost.sums.length > 0 && [
-            "The subscriptions here come to ",
-            h("strong", null, `${moneys(cost.sums)} a year`),
-            ". ",
-          ],
-          saved.sums.length > 0 && [
-            "You have already cancelled ",
-            h("strong", null, `${moneys(saved.sums)} a year`),
-            ". ",
-          ],
-          choosable.length === 0 &&
-            steps.length === 0 &&
-            searches.some(({ approved }) => approved) &&
-            "DeClawter looks again every day and tells you here. ",
-          jobs.some(({ allowed, blocked }) => allowed + blocked > 0) &&
-            button(`See what it sent: ${countWords(jobs)}`, {
-              onClick: () => act.show("record"),
-              look: "quiet",
-            }),
+          choosable.length === 0 && steps.length === 0 && searches.some(({ approved }) => approved)
+            ? "DeClawter looks again every day and tells you here."
+            : "Tick what should go. Nothing happens before your yes.",
         ),
       ),
-      removals > 0 && tallyMarks(removals, screen.goneBefore),
     ),
+    figures([
+      cost.sums.length > 0 && figure("Subscriptions here", `${moneys(cost.sums)} a year`),
+      saved.sums.length > 0 && figure("Already cancelled", `${moneys(saved.sums)} a year`),
+      removals > 0 && figure("Gone so far", tallyMarks(removals, screen.goneBefore)),
+      allowed + blocked > 0 &&
+        figure(
+          "Requests",
+          countWords(jobs),
+          button("See all", { onClick: () => act.show("record"), look: "soft" }),
+        ),
+    ]),
     steps.length > 0 &&
       band(
         "Only you can do these",

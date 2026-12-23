@@ -2,8 +2,10 @@ import type { ControlUiView } from "openclaw/plugin-sdk/control-ui";
 import { createFeatureClient } from "openclaw/plugin-sdk/feature-contract";
 import { type ComponentChildren, h, render } from "preact";
 import { inBatches } from "../../core/common.ts";
-import type { FindingView, Overview } from "../contract.ts";
+import type { Overview } from "../contract.ts";
+import { changesIn, spokenFor } from "./changes.ts";
 import { browserContract, type Contract } from "./client.ts";
+import { nav, notice } from "./frame-view.ts";
 import { arrange, isFirstVisit, onList, removed, standing, stateOf } from "./list.ts";
 import { listView } from "./list-view.ts";
 import { allOf, type Everything } from "./load.ts";
@@ -15,35 +17,10 @@ import { type Review, reviewView } from "./review-view.ts";
 import type { Acts, Screen } from "./screen.ts";
 import { detailFields, detailsIn, startView, whyDetails } from "./start-view.ts";
 import { style } from "./style.ts";
-import { approvalsFor, askWords, count, problemWords, when } from "./words.ts";
+import { approvalsFor, askWords, count, problemWords } from "./words.ts";
 
 const retryAfter = 3000;
 const mostApprovals = 200;
-
-const changesIn = (before: Everything, after: Everything) => {
-  const states = new Map(before.findings.map((finding) => [finding.id, stateOf(finding)]));
-  return after.findings.filter((finding) => {
-    const state = states.get(finding.id);
-    return state !== undefined && state !== stateOf(finding);
-  });
-};
-
-const spokenFor = (changes: FindingView[]) =>
-  changes
-    .flatMap((finding) => {
-      const summary = finding.job?.summary ?? "";
-      switch (stateOf(finding)) {
-        case "gone":
-          return [`${finding.company} is gone. ${summary}`];
-        case "failed":
-          return [`${finding.company} did not work. ${summary}`];
-        case "needs-person":
-          return [`${finding.company} needs you. ${summary}`];
-        default:
-          return [];
-      }
-    })
-    .join(". ");
 
 export const mountPage: ControlUiView = (container, { host, signal }) => {
   const client = createFeatureClient<Contract>(browserContract, host);
@@ -340,14 +317,16 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
       });
     },
     search: (kind) => during(`search ${kind}`, () => client.invoke("search", { kind })),
-    dismiss: ({ id, company }) =>
+    dismiss: ({ id, company, kind }) =>
       during(id, async () => {
         await client.invoke("dismiss", { id });
         const row = byId(`declawter-item-${id}`);
         const next = row?.nextElementSibling ?? row?.previousElementSibling;
         act.choose([id], false);
         set({ refusals: without(screen.refusals, [id]) });
-        tell(`You keep ${company}. It stands under Kept.`);
+        tell(
+          `${kind === "settlement" ? `${company} is off the list` : `You keep ${company}`}. It stands under Kept.`,
+        );
         focusOn(next instanceof HTMLElement ? next : root.querySelector<HTMLElement>("h1"), false);
       }),
     restore: ({ id, company }) =>
@@ -458,39 +437,6 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
     retry: watch,
   };
 
-  const nav = () => {
-    const tab = (view: Screen["view"], text: string) =>
-      h(
-        "button",
-        {
-          type: "button",
-          class: name("tab"),
-          "aria-current": screen.view === view ? "page" : undefined,
-          onClick: () => act.show(view),
-        },
-        text,
-      );
-    return h(
-      "nav",
-      { key: "nav", class: name("nav"), "aria-label": "DeClawter" },
-      tab("list", "The list"),
-      tab("record", "What it did"),
-      h("button", { type: "button", class: name("tab"), onClick: act.editDetails }, "Your details"),
-    );
-  };
-
-  const notice = () => {
-    const { online, problem, overview, readAt } = screen;
-    if (online && !problem) return null;
-    return h(
-      "p",
-      { key: "notice", class: name("notice"), role: "status" },
-      online ? `${problem}. ` : "No connection to OpenClaw. ",
-      overview ? `This is how it stood ${when(readAt, Date.now())}. ` : "",
-      online ? button("Try again", { onClick: act.retry }) : "The page goes on by itself when it is back.",
-    );
-  };
-
   const body = () => {
     const { overview, view, skippedStart } = screen;
     if (!overview)
@@ -501,11 +447,11 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
       );
     const parts = { screen, overview, act, now: Date.now() };
     if (isFirstVisit(overview) && !skippedStart) return startView(parts);
-    return [nav(), h("div", { key: view }, view === "list" ? listView(parts) : recordView(parts))];
+    return [nav(screen, act), h("div", { key: view }, view === "list" ? listView(parts) : recordView(parts))];
   };
 
   const view = () => [
-    notice(),
+    notice(screen, act),
     h("div", { key: "body", class: name("content", !screen.online && "offline") }, body()),
     h("div", { key: "live", class: name("hidden"), role: "status", "aria-live": "polite" }, screen.spoken),
   ];

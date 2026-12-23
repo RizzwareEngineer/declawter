@@ -183,8 +183,8 @@ test("a link says where it goes", () => {
 
 test("the headline tells the truth about an empty list", () => {
   const none = { open: 0, underWay: 0, steps: 0, gone: 0, searching: false, searches: 1 };
-  assert.equal(headline({ ...none, open: 1 }), "1 thing to get rid of.");
-  assert.equal(headline({ ...none, open: 23, underWay: 2 }), "23 things to get rid of.");
+  assert.equal(headline({ ...none, open: 1 }), "1 thing to decide.");
+  assert.equal(headline({ ...none, open: 23, underWay: 2 }), "23 things to decide.");
   assert.equal(headline({ ...none, underWay: 2, steps: 1 }), "Working on the last 2.");
   assert.equal(headline({ ...none, steps: 1 }), "Only your part is left.");
   assert.equal(headline({ ...none, searching: true }), "Searching.");
@@ -295,11 +295,6 @@ test("a lost connection is told in plain words, and any other problem as it is",
     assert.equal(problemWords(new TypeError(message)), lost, message);
   assert.equal(problemWords(new Error("The picture failed to load")), "The picture failed to load");
   assert.equal(problemWords("odd"), "odd");
-});
-
-test("a claim that only may fit is marked", () => {
-  const marks = (match: string) => marksOf(finding({ kind: "settlement", facts: { match } }), now);
-  assert.deepEqual([marks("maybe"), marks("yes")], [["May fit"], []]);
 });
 
 test("a finding that left without a finished job is not called done", () => {

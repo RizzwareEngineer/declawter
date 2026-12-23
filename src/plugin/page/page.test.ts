@@ -436,8 +436,8 @@ test("a class action past its deadline is off the list, and only finished jobs c
     ],
   });
   assert.deepEqual([has("#declawter-item-open"), has("#declawter-item-closed")], [true, false]);
-  assert.match(words(), /1 thing to get rid of/);
-  assert.match(words(), /1 gone so far/);
+  assert.match(words(), /1 thing to decide/);
+  assert.match(words(), /Gone so far1/);
 });
 
 test("a job with a gap in its record never claims that it sent nothing", async () => {
@@ -500,18 +500,23 @@ test("the page counts no trial as money that is spent or saved, and its row says
       }),
     ],
   });
-  assert.match(words(), /The subscriptions here come to \$120\.00 a year\. /);
-  assert.doesNotMatch(words(), /already cancelled/);
+  assert.match(words(), /Subscriptions here\$120\.00 a year/);
+  assert.doesNotMatch(words(), /already cancelled/i);
   assert.match(row("trial").textContent ?? "", /\$99\.00 a year/);
 });
 
-test("a claim that only may fit says so in its row and in its open row", async () => {
-  const { row, page } = await open({
-    findings: [finding("a", { kind: "settlement", facts: { match: "maybe", why: "You bought one" } })],
+test("a class action asks its question, and its no is a no to the question", async () => {
+  const question = "Did you buy a filter?";
+  const facts = { question, sources: ["one.example.org", "two.example.org"] };
+  const { row, page, words, sent } = await open({
+    findings: ["a", "b"].map((id) => finding(id, { kind: "settlement", facts })),
   });
-  assert.match(row("a").textContent ?? "", /May fit\. Title of a/);
+  assert.match(row("a").textContent ?? "", /Company aDid you buy a filter\?Title of aNot me/);
+  assert.doesNotMatch(words(), /Select all/);
   await press(page.button("More about Company a"));
-  assert.match(page.find("#declawter-more-a").textContent ?? "", /May fit\. Company a/);
+  assert.match(page.find("#declawter-more-a").textContent ?? "", /one\.example\.org, two\.example\.org/);
+  await press(page.button("Company a does not fit me"));
+  assert.deepEqual(sent, [{ action: "dismiss", payload: { id: "a" } }]);
 });
 
 test("an open row shows the subjects and the complaint, and its buttons act on that row", async () => {

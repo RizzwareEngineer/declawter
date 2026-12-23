@@ -41,7 +41,7 @@ const features = [
   createInbox(),
   createSubscriptions({ logins: () => [] }),
   createPostal(),
-  search("settlement", "Class actions", "Read the list of open cases", "cases.example.org"),
+  search("settlement", "Class actions", "Read the public lists of open cases", "cases.example.org"),
   search("broker", "Data brokers", "Read the public list of brokers", "brokers.example.org"),
 ];
 
@@ -123,7 +123,7 @@ const claim = planOf(
     details: ["full name", "email", "street address"],
     start: "https://brightwater.example.org/claim?from=list",
     confirm:
-      "I bought a Brightwater filter between 2021 and 2024. I got an email about this, on March 3, 2023. The name, email and postal address that I saved in DeClawter are mine",
+      "I bought a Brightwater water filter between 2021 and 2024. The name, email and postal address that I saved in DeClawter are mine",
   },
 );
 const broker = planOf(
@@ -147,14 +147,27 @@ const full: Partial<Record<Kind, Found[]>> = {
   settlement: [
     found(
       "Brightwater Filters",
-      "Up to $60 for each buyer, claim by January 5",
+      "Up to $60 for each buyer, no proof needed, claim by January 5",
       {
         deadline: Date.now() + 13 * day,
-        why: "You bought a Brightwater filter in March 2023",
-        evidence: [{ subject: "Your Brightwater order has shipped", at: Date.now() - 1000 * day }],
+        question: "Did you buy a Brightwater water filter between 2021 and 2024?",
+        reach: "wide",
+        sources: ["cases.example.org", "claims.example.com"],
         caseUrl: "https://cases.example.org/brightwater",
       },
       claim,
+    ),
+    found(
+      "Pinecrest Hospital Data Breach",
+      "Up to $450, proof needed for more than $50, claim by February 11",
+      {
+        deadline: Date.now() + 50 * day,
+        question: "Did Pinecrest Hospital write to you about its data breach in 2024?",
+        reach: "narrow",
+        sources: ["claims.example.com"],
+        caseUrl: "https://claims.example.com/pinecrest",
+      },
+      { ...claim, title: "File a claim in the Pinecrest case" },
     ),
   ],
   broker: [found("PeopleLedger", "Shows your name, city and relatives to anyone", {}, broker)],
@@ -358,9 +371,9 @@ const createWorld = (scene: string) => {
 };
 
 const light =
-  "--bg:#faf9f7;--bg-elevated:#fff;--text-strong:#211e1a;--muted:#6e6960;--border-strong:#d6d0c5;--accent:#bd4531;--accent-foreground:#fff";
+  "--bg:#faf9f7;--bg-elevated:#fff;--text-strong:#211e1a;--muted:#6e6960;--border-strong:#d6d0c5;--accent:#bd4531;--accent-foreground:#fff;--card:#fff;--text:#403c35;--border:#e8e4dc;--secondary:#f4f1ec;--bg-hover:#efebe4;--primary:#bd4531;--primary-foreground:#fff";
 const dark =
-  "--bg:#0e1015;--bg-elevated:#191c24;--text-strong:#f4f4f5;--muted:#8b8b94;--border-strong:#2e3040;--accent:#ff5c5c;--accent-foreground:#0e1015";
+  "--bg:#0e1015;--bg-elevated:#191c24;--text-strong:#f4f4f5;--muted:#8b8b94;--border-strong:#2e3040;--accent:#ff5c5c;--accent-foreground:#0e1015;--card:#161920;--text:#bcbcc0;--border:#1e2028;--secondary:#1c1f28;--bg-hover:#1f2330;--primary:#d13c3c;--primary-foreground:#fff";
 const shell = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Preview</title><link rel="stylesheet" href="/fonts/instrument-sans.css"><style>:root{${light};--font-body:"Instrument Sans",sans-serif;color-scheme:light}:root.dark{${dark};color-scheme:dark}body{margin:0;padding:16px 20px 32px;background:var(--bg)}dialog{width:min(760px,calc(100vw - 24px));padding:0;border:1px solid var(--border-strong);border-radius:14px;background:var(--bg-elevated)}dialog::backdrop{background:#0008}#toast{position:fixed;top:16px;right:16px;padding:12px 16px;border-radius:8px;background:var(--text-strong);color:var(--bg);font:14px var(--font-body)}#toast:empty{display:none}</style><main></main><div id="toast" role="status"></div><script type="module">
 import plugin from "/page.js";
 const scene = new URLSearchParams(location.search);

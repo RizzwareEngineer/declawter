@@ -81,7 +81,6 @@ export const marksOf = ({ kind, facts, cameBack }: FindingView, now: number) => 
   const { complaint, priceBefore, trialEnds, deadline } = readFacts(facts);
   return [
     ...(complaint ? ["Charged after you cancelled"] : []),
-    ...(kind === "settlement" && facts.match === "maybe" ? ["May fit"] : []),
     ...(cameBack ? [kind === "broker" ? "Time to ask again" : "Came back"] : []),
     ...(kind === "inbox" && facts.kind === "newsletter" ? ["Newsletter"] : []),
     ...(priceBefore === undefined ? [] : ["Price went up"]),
@@ -168,6 +167,11 @@ export const linkWords = (link: string) => {
   return url.protocol === "mailto:" ? "Open the email" : `Open ${url.host}`;
 };
 
+export const keepWords = ({ kind, company }: FindingView) =>
+  kind === "settlement"
+    ? { short: "Not me", whole: "This is not me", label: `${company} does not fit me` }
+    : { short: "Keep", whole: "Keep it", label: `Keep ${company}` };
+
 type Asked = { kind: FindingView["kind"]; company: string; plan: Pick<PlanView, "opens"> };
 
 const verbFor = ({ kind, plan }: Asked) => {
@@ -207,7 +211,7 @@ export const headline = (counts: {
   searches: number;
 }) => {
   const { open, underWay, steps, gone, searching, searches } = counts;
-  if (open > 0) return `${count(open, "thing")} to get rid of.`;
+  if (open > 0) return `${count(open, "thing")} to decide.`;
   if (underWay > 0) return `Working on the last ${underWay}.`;
   if (steps > 0) return "Only your part is left.";
   if (searching) return "Searching.";

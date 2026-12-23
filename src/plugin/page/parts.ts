@@ -11,7 +11,7 @@ export const name = (...names: (string | false | undefined)[]) =>
 
 type ButtonProps = {
   onClick: (event: MouseEvent) => void;
-  look?: "main" | "plain" | "quiet";
+  look?: "main" | "plain" | "soft" | "quiet";
   disabled?: boolean;
   label?: string;
   id?: string;
@@ -57,6 +57,13 @@ export const tick = (props: {
       : {}),
   });
 };
+
+export const tile = (company: string) =>
+  h(
+    "span",
+    { class: name("tile"), "aria-hidden": true },
+    /[\p{L}\p{N}]/u.exec(company)?.[0].toUpperCase() ?? "?",
+  );
 
 const strokes = [
   "M1 7C18 3 41 8 63 5S90 3 99 6",

@@ -164,9 +164,16 @@ test("facts of the wrong type are left out", () => {
     trialEnds: null,
     subjects: ["One", 2, "Three"],
     proof: [{ subject: "Receipt", at: 5 }, { subject: 1 }, null],
+    sources: "one.example.org",
+    question: 7,
     lasts: { a: 1 },
   });
-  assert.deepEqual(facts, { subjects: ["One", "Three"], proof: [{ subject: "Receipt", at: 5 }], notes: [] });
+  assert.deepEqual(facts, {
+    sources: [],
+    subjects: ["One", "Three"],
+    proof: [{ subject: "Receipt", at: 5 }],
+    notes: [],
+  });
 });
 
 test("the start shows until a search is on or there is something to see", () => {
@@ -177,18 +184,21 @@ test("the start shows until a search is on or there is something to see", () => 
   assert.equal(isFirstVisit({ ...empty, findings: [finding("a")] }), false);
 });
 
-test("class actions stand by their deadline, with the mail and the page that show why", () => {
+test("class actions stand by their deadline, the ones for few people last, with their question and sources", () => {
   const early = finding("early", { kind: "settlement", facts: { deadline: 10 } });
   const late = finding("late", { kind: "settlement", facts: { deadline: 20 }, seenAt: 5 });
-  assert.deepEqual(ids(arrange([], [late, early])), ["early", "late"]);
-  const evidence = [{ subject: "Your order", at: 3 }];
+  const narrow = finding("narrow", { kind: "settlement", facts: { deadline: 5, reach: "narrow" } });
+  assert.deepEqual(ids(arrange([], [narrow, late, early])), ["early", "late", "narrow"]);
+  const sources = ["one.example.org", "two.example.org"];
   const caseUrl = "https://cases.example.org/one";
-  assert.deepEqual(readFacts({ deadline: 10, why: "You bought one", evidence, caseUrl }), {
+  assert.deepEqual(readFacts({ deadline: 10, question: "Did you buy one?", sources, caseUrl }), {
     deadline: 10,
+    question: "Did you buy one?",
+    sources,
     caseUrl,
     subjects: [],
-    proof: evidence,
-    notes: [{ label: "Why it fits", text: "You bought one" }],
+    proof: [],
+    notes: [],
   });
 });
 
