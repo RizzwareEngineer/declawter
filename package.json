@@ -1,0 +1,31 @@
+{
+  "name": "openclaw-plugin-declawter",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node checks/all.ts",
+    "format": "biome check --write .",
+    "types": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\" \"checks/**/*.test.ts\"",
+    "build": "tsc -p tsconfig.build.json && openclaw plugins build"
+  },
+  "files": [
+    "dist",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "openclaw": ">=2026.12.18"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "24.19.5",
+    "js-tokens": "10.0.3",
+    "typescript": "7.0.2"
+  }
+}
