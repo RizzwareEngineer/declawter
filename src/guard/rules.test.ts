@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { type DetailName, type Details, detailNames } from "../core/types.ts";
 import { judge, type OutgoingRequest, prepare } from "./rules.ts";
@@ -181,6 +182,266 @@ test("a street address is found without its unit and with a short street type", 
   assert.equal(inBody("1482 Larkspur Avenue"), "pass");
 });
 
+test("a direction in a street address is found in its long and its short form", () => {
+  const check = (stored: string, sent: string) => inBody(sent, [], prepare({ "street address": [stored] }));
+  for (const [stored, sent] of [
+    ["482 North Larkspur Avenue", "482 N Larkspur Ave"],
+    ["482 N. Larkspur Ave.", "482 north larkspur avenue"],
+    ["482 South Larkspur Avenue", "482 S. Larkspur Av"],
+    ["482 E Larkspur Avenue", "482 East Larkspur Avenue"],
+    ["482 West Larkspur Avenue", "482 W Larkspur Avenue"],
+    ["482 Larkspur Avenue Northeast", "482 Larkspur Ave NE Apt 9"],
+    ["482 NW Larkspur Avenue", "482 Northwest Larkspur Ave"],
+    ["482 Southeast Larkspur Avenue", "482 S.E. Larkspur Ave"],
+    ["482 SW Larkspur", "482 South West Larkspur"],
+  ] as const)
+    assert.deepEqual(check(stored, sent), ["street address"], `${stored}: ${sent}`);
+  assert.equal(check("482 North Larkspur Avenue", "482 S Larkspur Ave"), "pass");
+});
+
+test("a street without a number is found, but its short form alone is no street", () => {
+  const larkspur = prepare({ "street address": ["North Larkspur Avenue"] });
+  assert.deepEqual(inBody("N Larkspur Ave", [], larkspur), ["street address"]);
+  const plain = prepare({ "street address": ["North Street"] });
+  assert.deepEqual(inBody("12 North Street", [], plain), ["street address"]);
+  for (const text of ["N", "n st", "north", "st"]) assert.equal(inBody(text, [], plain), "pass", text);
+});
+
+test("a long zip code is found by its first five digits next to the full name", () => {
+  const long = prepare({ "full name": ["Marisol Tenley"], "zip code": ["62799-1234"] });
+  for (const zip of ["62799", "62799-1234", "627991234", "62799+1234"])
+    assert.deepEqual(inBody(`name=Marisol+Tenley&zip=${zip}`, ["full name"], long), ["zip code"], zip);
+  assert.equal(inBody("name=Marisol+Tenley&zip=62798", ["full name"], long), "pass");
+  assert.equal(inBody("order 62799", [], long), "pass");
+});
+
+test("a state is found by its code and by its name next to the full name", () => {
+  for (const [stored, sent] of [
+    ["IL", "Illinois"],
+    ["Illinois", "IL"],
+    ["NC", "north carolina"],
+    ["North Carolina", "nc"],
+    ["DC", "District of Columbia"],
+    ["OR", "Oregon"],
+    ["Oregon", "or"],
+  ] as const) {
+    const lives = prepare({ "full name": ["Marisol Tenley"], state: [stored] });
+    assert.deepEqual(inBody(`name=Marisol+Tenley&a=1&state=${sent}`, ["full name"], lives), ["state"], sent);
+    assert.equal(inBody(`state=${sent}`, [], lives), "pass", sent);
+  }
+});
+
+test("a state code that is a word counts only in a field of its own or before a zip code", () => {
+  for (const [code, name] of [
+    ["IN", "Indiana"],
+    ["OR", "Oregon"],
+    ["ME", "Maine"],
+  ] as const)
+    for (const stored of [code, name]) {
+      const lives = prepare({ "full name": ["Marisol Tenley"], state: [stored] });
+      const check = (body: string) => inBody(body, ["full name"], lives);
+      for (const text of [
+        `MARISOL TENLEY LOG ${code} NOW`,
+        `Marisol Tenley, SIGN ${code}`,
+        `Marisol Tenley: AND/${code}`,
+        `Marisol Tenley ${code.toLowerCase()} more`,
+      ])
+        assert.equal(check(text), "pass", text);
+      for (const text of [
+        `Marisol Tenley, ${code}`,
+        `Marisol Tenley, Springfield ${code} 62799`,
+        `Marisol+Tenley,+${code}+62799`,
+        `<b>Marisol Tenley</b><i>${code}</i>`,
+        `{"name":"Marisol Tenley","state":"${code}"}`,
+        `name=Marisol+Tenley&state=${code.toLowerCase()}`,
+      ])
+        assert.deepEqual(check(text), ["state"], text);
+      const inPath = (path: string) => judge(lives, ["full name"], request({ path }));
+      assert.equal(inPath(`/${code.toLowerCase()}/people/marisol-tenley`), "pass");
+      assert.deepEqual(inPath(`/state/${code.toLowerCase()}/marisol-tenley`), ["state"]);
+    }
+});
+
+test("a birth date is found with a year of two digits", () => {
+  for (const date of [
+    "04/02/90",
+    "4/2/90",
+    "02/04/90",
+    "04-02-90",
+    "02.04.90",
+    "2-Apr-90",
+    "born=04%2F02%2F90",
+    '{"born":"04\\/02\\/90"}',
+    base64('{"born":"04/02/90"}'),
+  ])
+    assert.deepEqual(inBody(date), ["birth date"], date);
+  assert.equal(inBody("04/02/90", ["birth date"]), "pass");
+  for (const other of [
+    "04/03/90",
+    "04/02/91",
+    "104/02/90",
+    "04/02/901",
+    "4.2.90",
+    "4.2.90.1",
+    "04.0290",
+    "AB-04-02-90",
+    "04 02 90",
+    "040290",
+  ])
+    assert.equal(inBody(other), "pass", other);
+});
+
+test("a birth date is found in three form fields with others between them", () => {
+  for (const body of [
+    "bmonth=4&bday=2&byear=1990",
+    "bmonth=4&x=1&bday=2&gender=f&byear=1990",
+    "year=90&x=1&month=April&y=2&day=02",
+    "birthday%5Bmonth%5D=4&x=1&birthday%5Bday%5D=2&x=2&birthday%5Byear%5D=1990",
+    "dob1=4&x=1&dob2=2&x=1&dob3=1990",
+    '{"birthDate":{"month":4,"era":"x","day":2,"zone":0,"year":1990}}',
+    '--b\r\nContent-Disposition: form-data; name="mm"\r\n\r\n4\r\n--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name="dd"\r\n\r\n2\r\n--b\r\nContent-Disposition: form-data; name="yyyy"\r\n\r\n1990\r\n--b--\r\n',
+  ])
+    assert.deepEqual(inBody(body), ["birth date"], body);
+  assert.deepEqual(judge(known, [], request({ query: "bmonth=4&bday=2", body: "a=1&byear=1990" })), [
+    "birth date",
+  ]);
+  for (const body of [
+    "bmonth=4&x=1&bday=3&x=1&byear=1990",
+    "bmonth=4&x=1&byear=1990",
+    "page=4&x=1&size=2&x=1&offset=1990",
+    "dob=4&x=1&year=1990",
+  ])
+    assert.equal(inBody(body), "pass", body);
+});
+
+test("an email is found with a tag added and with its own tag removed", () => {
+  for (const text of [
+    "marisol.tenley+shop@example.com",
+    "Marisol.Tenley+a.b-c@example.com",
+    "e=marisol.tenley%2Bshop%40example.com",
+    "e=marisol%2Etenley%252Bshop%2540example.com",
+    '{"e":"marisol.tenley\\u002bshop\\u0040example.com"}',
+    "marisol.tenley&#43;shop&commat;example.com",
+    base64("marisol.tenley+shop@example.com"),
+  ]) {
+    assert.deepEqual(inBody(text), ["email"], text);
+    assert.equal(inBody(text, ["email"]), "pass", text);
+  }
+  assert.deepEqual(inBody("marisol.tenley+shop@example.org"), ["full name"]);
+  const withTag = prepare({ email: ["marisol+home@example.com"] });
+  for (const text of ["marisol+home@example.com", "marisol@example.com", "marisol+x@example.com"])
+    assert.deepEqual(inBody(text, [], withTag), ["email"], text);
+});
+
+test("the hex text and the hashes of an email are found", () => {
+  const email = "marisol.tenley@example.com";
+  const stored = prepare({ email: ["Marisol.Tenley@example.com"] });
+  const hex = Buffer.from(email).toString("hex");
+  const forms = [hex, hex.toUpperCase(), Buffer.from(`to ${email} now`).toString("hex")];
+  for (const kind of ["md5", "sha1", "sha256"]) {
+    const digest = createHash(kind).update(email).digest();
+    forms.push(digest.toString("hex"), digest.toString("hex").toUpperCase());
+    forms.push(digest.toString("base64"), digest.toString("base64url"));
+    forms.push(encodeURIComponent(digest.toString("base64")));
+  }
+  for (const form of forms) {
+    assert.deepEqual(inBody(`{"em":"${form}"}`, [], stored), ["email"], form);
+    assert.deepEqual(judge(stored, [], request({ query: `v=1&em=${form}` })), ["email"], form);
+    assert.equal(inBody(form, ["email"], stored), "pass", form);
+  }
+  assert.equal(inBody(createHash("sha256").update("other@example.com").digest("hex"), [], stored), "pass");
+});
+
+test("a full name is found in separate parts of a path", () => {
+  const inPath = (path: string, details = known) => judge(details, [], request({ path }));
+  assert.deepEqual(inPath("/first/Marisol/last/Tenley"), ["full name"]);
+  assert.deepEqual(inPath("/tenley/x/%4Darisol"), ["full name"]);
+  const headers = [{ name: "referer", value: "https://a.example.com/first/Marisol/last/Tenley?x=1" }];
+  assert.deepEqual(judge(known, [], request({ headers })), ["full name"]);
+  assert.equal(inPath("/first/Marisol/last/Other"), "pass");
+  const initial = prepare({ "full name": ["M Tenley"] });
+  assert.deepEqual(inPath("/first/M/last/Tenley", initial), ["full name"]);
+  assert.equal(inPath("/m/shop/tenley", initial), "pass");
+});
+
+test("a first name of one letter is found beside the last name only", () => {
+  const initial = prepare({ "full name": ["M Tenley"] });
+  for (const text of ["M Tenley", "M. Tenley", "Tenley, M", "first=M&x=1&last=Tenley"])
+    assert.deepEqual(inBody(text, [], initial), ["full name"], text);
+  for (const text of ["size=M&color=red", "m", "Tenley"])
+    assert.equal(inBody(text, [], initial), "pass", text);
+});
+
+test("a name field of more than 20 characters is found", () => {
+  const long = prepare({ "full name": ["Maximiliana-Bernadetta Featherstonehaugh-Larkspur"] });
+  const body = "first=Maximiliana-Bernadetta&x=1&last=Featherstonehaugh-Larkspur";
+  assert.deepEqual(inBody(body, [], long), ["full name"]);
+});
+
+test("a detail is found under five levels of escapes", () => {
+  let text = everyByte("marisol.tenley@example.com");
+  for (let level = 1; level < 5; level += 1) text = encodeURIComponent(text);
+  assert.deepEqual(inBody(text), ["email"]);
+});
+
+test("a cookie and an authorization header are searched", () => {
+  const email = "marisol.tenley@example.com";
+  for (const [name, value, detail] of [
+    ["cookie", `id=1; mail=${encodeURIComponent(email)}`, "email"],
+    ["cookie", "first=Marisol; theme=dark; last=Tenley", "full name"],
+    ["authorization", `Basic ${base64(`${email}:x`)}`, "email"],
+    ["authorization", `Bearer ${base64('{"alg":"x"}')}.${base64(`{"email":"${email}"}`)}.x`, "email"],
+  ] as const) {
+    const sent = request({ headers: [{ name, value }] });
+    assert.deepEqual(judge(known, [], sent), [detail], value);
+    assert.equal(judge(known, [detail], sent), "pass", value);
+  }
+});
+
+test("ordinary requests pass", () => {
+  const everything = prepare({
+    ...person,
+    "full name": ["Marisol Tenley", "M Tenley"],
+    "street address": ["482 North Larkspur Avenue, Apt 9"],
+    state: ["OR", "IN", "ME"],
+    "zip code": ["62799-1234"],
+  });
+  const ordinary: Partial<OutgoingRequest>[] = [
+    { path: "/search", query: "q=log+in+or+sign+up+for+me" },
+    { path: "/search", query: "q=best+avenue+in+north+springfield" },
+    { path: "/search", query: "q=weather+oregon+april+2" },
+    { path: "/s", query: "k=larkspur+seeds&ref=nb_sb_noss&crid=2X4B90" },
+    { path: "/collect", query: "v=2&tid=G-4B2C90XY&cid=1990402.1713222145&sr=1920x1080&_s=4" },
+    {
+      path: "/tr",
+      query: "id=402199004021&ev=PageView&dl=https%3A%2F%2Fshop.example.com%2Fin%2Fme&ts=1713222145990",
+    },
+    { path: "/pixel", query: `em=${createHash("sha256").update("nobody@example.com").digest("hex")}` },
+    { path: "/orders/482-1990402-6279901", query: "status=IN&sort=OR" },
+    { path: "/archive/2024/04/02/north-avenue" },
+    { path: "/calendar", query: "month=4&day=2&year=2027" },
+    { path: "/calendar", query: "from=04/02/27&to=04/09/27" },
+    { path: "/lib/jquery/4.2.90/jquery.min.js", query: "v=4.2.90" },
+    { path: "/list", query: "page=4&size=20&offset=1990" },
+    { path: "/movies", query: "year=1990&genre=drama&page=4" },
+    { path: "/map", query: "ll=39.7817,-89.6501&z=14&near=Springfield" },
+    { path: "/stores", query: "zip=62799&state=OR&city=Springfield" },
+    { path: "/me/in/or", query: "size=M&color=red" },
+    {
+      headers: [
+        { name: "user-agent", value: "Mozilla/5.0 (X11; Linux x86_64) Chrome/149.0.0.0 Safari/537.36" },
+      ],
+    },
+    { headers: [{ name: "cookie", value: "_ga=GA1.1.1990402.1713222145; lang=en; consent=OK" }] },
+    {
+      body: '{"event":"click","t":1713222145990,"order":"55501344","items":[4,2,90],"note":"SIGN IN OR ELSE"}',
+    },
+  ];
+  assert.equal(ordinary.length, 20);
+  for (const sent of ordinary)
+    assert.equal(judge(everything, [], request(sent)), "pass", JSON.stringify(sent));
+});
+
 test("a match needs a word border", () => {
   const short = prepare({ "full name": ["Ann Lee"], email: ["ann@example.com"] });
   assert.equal(inBody("the channel leeway", [], short), "pass");
@@ -266,12 +527,17 @@ test("a large body is judged in time", () => {
     "{\n".repeat(largest / 2),
     "<&#".repeat(largest / 3),
     Buffer.alloc((largest / 4) * 3, 7).toString("base64"),
+    "marisol.tenley+".repeat(largest / 15),
+    "/a".repeat(largest / 2),
+    "m=4&".repeat(largest / 4),
+    "04/02/".repeat(largest / 6),
+    `[${"4,".repeat(largest / 2 - 2)}4]`,
   ];
   for (const body of bodies) {
     const started = performance.now();
     inBody(body, ["email"]);
     const spent = performance.now() - started;
-    assert.ok(spent < 2000, `${body.slice(0, 12)} took ${Math.round(spent)} ms`);
+    assert.ok(spent < 1000, `${body.slice(0, 12)} took ${Math.round(spent)} ms`);
   }
 });
 

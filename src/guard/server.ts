@@ -8,7 +8,7 @@ import {
   status,
 } from "@grpc/grpc-js";
 import type { DetailName } from "../core/types.ts";
-import { guardName } from "../openshell/policy.ts";
+import { canonicalPath, guardName } from "../openshell/policy.ts";
 import { isEncoded, largestBody, readBody } from "./body.ts";
 import { contract } from "./contract.ts";
 import { isDetailName, watchDetails } from "./details.ts";
@@ -24,7 +24,7 @@ type Only = { path: string; query: string; body: string };
 type Preflight = {
   config?: Config;
   request?: {
-    target?: { method?: string; host?: string; path?: string; query?: string };
+    target?: { scheme?: string; method?: string; host?: string; path?: string; query?: string };
     headers?: Header[];
   };
   declared_body_bytes?: number;
@@ -87,16 +87,16 @@ const readConfig = (config: Config | undefined): { allow: DetailName[]; only: On
   return { allow: names, only: readOnly(only) };
 };
 
-const decoded = (path: string) => {
+const canonical = (path: string) => {
   try {
-    return decodeURIComponent(path);
+    return canonicalPath(path);
   } catch {
     return undefined;
   }
 };
 
 const isApproved = (only: Only, { method, path, query }: OutgoingRequest) =>
-  method === "POST" && (path === only.path || decoded(path) === only.path) && query === only.query;
+  method === "POST" && canonical(path) === only.path && query === only.query;
 
 const refusals = {
   cannot_inspect: "The guard can't read this request",
@@ -136,7 +136,8 @@ const log = (request: OutgoingRequest | undefined, known: Known | undefined, ver
   );
 };
 
-const opensWebSocket = (headers: Header[]) => headers.some(({ name }) => /^sec-websocket-key$/i.test(name));
+const opensWebSocket = (scheme: string, headers: Header[]) =>
+  /^wss?$/i.test(scheme) || headers.some(({ name }) => /^sec-websocket-key$/i.test(name));
 
 const evaluate = (stream: ServerDuplexStream<Event, object>, details: () => Known | undefined) => {
   let request: OutgoingRequest | undefined;
@@ -153,7 +154,7 @@ const evaluate = (stream: ServerDuplexStream<Event, object>, details: () => Know
   };
 
   const readHead = (preflight: Preflight) => {
-    const { method = "", host = "", path = "", query = "" } = preflight.request?.target ?? {};
+    const { scheme = "", method = "", host = "", path = "", query = "" } = preflight.request?.target ?? {};
     const headers = preflight.request?.headers ?? [];
     request = { method, host, path, query, headers };
     ({ allow, only } = readConfig(preflight.config));
@@ -163,8 +164,7 @@ const evaluate = (stream: ServerDuplexStream<Event, object>, details: () => Know
       if (!isApproved(only, request) || (!hasBody && only.body !== "")) return finish("another_request");
       request = { ...request, path: "", query: "" };
     }
-    if (opensWebSocket(headers) || (!known && !only && (hasBody || query !== "")))
-      return finish("cannot_inspect");
+    if (opensWebSocket(scheme, headers) || (!known && !only)) return finish("cannot_inspect");
     const verdict = known ? judge(known, allow, request) : "pass";
     if (verdict !== "pass") return finish(verdict);
     if (!hasBody) return finish("pass", { preflight_result: { continue_without_body: {} } });

@@ -51,7 +51,7 @@ const globCharacter = /[*?[\]{}!\\]/;
 
 const loginName = /^[a-z][a-z0-9-]{1,40}$/;
 
-const canonicalPath = (path: string) => {
+export const canonicalPath = (path: string) => {
   const segments = path.split("/");
   if (segments[0] !== "" || segments.length < 2) throw new Error("This link has no path");
   const decoded = segments.map((segment) => {

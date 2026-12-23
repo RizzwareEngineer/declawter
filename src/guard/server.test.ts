@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { type ClientDuplexStream, credentials, type ServiceError, status } from "@grpc/grpc-js";
+import { networkFor } from "../openshell/policy.ts";
 import { contract } from "./contract.ts";
 import { startGuard } from "./server.ts";
 
@@ -78,6 +79,8 @@ const setUp = async (t: TestContext, details: object | null = person) => {
 };
 
 type Sent = {
+  scheme?: string;
+  limit?: number;
   allow?: string[];
   method?: string;
   host?: string;
@@ -92,7 +95,7 @@ const preflight = (sent: Sent) => ({
   preflight: {
     request: {
       target: {
-        scheme: "https",
+        scheme: sent.scheme ?? "https",
         host: sent.host ?? "shop.example.com",
         port: 443,
         method: sent.method ?? "POST",
@@ -103,7 +106,7 @@ const preflight = (sent: Sent) => ({
     },
     config: sent.config ?? struct({ allow: sent.allow ?? [] }),
     permitted_body_modes: sent.modes ?? ["HTTP_BODY_MODE_WHOLE_BODY", "HTTP_BODY_MODE_DUPLEX"],
-    limits: { max_whole_body_bytes: 262144 },
+    limits: { max_whole_body_bytes: sent.limit ?? 262144 },
     ...(sent.declared === null ? {} : { declared_body_bytes: sent.declared ?? 0 }),
   },
 });
@@ -233,16 +236,54 @@ test("a request that the guard can't read is denied", async (t) => {
     assert.equal(code(await sendHead(guard, sent)), "cannot_inspect", JSON.stringify(sent));
 });
 
-test("without known details, a query or a body is denied and the rest passes", async (t) => {
-  const all = await setUp(t, null);
-  assert.equal(code(await sendHead(all, { query: "a=1" })), "cannot_inspect");
-  assert.equal(code(await sendHead(all, { declared: 1 })), "cannot_inspect");
-  assert.equal(code(await sendHead(all, { declared: null })), "cannot_inspect");
-  assert.ok((await sendHead(all, {}))?.preflight_result?.continue_without_body);
-  all.write("not JSON");
-  assert.equal(code(await sendHead(all, {})), "cannot_inspect");
-  all.write(JSON.stringify(person));
-  assert.ok((await sendHead(all, { query: "a=1" }))?.preflight_result?.continue_without_body);
+test("without known details, every request is denied until the file holds one", async (t) => {
+  for (const details of [null, {}]) {
+    const guard = await setUp(t, details);
+    for (const sent of [
+      {},
+      { method: "GET", path: "/" },
+      { query: "a=1" },
+      { declared: 1 },
+      { declared: null },
+    ])
+      assert.equal(code(await sendHead(guard, sent)), "cannot_inspect", JSON.stringify(sent));
+    guard.write("not JSON");
+    assert.equal(code(await sendHead(guard, {})), "cannot_inspect");
+    guard.write(JSON.stringify(person));
+    assert.ok((await sendHead(guard, { query: "a=1" }))?.preflight_result?.continue_without_body);
+  }
+});
+
+test("a WebSocket is denied by its scheme and by its headers", async (t) => {
+  const guard = await setUp(t);
+  for (const sent of [
+    { scheme: "ws" },
+    { scheme: "wss" },
+    { scheme: "WSS" },
+    { headers: [{ name: "Sec-WebSocket-Key", value: "x" }] },
+  ])
+    assert.equal(code(await sendHead(guard, { method: "GET", ...sent })), "cannot_inspect");
+  assert.ok((await sendHead(guard, { scheme: "http" }))?.preflight_result?.continue_without_body);
+});
+
+test("the body limit is the smaller one of the offered limit and our own", async (t) => {
+  const guard = await setUp(t);
+  for (const [limit, expected] of [
+    [1000, 1000],
+    [4_194_304, 262_144],
+  ] as const) {
+    const answer = await sendHead(guard, { declared: 5, limit });
+    assert.equal(answer?.preflight_result?.inspect?.whole_body.max_body_bytes, expected);
+  }
+});
+
+test("a cookie and an authorization header with a detail are denied", async (t) => {
+  const guard = await setUp(t);
+  for (const header of [
+    { name: "cookie", value: `id=1; mail=${email}` },
+    { name: "authorization", value: `Basic ${Buffer.from(`${email}:x`).toString("base64")}` },
+  ])
+    assert.deepEqual(labels(await sendHead(guard, { headers: [header] })), ["email"], header.name);
 });
 
 test("two streams at once don't mix", async (t) => {
@@ -263,6 +304,20 @@ test("a stream out of order is denied, and one that is cancelled leaves the guar
   const early = guard.open();
   early.stream.write({ whole_body: { data: Buffer.from("x") } });
   assert.equal(code(await early.answer()), "cannot_inspect");
+
+  const begun = guard.open();
+  begun.stream.write({ begin: {} });
+  assert.equal(code(await begun.answer()), "cannot_inspect");
+
+  const second = guard.open();
+  second.stream.write(preflight({ declared: 5 }));
+  await second.answer();
+  const lines = guard.lines.length;
+  second.stream.write({ whole_body: { data: Buffer.from("x") } });
+  second.stream.write({ whole_body: { data: Buffer.from(email) } });
+  assert.ok((await second.answer())?.whole_body_result?.unchanged);
+  assert.equal(await second.answer(), undefined);
+  assert.equal(guard.lines.length, lines + 1);
 
   const twice = guard.open();
   twice.stream.write(preflight({ declared: 5 }));
@@ -325,6 +380,8 @@ test("a request that differs in any part from the approved one is denied", async
     { path: "/u/a@c" },
     { path: "/u/a%2540b" },
     { path: "/u/%" },
+    { path: "/u%2Fa@b" },
+    { path: "/u/./a@b" },
     { query: "" },
     { query: `${link.query}&more=1` },
     { query: link.query.replace("t=1", "t=2") },
@@ -339,6 +396,46 @@ test("a request that differs in any part from the approved one is denied", async
     const denied = await sendBody(guard, { ...exact, declared: null }, body);
     assert.equal(code(denied), "another_request", body);
   }
+});
+
+test("the approved path is compared in one form", async (t) => {
+  const guard = await setUp(t);
+  const send = (approved: string, path: string) => {
+    const opening = {
+      type: "one-request",
+      site: "www.example.com",
+      path: approved,
+      query: "",
+      body: "",
+    } as const;
+    const { network_middlewares } = networkFor({ openings: [opening], details: [] });
+    const config = struct({ ...network_middlewares["personal-details-1"]?.config });
+    return sendHead(guard, { path, config });
+  };
+  for (const [approved, path] of [
+    ["/a%2541", "/a%2541"],
+    ["/a%41", "/aA"],
+    ["/aA", "/a%41"],
+    ["/caf%C3%A9", "/caf%c3%a9"],
+  ] as const)
+    assert.ok((await send(approved, path))?.preflight_result, `${approved} ${path}`);
+  for (const [approved, path] of [
+    ["/a%2541", "/a%41"],
+    ["/a%2541", "/aA"],
+    ["/a%41", "/a%2541"],
+    ["/a/b", "/a%2Fb"],
+    ["/a/b", "/a%2fb"],
+    ["/a%252Fb", "/a%2Fb"],
+    ["/a%252Fb", "/a/b"],
+  ] as const)
+    assert.equal(code(await send(approved, path)), "another_request", `${approved} ${path}`);
+});
+
+test("the approved body is not searched for personal details", async (t) => {
+  const guard = await setUp(t);
+  const body = `email=${email}&phone=5550134467`;
+  const config = struct({ allow: [], only: { ...link, body } });
+  assert.ok((await sendBody(guard, { ...exact, config }, body))?.whole_body_result?.unchanged);
 });
 
 test("the headers of the approved request are still searched for personal details", async (t) => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -39,6 +39,20 @@ test("the details are read, and read again when the file changes or goes away", 
   assert.equal(judge(second, [], mail("one@example.com")), "pass");
   rmSync(file);
   assert.equal(current(), undefined);
+});
+
+test("a change that keeps the size and the modified time is seen", (t) => {
+  const { file, write, current } = setUp(t);
+  const modified = new Date("2026-01-02T03:04:05Z");
+  write({ email: "one@example.com" });
+  utimesSync(file, modified, modified);
+  const first = current();
+  write({ email: "two@example.com" });
+  utimesSync(file, modified, modified);
+  const second = current();
+  assert.ok(first && second);
+  assert.equal(judge(second, [], mail("one@example.com")), "pass");
+  assert.deepEqual(judge(second, [], mail("two@example.com")), ["email"]);
 });
 
 test("a file without any detail counts as missing", (t) => {
