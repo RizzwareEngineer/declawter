@@ -1,3 +1,16 @@
+import { commonWords } from "../guard/common-words.ts";
+import {
+  datePattern,
+  emailInText,
+  escapedPunctuation,
+  fold,
+  isStreetType,
+  outsideOfWord,
+  phoneInText,
+  shortDate,
+  streetShape,
+  unitInText,
+} from "../guard/spellings.ts";
 import { type DetailName, type Details, detailNames, type Plan } from "./types.ts";
 
 export const commands = [
@@ -85,31 +98,204 @@ const partsToCover = (fullName: string) => {
 const shortState = ({ name, value }: { name: string; value: string }) =>
   name === "state" && value.length === 2;
 
-export const cover = (page: string, details: Details, username?: string) => {
+type Span = { name: string; start: number; end: number };
+type Place = { from: number; start: number; end: number; exact: boolean };
+type Folded = { page: string; text: string; places: Place[] };
+type Spot = Span & { gaps: string[]; from: number; to: number };
+type Spelling = {
+  name: DetailName;
+  pattern: RegExp;
+  finish: (spot: Spot, folded: Folded) => Span | undefined;
+};
+
+const separator = `${escapedPunctuation.source}|\\\\[nrt]`;
+const escapes = new RegExp(separator, "giu");
+const escapeOrWord = new RegExp(`${separator}|([\\p{L}\\p{M}\\p{N}\\p{Cf}]+)`, "giu");
+
+const foldWithPlaces = (page: string): Folded => {
+  const places: Place[] = [];
+  let text = " ";
+  for (const { 1: word, index } of page.matchAll(escapeOrWord)) {
+    if (word === undefined) continue;
+    const folded = fold(word).trim();
+    if (folded === "") continue;
+    places.push({
+      from: text.length,
+      start: index,
+      end: index + word.length,
+      exact: folded.length === word.length,
+    });
+    text += `${folded} `;
+  }
+  return { page, text, places };
+};
+
+const placeAt = (places: Place[], at: number) => {
+  let [low, high] = [0, places.length - 1];
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if ((places[middle]?.from ?? 0) <= at) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+};
+
+const spotOf = (name: string, from: number, to: number, { page, places }: Folded): Spot | undefined => {
+  const [firstAt, lastAt] = [placeAt(places, from), placeAt(places, to - 1)];
+  const [first, last] = [places[firstAt], places[lastAt]];
+  if (!first || !last) return undefined;
+  const start = first.exact ? first.start + from - first.from : first.start;
+  const end = last.exact ? last.start + to - last.from : last.end;
+  const inside = places.slice(firstAt, lastAt + 1);
+  const gaps = inside.slice(1).map((place, at) => page.slice(inside[at]?.end, place.start));
+  return { name, start, end, gaps, from, to };
+};
+
+const finishPhone = (spot: Spot, { page }: Folded): Span | undefined => {
+  if (spot.gaps.map((gap) => gap.replace(escapes, "")).some((gap) => gap.length > 4 || /[,;:$=<>]/.test(gap)))
+    return undefined;
+  const opened = /^(?:(?!\(|%(?:25)*28).)*?(?:\)|%(?:25)*29)/is.test(page.slice(spot.start, spot.end));
+  const sign = opened ? /(?:\+|%(?:25){0,3}2b)?(?:\(|%(?:25){0,3}28)$/i : /(?:\+|%(?:25){0,3}2b)$/i;
+  const before = sign.exec(page.slice(Math.max(0, spot.start - 24), spot.start))?.[0].length ?? 0;
+  return { ...spot, start: spot.start - before };
+};
+
+const finishDate = (spot: Spot, { page }: Folded): Span | undefined => {
+  if (/\p{L}/u.test(page.slice(spot.start, spot.end).replace(escapes, ""))) return spot;
+  const [gap = "", other = ""] = spot.gaps;
+  if (gap !== other || !/^(?:[\s./_+\p{Pd}]{0,3}|[%\\&=].*)$/isu.test(gap)) return undefined;
+  if (gap.trim() === "") return spot;
+  const [before, after] = [page.slice(Math.max(0, spot.start - 24), spot.start), page.slice(spot.end)];
+  const goesOn =
+    (before.endsWith(gap) && /\d$/.test(before.slice(0, -gap.length))) ||
+    (after.startsWith(gap) && /\d/.test(after[gap.length] ?? ""));
+  return goesOn ? undefined : spot;
+};
+
+const finishStreet =
+  (unit: RegExp, untyped: boolean) =>
+  (spot: Spot, folded: Folded): Span | undefined => {
+    const { page, text } = folded;
+    const written = page.slice(spot.start, spot.end);
+    if (/^\d/.test(written) && /[,;:!?]|\.\s/.test(spot.gaps[0]?.replace(escapes, "") ?? ""))
+      return undefined;
+    if (untyped) {
+      const words = text.slice(spot.from, spot.to).split(" ").slice(1);
+      const next = text.slice(spot.to + 1, spot.to + 40).split(" ", 1)[0] ?? "";
+      if (/(?<![\p{L}\p{N}])\p{Ll}/u.test(written.replace(escapes, " ")) || isStreetType(next))
+        return undefined;
+      const isOrdinary = words.every((word) => commonWords.has(word));
+      if (isOrdinary && /^[ \t+]+[\p{L}\p{N}]/u.test(page.slice(spot.end, spot.end + 24))) return undefined;
+    }
+    unit.lastIndex = spot.to;
+    const more = unit.exec(text)?.[0].length ?? 0;
+    return more === 0 ? spot : spotOf(spot.name, spot.from, spot.to + more, folded);
+  };
+
+const spellingsOf = (details: Details): Spelling[] => [
+  ...(details.phone ?? []).map(
+    (value): Spelling => ({ name: "phone", pattern: phoneInText(value), finish: finishPhone }),
+  ),
+  ...(details["birth date"] ?? []).map(
+    (value): Spelling => ({ name: "birth date", pattern: datePattern(value), finish: finishDate }),
+  ),
+  ...(details["street address"] ?? []).flatMap((value) => {
+    const unit = unitInText(value);
+    return streetShape(value)
+      .patterns.filter(({ inPiece, untyped }) => !inPiece || untyped)
+      .map(
+        ({ pattern, untyped = false }): Spelling => ({
+          name: "street address",
+          pattern,
+          finish: finishStreet(unit, untyped),
+        }),
+      );
+  }),
+];
+
+const literalsOf = (details: Details, username?: string) => {
   const known = [
     ...detailNames.flatMap((name) => (details[name] ?? []).map((value) => ({ name, value }))),
     ...(details["full name"] ?? []).flatMap(partsToCover),
     ...(username ? [{ name: "username", value: username }] : []),
   ].sort((a, b) => b.value.length - a.value.length);
-  if (known.length === 0) return page;
   const values = known
-    .map((each) =>
-      shortState(each) ? `((?-i:${escaped(each.value.toUpperCase())}))` : `(${escaped(each.value)})`,
-    )
-    .join("|");
-  return page.replace(
-    new RegExp(`(?<![\\p{L}\\p{N}])(?:${values})(?![\\p{L}\\p{N}])`, "giu"),
-    (_all, ...found) => `{{${known[found.findIndex((value) => value !== undefined)]?.name}}}`,
-  );
+    .filter(({ name }) => name !== "email")
+    .map((each) => ({
+      name: each.name,
+      form: shortState(each) ? `(?-i:${escaped(each.value.toUpperCase())})` : escaped(each.value),
+    }));
+  const pattern = new RegExp(outsideOfWord(values.map(({ form }) => `(${form})`).join("|") || "(?!)"), "giu");
+  return { names: values.map(({ name }) => name), pattern };
 };
 
+const union = (spans: Span[]) => {
+  const joined: (Span & { longest: number })[] = [];
+  for (const span of spans.toSorted((a, b) => a.start - b.start || b.end - a.end)) {
+    const last = joined.at(-1);
+    const length = span.end - span.start;
+    if (!last || span.start >= last.end) joined.push({ ...span, longest: length });
+    else {
+      if (length > last.longest) Object.assign(last, { name: span.name, longest: length });
+      last.end = Math.max(last.end, span.end);
+    }
+  }
+  return joined;
+};
+
+const coverWith = (details: Details, username?: string) => {
+  const literals = literalsOf(details, username);
+  const direct = [
+    ...(details.email ?? []).map((value) => ({ name: "email", pattern: emailInText(value) })),
+    ...(details["birth date"] ?? []).map((value) => ({
+      name: "birth date",
+      pattern: shortDate(value).pattern,
+    })),
+  ];
+  const spellings = spellingsOf(details);
+  return (page: string) => {
+    const spans: Span[] = direct.flatMap(({ name, pattern }) =>
+      Array.from(page.matchAll(pattern), ({ 0: { length }, index }) => ({
+        name,
+        start: index,
+        end: index + length,
+      })),
+    );
+    for (const { index, 0: found, ...groups } of page.matchAll(literals.pattern)) {
+      const at = literals.names.findIndex((_, each) => groups[each + 1] !== undefined);
+      spans.push({ name: literals.names[at] ?? "", start: index, end: index + found.length });
+    }
+    if (spellings.length > 0) {
+      const folded = foldWithPlaces(page);
+      for (const { name, pattern, finish } of spellings)
+        for (const { index, 0: found } of folded.text.matchAll(pattern)) {
+          const spot = spotOf(name, index, index + found.length, folded);
+          const span = spot && finish(spot, folded);
+          if (span) spans.push(span);
+        }
+    }
+    let covered = "";
+    let from = 0;
+    for (const { name, start, end } of union(spans)) {
+      covered += `${page.slice(from, start)}{{${name}}}`;
+      from = end;
+    }
+    return covered + page.slice(from);
+  };
+};
+
+export const cover = (page: string, details: Details, username?: string) =>
+  coverWith(details, username)(page);
+
 export const coverAll = (value: unknown, details: Details, username?: string): unknown => {
-  if (typeof value === "string") return cover(value, details, username);
-  if (Array.isArray(value)) return value.map((item) => coverAll(item, details, username));
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [name, coverAll(item, details, username)]),
-  );
+  const coverText = coverWith(details, username);
+  const coverEach = (each: unknown): unknown => {
+    if (typeof each === "string") return coverText(each);
+    if (Array.isArray(each)) return each.map(coverEach);
+    if (each === null || typeof each !== "object") return each;
+    return Object.fromEntries(Object.entries(each).map(([name, item]) => [name, coverEach(item)]));
+  };
+  return coverEach(value);
 };
 
 const plain = (value: string | undefined, what: string) => {

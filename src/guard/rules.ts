@@ -3,7 +3,34 @@ import { constants, gunzipSync, inflateSync } from "node:zlib";
 import { type DetailName, type Details, detailNames } from "../core/types.ts";
 import { commonWords } from "./common-words.ts";
 import { type Field, fieldsOf, segmentsOf } from "./fields.ts";
-import { streetTypes } from "./street-types.ts";
+import {
+  anyOf,
+  bordered,
+  breakLetter,
+  compass,
+  dateParts,
+  datePattern,
+  emailParts,
+  escapedPunctuation,
+  fold,
+  houseNumber,
+  isAscii,
+  joined,
+  loose,
+  phoneDigits,
+  phoneForms,
+  phonePattern,
+  plain,
+  type Respelling,
+  type Shape,
+  type StreetParts,
+  shortDate,
+  streetShape,
+  streetType,
+  tagged,
+  whole,
+  wordsOf,
+} from "./spellings.ts";
 
 export type Header = { name: string; value: string | Uint8Array };
 export type OutgoingRequest = {
@@ -20,18 +47,17 @@ export type Known = {
   streetParts: StreetParts[];
   phoneParts: RegExp[][];
   birthDates: BirthDate[];
+  birthTimes: BirthTimes | undefined;
   parts: RegExp;
   respellings: Respelling[];
   hashes: Hashes;
 };
 
-type Pattern = { name: DetailName; pattern: RegExp; inPiece?: RegExp; onlyInLowerCase?: true; weak?: true };
-type Shape = Omit<Pattern, "name">;
+type Pattern = Shape & { name: DetailName };
 type NameParts = { first: RegExp; longFirst: RegExp; last: RegExp; initial: RegExp; common: boolean };
-type StreetParts = { number: RegExp; typed: RegExp | undefined; untyped: RegExp | undefined };
 type BirthDate = Record<DatePart, RegExp>;
+type BirthTimes = { alone: RegExp; inside: RegExp };
 type DatePart = "month" | "day" | "year";
-type Respelling = { pattern: RegExp; full: string };
 type Hashes = Map<string, { digest: string; meaning: string }[]>;
 type PlacedField = Field & { folded: string; at: number };
 type Reading = { text: string; noisy: boolean };
@@ -41,7 +67,9 @@ type Search = {
   fieldsRead: number;
   sources: Map<string, number>;
   texts: Map<string, Reading & { depth: number }>;
+  unpacked: Map<string, Reading | undefined>;
   charactersLeft: number;
+  birthTime: boolean;
   unread: boolean;
 };
 type Match = { name: DetailName; start: number; end: number; weak: boolean };
@@ -54,6 +82,8 @@ const deepestBase64 = 2;
 const mostCharacters = 2_400_000;
 const longestValue = 200;
 const mostUnpacked = 600_000;
+const longestChance = 16_384;
+const costOfUnpacking = 1000;
 const nearby = 40;
 const nearbyInDate = 8;
 const costOfField = 8;
@@ -64,22 +94,6 @@ const noise = new RegExp(
   "gsu",
 );
 
-const escapesOf = (hex: string, decimal: string, names: string) =>
-  [
-    `%(?:25)*(?:u00)?${hex}`,
-    `\\\\(?<!\\\\\\\\)\\\\*(?:(?:u00|x)${hex}|u\\{0*${hex}\\})`,
-    `=(?<=[a-z0-9]=)${hex}(?=[a-z])`,
-    `&(?:amp;)*(?:#x0*${hex}|#0*${decimal}|${names});`,
-  ].join("|");
-const punctuationName = "(?:commat|period|comma|lowbar|plus|sol|nbsp)";
-const escapedPunctuation = new RegExp(
-  escapesOf(
-    "(?:2[0-9a-f]|3[a-f]|40|5[b-f]|60|7[b-e])",
-    "(?:3[2-9]|4[0-7]|5[89]|6[0-4]|9[1-6]|12[3-6])",
-    punctuationName,
-  ),
-  "gi",
-);
 const escapedBreak =
   /%(?:25)*(?:0[9ad]|2[26cf]|3[a-e]|5[b-d]|7[b-d])|(?<!\\)\\+u00(?:2[26cf]|3[a-e])|&(?:amp;)*quot;/gi;
 const breaks = new RegExp(
@@ -90,44 +104,6 @@ const breakCharacter = (escaped: string) =>
   escaped.endsWith(";") ? '"' : String.fromCharCode(Number.parseInt(escaped.slice(-2), 16));
 const accentEntity = /&([a-z])(?:acute|grave|circ|uml|tilde|cedil|ring|caron|slash|strok);/gi;
 const ligatureEntity = /&(sz|ae|oe)lig;/gi;
-
-const plainLetters: Record<string, string> = {
-  ß: "ss",
-  ẞ: "SS",
-  æ: "ae",
-  Æ: "AE",
-  œ: "oe",
-  Œ: "OE",
-  ø: "o",
-  Ø: "O",
-  ł: "l",
-  Ł: "L",
-  đ: "d",
-  Đ: "D",
-};
-
-const isAscii = (text: string) => !/[^\0-\x7f]/.test(text);
-const inLatin = (text: string) =>
-  text
-    .normalize("NFKD")
-    .replace(/[\p{M}\p{Cf}]/gu, "")
-    .replace(/[ßẞæÆœŒøØłŁđĐ]/g, (letter) => plainLetters[letter] ?? letter)
-    .replace(/[^\p{L}\p{N}]+/gu, " ");
-const plain = (text: string) => {
-  const readable = text.replace(escapedPunctuation, " ");
-  return ` ${(isAscii(readable) ? readable.replace(/[^A-Za-z0-9]+/g, " ") : inLatin(readable)).trim()} `;
-};
-
-const fold = (text: string) => plain(text).toLowerCase();
-const wordsOf = (text: string) => fold(text).split(" ").filter(Boolean);
-const joined = (words: string[]) => words.join(" ?");
-const bordered = (pattern: string) => new RegExp(`(?<= )(?:${pattern})(?= )`, "g");
-const whole = (pattern: string) => new RegExp(`^ (?:${pattern}) $`);
-
-const anyOf = (forms: string[]) => {
-  const different = [...new Set(forms.filter(Boolean))];
-  return different.length > 1 ? `(?:${different.join("|")})` : (different[0] ?? "");
-};
 
 const digestKinds = ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"];
 const shortestDigest = 22;
@@ -157,7 +133,6 @@ const nameWords = (value: string) => {
 
 const linkingWords =
   "(?:a|an|and|any|are|be|each|for|he|her|his|i|in|is|it|its|my|not|of|on|one|or|our|she|that|the|their|they|this|to|we|you|your)";
-const breakLetter = "ǂ";
 const never = /(?!)/;
 const wholePiece = (pattern: string) =>
   new RegExp(`(?:^|${breakLetter}) (?:${pattern}) (?=$|${breakLetter})`);
@@ -202,16 +177,6 @@ const nameShape = (value: string): { patterns: Shape[]; parts?: NameParts } => {
   };
 };
 
-const phoneDigits = (value: string) => {
-  const groups = (value.split(/ext|x|#/i)[0] ?? "").match(/\d+/g) ?? [];
-  const digits = groups.join("").replace(/^1(?=\d{10}$)/, "");
-  if (digits.length < 7) throw new Error("phone needs at least 7 digits");
-  return { digits, groups };
-};
-
-const phonePattern = (value: string) =>
-  new RegExp(`(?<!\\d)(?:(?:00)?1 ?)?${joined([...phoneDigits(value).digits])}(?!\\d)`, "g");
-
 const phoneSplits = (value: string): RegExp[][] => {
   const { digits, groups } = phoneDigits(value);
   const ends = groups.slice(0, -1).map((_, at) => groups.slice(0, at + 1).join("").length);
@@ -227,192 +192,12 @@ const phoneSplits = (value: string): RegExp[][] => {
   );
 };
 
-const months = [
-  "january",
-  "february",
-  "march",
-  "april",
-  "may",
-  "june",
-  "july",
-  "august",
-  "september",
-  "october",
-  "november",
-  "december",
-];
-
-const dateParts = (value: string) => {
-  const [, year = "", month = "", day = ""] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value.trim()) ?? [];
-  const date = new Date(`${year}-${month}-${day}T00:00:00Z`);
-  if (Number.isNaN(date.getTime()) || date.getUTCDate() !== Number(day))
-    throw new Error("birth date must be a real date in the form YYYY-MM-DD");
-  const name = months[Number(month) - 1] ?? "";
-  const word = `(?:${name}|${name.slice(0, 3)}${name === "september" ? "|sept" : ""})`;
-  return { year, month, day, word };
-};
-
-const loose = (digits: string) => digits.replace(/^0/, "0?");
-
-const datePattern = (value: string) => {
-  const { year, month, day, word } = dateParts(value);
-  const [m, d] = [loose(month), `${loose(day)}(?:st|nd|rd|th)?`];
-  const orders = [
-    `${year}(?: ${m} ${loose(day)}|${month}${day})`,
-    `(?:${m} ${loose(day)} |${month}${day})${year}`,
-    `(?:${loose(day)} ${m} |${day}${month})${year}`,
-    `${word} ?${d} ?${year}`,
-    `${d} ?(?:of )?${word} ?${year}`,
-    `${year} ?${word} ?${d}`,
-  ];
-  return new RegExp(`(?<= )(?:${orders.join("|")})(?= |t\\d)`, "g");
-};
-
 const birthDateFields = (value: string): BirthDate => {
   const { year, month, day, word } = dateParts(value);
   return {
     month: whole(`${loose(month)}|${word}`),
     day: whole(loose(day)),
     year: whole(`${year}|${year.slice(2)}`),
-  };
-};
-
-const shortDate = (value: string): Respelling => {
-  const { year, month, day, word } = dateParts(value);
-  const [m, d] = [loose(month), loose(day)];
-  const orders = [
-    `(?:${m}/${d}|${d}/${m})/`,
-    `${month}([.-])${day}\\1`,
-    `${day}([.-])${month}\\2`,
-    `${d}([/.-])${word}\\3`,
-  ];
-  const before = "(?<![\\p{L}\\p{N}./-])";
-  const after = "(?![\\p{L}\\p{N}]|[./-][\\p{L}\\p{N}])";
-  return {
-    pattern: new RegExp(`${before}(?:${orders.join("|")})${year.slice(2)}${after}`, "giu"),
-    full: value.trim(),
-  };
-};
-
-const compass = [
-  ["north", "n"],
-  ["south", "s"],
-  ["east", "e"],
-  ["west", "w"],
-];
-
-const directionOf = (word: string) =>
-  (/^(north|south|n|s)?(east|west|e|w)?$/.exec(word)?.slice(1) ?? [])
-    .flatMap((part) => compass.filter((forms) => forms.includes(part)))
-    .map((forms) => `(?:${forms.join("|")})`)
-    .join(" ?");
-
-const streetType = (word: string) => streetTypes.find((forms) => forms.includes(word));
-
-const otherStreetWords = [
-  ["saint", "st"],
-  ["mount", "mt", "mnt"],
-  ["first", "1st"],
-  ["second", "2nd"],
-  ["third", "3rd"],
-  ["fourth", "4th"],
-  ["fifth", "5th"],
-  ["sixth", "6th"],
-  ["seventh", "7th"],
-  ["eighth", "8th"],
-  ["ninth", "9th"],
-  ["tenth", "10th"],
-  ["eleventh", "11th"],
-  ["twelfth", "12th"],
-  ["thirteenth", "13th"],
-  ["fourteenth", "14th"],
-  ["fifteenth", "15th"],
-  ["sixteenth", "16th"],
-  ["seventeenth", "17th"],
-  ["eighteenth", "18th"],
-  ["nineteenth", "19th"],
-  ["twentieth", "20th"],
-];
-
-const streetWord = (word: string) =>
-  directionOf(word) ||
-  anyOf(otherStreetWords.find((forms) => forms.includes(word)) ?? streetType(word) ?? [word]);
-const streetWords = (words: string[]) => joined(words.map(streetWord));
-
-const unit = "(?:apt|apartment|unit|suite|ste|floor|fl|room|rm|lot|building|bldg|space|spc|trailer|trlr)";
-const isUnit = whole(unit);
-const poBox = "(?:p ?o|post office) ?box";
-const houseNumber =
-  /^\s*(?!\d+(?:st|nd|rd|th)\s)(\d[\p{L}\d]*(?:-[\p{L}\d]+)*)(?:\s+(\d+\/\d+))?\s+(\S.*)$/iu;
-
-const withOptionalDirections = (words: string[]) => {
-  const from = words.findIndex((word) => !directionOf(word));
-  if (from < 0) return streetWords(words);
-  const to = words.findLastIndex((word) => !directionOf(word)) + 1;
-  const [before, after] = [words.slice(0, from), words.slice(to)].map(streetWords);
-  return `${before ? `(?:${before} ?)?` : ""}${streetWords(words.slice(from, to))}${after ? `(?: ?${after})?` : ""}`;
-};
-
-const streetShape = (value: string, cities: string[] = []): { patterns: Shape[]; parts?: StreetParts } => {
-  const [, box] = new RegExp(`^ ${poBox} (?:no |number )?([\\p{L}\\d]+) `, "u").exec(fold(value)) ?? [];
-  if (box)
-    return {
-      patterns: [{ pattern: bordered(`${poBox} (?:no |number )?${box}`) }],
-      parts: { number: whole(box), typed: whole(`${poBox}(?: no| number)?`), untyped: undefined },
-    };
-  const [, house, fraction = "", street = ""] =
-    value
-      .split(/[,#\n]/)
-      .map((piece) => houseNumber.exec(piece))
-      .find(Boolean) ?? [];
-  const all = wordsOf(house ? street : value);
-  const unitAt = all.findIndex((word, at) => at > 0 && isUnit.test(` ${word} `));
-  const words = unitAt < 0 ? all : all.slice(0, unitAt);
-  if (!house && words.every((word, at) => directionOf(word) || (at === words.length - 1 && streetType(word))))
-    return { patterns: [{ pattern: bordered(joined(all)) }] };
-  const number = house
-    ? `${joined(wordsOf(house))}${fraction ? `(?: ${joined(wordsOf(fraction))})?` : ""}`
-    : "";
-  const before = number ? `${number} ?` : "";
-  const after = [`$`, breakLetter, "\\d", `${unit} `, ...cities.map((city) => joined(wordsOf(city)))];
-  const numberLast = (streets: string): Shape => {
-    const pattern = `(?<= )(?:${streets}) ?${number}(?= )`;
-    return { pattern: new RegExp(pattern, "g"), inPiece: new RegExp(`${pattern} (?:${after.join("|")})`) };
-  };
-  const typesAt = words.flatMap((word, at) => (at > 0 && streetType(word) ? [at] : [])).reverse();
-  const [typeAt] = typesAt;
-  if (typeAt === undefined) {
-    const written = streetWords(words);
-    const label = words.some(streetType) ? "typed" : "untyped";
-    const field = new RegExp(`^ ${withOptionalDirections(words)}(?: ${unit} .*)? $`);
-    const parts = { number: whole(number), typed: undefined, untyped: undefined, [label]: field };
-    const patterns = [{ pattern: bordered(`${before}${written}`) }];
-    return house ? { patterns: [...patterns, numberLast(written)], parts } : { patterns };
-  }
-  const later = wordsOf(value.slice(value.indexOf(street) + street.length));
-  const streets = typesAt.map((at) => `${streetWords(words.slice(0, at))} ?${streetWord(words[at] ?? "")}`);
-  const typed = typesAt.map((at, index) => {
-    const rest = [...all.slice(at + 1), ...(house ? later : [])];
-    const tail = rest.length > 0 ? `(?: ${streetWords(rest)})?` : "";
-    return `${streets[index]}${tail}`;
-  });
-  const patterns: Shape[] = [{ pattern: bordered(`${before}(?:${typed.join("|")})`) }];
-  if (!house) return { patterns };
-  patterns.push(numberLast(streets.join("|")));
-  const name = words.slice(0, typeAt);
-  const isTelling = name.some((word) => word.length > 2 && !directionOf(word));
-  const nameOnly = bordered(`${before}${streetWords(name)}`);
-  if (isTelling) patterns.push({ pattern: nameOnly, inPiece: nameOnly });
-  const typedFields = typesAt.map(
-    (at) => `${withOptionalDirections(words.slice(0, at))} ?${streetWord(words[at] ?? "")}(?: .*)?`,
-  );
-  return {
-    patterns,
-    parts: {
-      number: whole(number),
-      typed: whole(typedFields.join("|")),
-      untyped: whole(`${withOptionalDirections(name)}(?: ${unit} .*)?`),
-    },
   };
 };
 
@@ -491,30 +276,6 @@ const zipPattern = (words: string[]) => {
   return bordered(zip ? `${zip}(?: ?${more})?` : joined(words));
 };
 
-const emailParts = (value: string) => {
-  const [, local = "", domain = ""] = /^([^\s@]+)@([^\s@]+)$/.exec(value.trim()) ?? [];
-  if (!local) throw new Error("email needs one @ between two parts");
-  return { local: local.replace(/(?<=.)\+.*$/, ""), domain };
-};
-
-const escapable = (char: string) => {
-  const code = char.charCodeAt(0);
-  const hex = code.toString(16).padStart(2, "0");
-  return `(?:\\u${hex.padStart(4, "0")}|${escapesOf(hex, String(code), punctuationName)})`;
-};
-const literal = (text: string) => text.replace(/[^\p{L}\p{M}\p{N}]/gu, escapable);
-
-const tagged = (value: string): Respelling => {
-  const { local, domain } = emailParts(value);
-  return {
-    pattern: new RegExp(
-      `${literal(`${local}+`)}[^\\s@&=,;]{1,64}?${literal("@")}(?=${literal(domain)})`,
-      "gi",
-    ),
-    full: `${local}@`,
-  };
-};
-
 const emailPattern = (value: string) => {
   const { local, domain } = emailParts(value);
   const addresses = [...new Set([value.trim(), `${local}@${domain}`])].map((text) => text.toLowerCase());
@@ -548,6 +309,27 @@ const patternsOf = (name: DetailName, value: string, details: Details): Shape[] 
   return [{ pattern: patternOf(name, value, words) }];
 };
 
+const day = 86_400;
+const hour = 3600;
+const midnights = [0, 4, 5, 6, 7, 8, 9, 10, 10.5, 11, -10].map((hours) => hours * hour);
+const isUsualDuration = (seconds: number) =>
+  Math.abs(seconds) < 1_000_000 || (seconds > 0 && seconds < 100_000_000 && seconds % day === 0);
+
+const birthTimesOf = (dates: string[]): BirthTimes | undefined => {
+  const times = dates.flatMap((date) => {
+    const { year, month, day } = dateParts(date);
+    const start = Date.parse(`${year}-${month}-${day}T00:00:00Z`) / 1000;
+    return midnights.map((midnight) => start + midnight);
+  });
+  const written = (seconds: number[]) => seconds.flatMap((each) => [each, each * 1000]).join("|") || "(?!)";
+  if (times.length === 0) return undefined;
+  const alone = written(times.filter((time) => !isUsualDuration(time)));
+  return {
+    alone: new RegExp(`^\\s*(?:${alone})(?:\\.0+)?(?:[+-]\\d{4})?\\s*$`),
+    inside: new RegExp(`(?<![\\d.])(?:${written(times)})(?!\\d)`),
+  };
+};
+
 type Written = { form: string; meaning: string };
 
 const capitals = (text: string) =>
@@ -570,13 +352,6 @@ const writtenNames = (value: string) => {
   const parts = words.length < 2 ? [] : [words.slice(0, -1).join(" "), first, last, ...last.split(/\p{Pd}/u)];
   const whole = [value, words.join(" "), `${first} ${last}`, `${last} ${first}`, `${last}, ${first}`];
   return [...parts, ...whole].flatMap((text) => same(writings(text)));
-};
-
-const phoneForms = (value: string) => {
-  const { digits, groups } = phoneDigits(value);
-  const inside = /^\s*\+/.test(value) && groups.length > 1 ? groups.slice(1).join("") : "";
-  const national = digits.length === 10 || inside.length < 6 ? [] : [inside, `0${inside}`];
-  return { digits, national };
 };
 
 const writtenPhones = (value: string) => {
@@ -731,6 +506,7 @@ export const prepare = (details: Details): Known => {
     streetParts,
     phoneParts,
     birthDates,
+    birthTimes: birthTimesOf(details["birth date"] ?? []),
     parts: new RegExp([...new Set([...parts, ...states])].join("|") || "$^", "u"),
     respellings: [...(details.email ?? []).map(tagged), ...(details["birth date"] ?? []).map(shortDate)],
     hashes: hashesOf(details),
@@ -849,22 +625,41 @@ const holdsBase64 = (text: string) =>
       }),
   );
 
-const unpack = (run: string): string | undefined => {
+const unpackUpTo = (run: string, maxOutputLength: number) => {
+  const options = { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength };
   const bytes = Buffer.from(run, "base64");
-  const options = { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: mostUnpacked };
-  const isGzip = run.startsWith("H4sI");
   try {
-    return bytesToText((isGzip ? gunzipSync : inflateSync)(bytes, options));
+    return { text: bytesToText((run.startsWith("H4sI") ? gunzipSync : inflateSync)(bytes, options)) };
   } catch (error) {
-    return isGzip || (error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE" ? undefined : "";
+    return (error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE" ? "too long" : "broken";
   }
 };
 
-const place = (fields: Field[], search: Search, { parts }: Known) => {
+const unpack = (run: string, search: Search): Reading | undefined => {
+  if (search.unpacked.has(run)) return search.unpacked.get(run);
+  search.charactersLeft -= costOfUnpacking;
+  const most = Math.min(mostUnpacked, search.charactersLeft);
+  const result = most > 0 ? unpackUpTo(run, most) : "too long";
+  const isChance = () =>
+    !run.startsWith("H4sI") && unpackUpTo(run, Math.min(longestChance, most)) === "broken";
+  let reading: Reading | undefined;
+  if (typeof result === "object") reading = { ...result, noisy: unreadable.test(result.text) };
+  else if (result === "broken" && isChance()) reading = { text: "", noisy: false };
+  search.charactersLeft -= reading ? reading.text.length : Math.max(most, 0);
+  search.unpacked.set(run, reading);
+  return reading;
+};
+
+const birthLabel = /birth|born|dob|bday/;
+const namesBirth = ({ name }: Field) => birthLabel.test(name.toLowerCase());
+
+const place = (fields: Field[], search: Search, { parts, birthTimes }: Known) => {
   search.fieldsRead += nearby;
   for (const field of fields) {
     search.fieldsRead += 1;
     if (field.value.length >= longestValue) continue;
+    if (birthTimes?.inside.test(field.value) && (birthTimes.alone.test(field.value) || namesBirth(field)))
+      search.birthTime = true;
     let folded = search.folds.get(field.value);
     if (folded === undefined && !search.folds.has(field.value)) {
       const text = fold(field.value);
@@ -918,9 +713,9 @@ const read = ({ text: source, noisy }: Reading, search: Search, known: Known, de
     if (depth < deepestBase64) {
       for (const inner of fromBase64(text)) read(inner, search, known, depth + 1);
       for (const run of text.match(packed) ?? []) {
-        const inner = search.charactersLeft < 0 ? undefined : unpack(run);
-        if (inner === undefined) search.unread = true;
-        else if (inner) read({ text: inner, noisy: unreadable.test(inner) }, search, known, depth + 1);
+        const inner = unpack(run, search);
+        if (!inner) search.unread = true;
+        else if (inner.text) read(inner, search, known, depth + 1);
       }
     } else if (holdsBase64(text) || text.search(packed) >= 0) search.unread = true;
     add(
@@ -1073,7 +868,6 @@ const inPhoneFields = (fields: Search["fields"], { phoneParts }: Known) =>
   });
 
 const dateOrder = ["month", "day", "year"] as const;
-const birthLabel = /birth|born|dob|bday/;
 const dateLabels: Record<DatePart, RegExp> = {
   month: /month|(?:^|[^a-z])(?:mon|b?mm?)(?![a-z])/g,
   day: /day(?!s)|(?:^|[^a-z])b?dd?(?![a-z])/g,
@@ -1101,7 +895,7 @@ const inThreeFields = (fields: Search["fields"], { birthDates }: Known) => {
       dateOrder.map((part) =>
         fitting(fields, date[part]).filter((field) => [part, "any"].includes(partOf(field) ?? "")),
       ),
-      ({ name }) => birthLabel.test(name.toLowerCase()),
+      namesBirth,
       nearbyInDate,
     ),
   );
@@ -1142,7 +936,9 @@ export const judge = (
     fieldsRead: 0,
     sources: new Map(),
     texts: new Map(),
+    unpacked: new Map(),
     charactersLeft: mostCharacters,
+    birthTime: false,
     unread: false,
   };
   for (const text of new Set(sources)) read({ text, noisy: false }, search, known);
@@ -1158,6 +954,7 @@ export const judge = (
   if (inNumberAndStreet(search.fields, known)) found.add("street address");
   if (inPhoneFields(search.fields, known)) found.add("phone");
   if (inThreeFields(search.fields, known)) found.add("birth date");
+  if (search.birthTime) found.add("birth date");
   if (inStateField(search.fields, known)) found.add("state");
   if (shortName && [...found].some((name) => name !== "state")) found.add("full name");
   const places = needCompany.filter((name) => found.has(name));

@@ -10,9 +10,8 @@ test("approved words are filled in, and every other word is refused", () => {
   assert.equal(fillIn("{{ Full Name }} <{{email}}>", plan, details), "Marisol Tenley <m@example.com>");
   assert.throws(() => fillIn("{{phone}}", plan, details), /did not approve sharing their phone/);
   assert.throws(() => fillIn("{{city}}", plan, details), /has not filled in their city/);
-  for (const other of ["social security", "email-anything", "my email", "start"]) {
-    assert.throws(() => fillIn(`{{${other}}}`, plan, details), /no personal detail/, other);
-  }
+  for (const word of ["social security", "email-anything", "emails", "my email", "start"])
+    assert.throws(() => fillIn(`{{${word}}}`, plan, details), /no personal detail/, word);
   assert.throws(() => fillIn("{{password}}", plan, details), /no approved login/);
 });
 
@@ -136,4 +135,189 @@ test("a short state name leaves the word that looks like it", () => {
     "Portland, {{state}} 97201, or in Salem",
   );
   assert.equal(cover("oregon and Oregon", { state: ["Oregon"] }), "{{state}} and {{state}}");
+});
+
+const saved: Details = {
+  email: ["marisol.t@example.com", "larks+home@example.org"],
+  phone: ["5550104477", "+44 20 7946 0958"],
+  "birth date": ["1990-04-02"],
+  "street address": ["482 Larkspur Avenue, Apt 9"],
+};
+
+test("a detail is covered in its usual spellings", () => {
+  const spelled: [string, string[]][] = [
+    [
+      "phone",
+      [
+        "5550104477",
+        "555-010-4477",
+        "555.010.4477",
+        "555 010 4477",
+        "(555) 010-4477",
+        "(555)010-4477",
+        "+1 (555) 010-4477",
+        "+15550104477",
+        "1-555-010-4477",
+        "%2B1%20%28555%29%20010-4477",
+        "+44 20 7946 0958",
+        "+44 (0)20 7946 0958",
+        "020 7946 0958",
+      ],
+    ],
+    [
+      "birth date",
+      [
+        "1990-04-02",
+        "04/02/1990",
+        "4/2/1990",
+        "4/2/90",
+        "04/02/90",
+        "April 2, 1990",
+        "APRIL 2nd, 1990",
+        "Apr. 2, 1990",
+        "2 Apr 1990",
+        "2 April 1990",
+        "04%2F02%2F1990",
+      ],
+    ],
+    [
+      "street address",
+      [
+        "482 Larkspur Avenue, Apt 9",
+        "482 Larkspur Avenue",
+        "482 larkspur ave",
+        "482 Larkspur Ave.",
+        "482 LARKSPUR AVE APT 9",
+        "482 Larkspur Ave #9",
+        "482 Larkspur Avenue, Unit 9",
+        "482+Larkspur+Ave",
+        "482%20Larkspur%20Avenue%2C%20Apt%209",
+        "482 Larkspur",
+      ],
+    ],
+    [
+      "email",
+      [
+        "marisol.t@example.com",
+        "MARISOL.T@example.com",
+        "marisol.t%40example.com",
+        "marisol.t%2540example.com",
+        "marisol%2Et%40example%2Ecom",
+        "marisol.t+shop@example.com",
+        "larks+home@example.org",
+        "larks%2Bhome%40example.org",
+        "larks%252Bhome%2540example.org",
+        "larks@example.org",
+      ],
+    ],
+  ];
+  for (const [name, forms] of spelled)
+    for (const form of forms) {
+      const isDotted = form.endsWith(".");
+      const covered = `{{${name}}}${isDotted ? "." : ""}`;
+      for (const [before, after] of [
+        ["", ""],
+        ["See ", " now"],
+        ["\n", "\n"],
+        ["<b>", "</b>"],
+        ['{"text":"\\n', '\\n"}'],
+        ["https://a.example.net/?q%3D", "&x=1"],
+        ["(", ")"],
+      ] as const) {
+        const short = /^\d+\/\d+\/90$/.test(form) && /%3D|\\n/.test(before);
+        if (!short)
+          assert.equal(cover(before + form + after, saved), before + covered + after, before + form);
+      }
+    }
+  assert.equal(
+    cover("5550104477/020 7946 0958 marisol.t@example.com,larks@example.org", saved),
+    "{{phone}}/{{phone}} {{email}},{{email}}",
+  );
+  assert.equal(cover("5550104477Call", saved), "{{phone}}Call");
+  assert.deepEqual(coverAll([{ a: "Born 4/2/90" }, 3, null], saved), [{ a: "Born {{birth date}}" }, 3, null]);
+});
+
+test("ordinary text is not covered", () => {
+  const ordinary = [
+    "$482.00",
+    "$1,990.04",
+    "Total: $5,550.10, tax $44.77",
+    "482 items in stock",
+    "482 larkspur seeds",
+    "Larkspur Avenue is closed",
+    "1482 Larkspur Avenue",
+    "484 Larkspur Avenue",
+    "482 Larkspur Lane",
+    "482 Oak Avenue",
+    "Open since 482, Larkspur Avenue",
+    "Order 555010447",
+    "Order 55501044771",
+    "Order 1990-0402-17",
+    "Tracking 1Z5550104478",
+    "(555) 010-4478",
+    "+1 (554) 010-4477",
+    "555-010-447",
+    "+44 20 7946 0959",
+    "April 2, 1991",
+    "April 12, 1990",
+    "April 2",
+    "4/3/90",
+    "14/2/1990",
+    "1990-04-03",
+    "1990-04",
+    "version 1.4.2.1990",
+    "Section 4.2, 1990 edition",
+    "4.2.90",
+    "marisol.u@example.com",
+    "ann.marisol.t@example.com",
+    "marisol.t@example.net",
+    "larks-home@example.org",
+    "clarks@example.org",
+    "https://a.example.net/2026/04/02/news?id=482",
+    "Mo-Fr 9:00-19:90, 4 to 2",
+  ];
+  for (const text of ordinary) assert.equal(cover(text, saved), text);
+  const common = { "street address": ["12 Spring Street"] };
+  for (const text of ["12 Spring Rolls", "12 spring days"]) assert.equal(cover(text, common), text);
+});
+
+test("a page is covered in time, whatever it holds", () => {
+  const length = 200_000;
+  const fill = (text: string) => text.repeat(Math.ceil(length / text.length)).slice(0, length);
+  const pages = [
+    ...[
+      "Lorem ipsum dolor, sit amet 482 items. ",
+      "482 Larkspur ",
+      "482 Larkspur Avenue Apt ",
+      "marisol.t+",
+      "marisol.t%40",
+      "(555) 010-4477\n",
+      "555 0104 ",
+      "5 ",
+      "04/02/",
+      "April 2, ",
+      "%25",
+      "%",
+      "\\",
+      "&amp;",
+      ".",
+      "m.",
+      "é ",
+      "½ ",
+      "\u0301",
+      "\n",
+      "a",
+      "0",
+    ].map(fill),
+    `%${fill("25")}`,
+    `&${fill("amp;")}`,
+    `m${fill(".")}`,
+    `marisol.t+${fill("a")}`,
+  ];
+  for (const page of pages) {
+    const started = performance.now();
+    cover(page, saved);
+    const spent = performance.now() - started;
+    assert.ok(spent < 1000, `${JSON.stringify(page.slice(0, 12))} took ${Math.round(spent)} ms`);
+  }
 });

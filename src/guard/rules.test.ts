@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "node:test";
-import { deflateSync, gzipSync } from "node:zlib";
+import { syncBuiltinESMExports } from "node:module";
+import { type TestContext, test } from "node:test";
+import zlib, { deflateSync, gzipSync } from "node:zlib";
 import { type DetailName, type Details, detailNames } from "../core/types.ts";
+import { fieldsOf } from "./fields.ts";
 import { judge, type OutgoingRequest, prepare } from "./rules.ts";
 
 const person: Details = {
@@ -1553,4 +1555,239 @@ test("a generated detail in a random place is found in each encoding, and random
       }
     }
   }
+});
+
+test("a birth date as a number of seconds or milliseconds is found", () => {
+  const day = 86_400;
+  const thirty = new Date();
+  thirty.setUTCFullYear(thirty.getUTCFullYear() - 30);
+  for (const born of [
+    "1990-04-02",
+    "1957-10-12",
+    "1931-01-31",
+    "1971-06-15",
+    thirty.toISOString().slice(0, 10),
+  ]) {
+    const details = prepare({ "birth date": [born] });
+    const start = Date.parse(`${born}T00:00:00Z`) / 1000;
+    const isRound = start > 0 && start < 100_000_000;
+    for (const hours of [0, 4, 5, 6, 7, 8, 9, 10])
+      for (const time of [start + hours * 3600, (start + hours * 3600) * 1000]) {
+        for (const body of [
+          `dob=${time}`,
+          `{"birthDate":${time}}`,
+          `{"user":{"birthday":"${time}"}}`,
+          `born=${encodeURIComponent(`at ${time}`)}`,
+        ])
+          assert.deepEqual(inBody(body, [], details), ["birth date"], body);
+        const alone = isRound && hours === 0 ? "pass" : ["birth date"];
+        for (const body of [`${time}`, `v=${time}&x=1`, `{"a":[1,${time}]}`, `{"d":"/Date(${time})/"}`])
+          assert.deepEqual(inBody(body, [], details), alone, body);
+        assert.deepEqual(judge(details, [], request({ path: `/v/${time}/x` })), alone, String(time));
+        assert.equal(inBody(`dob=${time}`, ["birth date"], details), "pass");
+        assert.equal(inBody(`v=${time + 1}&w=${time}5&at=${time + 40 * day * 1000}`, [], details), "pass");
+      }
+  }
+});
+
+test("an ordinary time and a usual number of seconds pass", () => {
+  const early = ["1970-01-01", "1970-01-02", "1971-01-01", "1969-12-31"];
+  const details = [person, ...early.map((date) => ({ "birth date": [date] }))].map((each) => prepare(each));
+  for (const body of [
+    `ts=${Date.now()}&s=${Math.floor(Date.now() / 1000)}`,
+    '{"event":"view","timestamp":1713222145990,"session":1713222145}',
+    '{"from":1743552000,"to":1743638400}',
+    "_ga=GA1.1.639014400.1713222145",
+    "offset=14400&zone=-18000",
+    "x=0&y=0.0&n=1",
+    "max-age=86400",
+    "max-age=31536000&ttl=31536000000",
+    "[0,14400000,86400000]",
+  ])
+    for (const each of details) assert.equal(inBody(body, [], each), "pass", body);
+});
+
+const countUnpacked = (t: TestContext) => {
+  const count = { calls: 0, characters: 0 };
+  for (const name of ["gunzipSync", "inflateSync"] as const) {
+    const original = zlib[name];
+    t.mock.method(zlib, name, (bytes: Buffer, options: { maxOutputLength: number }) => {
+      count.calls += 1;
+      try {
+        const unpacked = original(bytes, options);
+        count.characters += unpacked.length;
+        return unpacked;
+      } catch (error) {
+        count.characters += options.maxOutputLength;
+        throw error;
+      }
+    });
+  }
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  return count;
+};
+
+test("no body makes the guard unpack more than it may read", (t) => {
+  const largest = 262_144;
+  const mostRead = 2_400_000;
+  const count = countUnpacked(t);
+  const letters = (at: number, length = 590_000) => String.fromCharCode(97 + (at % 26)).repeat(length - at);
+  const broken = (pack: typeof gzipSync) => (at: number) => {
+    const bytes = pack(letters(at));
+    bytes[bytes.length - 2] = (bytes[bytes.length - 2] ?? 0) ^ 255;
+    return bytes.toString("base64");
+  };
+  const kinds: [string, (at: number) => string][] = [
+    ["zlib", (at) => asZlib(letters(at))],
+    ["gzip", (at) => asGzip(letters(at))],
+    ["broken zlib", broken(deflateSync)],
+    ["broken gzip", broken(gzipSync)],
+    ["zlib in zlib", (at) => asZlib(`${asZlib(letters(at))} ${asZlib(letters(at + 1))}`)],
+  ];
+  for (const [name, make] of kinds) {
+    const texts = Array.from({ length: 300 }, (_, at) => make(at).replace(/=+$/, "")).join(" ");
+    for (const escapes of ["", "%41", "%2541", "%252541"]) {
+      count.characters = 0;
+      const body = `${escapes} ${texts}`.slice(0, largest);
+      assert.equal(inBody(body), "cannot_inspect", `${name} ${escapes}`);
+      assert.ok(count.characters <= 2 * mostRead, `${name} ${escapes}: ${count.characters}`);
+    }
+  }
+});
+
+test("the same packed text is unpacked once, and a packed text in a packed text is read", (t) => {
+  const count = countUnpacked(t);
+  for (const pack of [asGzip, asZlib]) {
+    count.calls = 0;
+    const one = pack(`${"a ".repeat(20_000)}`).replace(/=+$/, "");
+    assert.equal(inBody(`%41 %2541 ${`${one} `.repeat(1000)}`), "pass");
+    assert.equal(count.calls, 1);
+    assert.deepEqual(inBody(pack(`x ${pack("to marisol.tenley@example.com")} y`)), ["email"]);
+    assert.equal(inBody(pack(pack(pack("to marisol.tenley@example.com")))), "cannot_inspect");
+  }
+});
+
+test("a nested field keeps the names of the groups around it", () => {
+  const fields = fieldsOf('{"a":{"b":{"c":"1"},"d":"2"},"e":"3","f":[{"g":"4"}]}');
+  assert.deepEqual(
+    fields.map(({ name, value }) => [name, value]),
+    [
+      ["a b c", "1"],
+      ["a d", "2"],
+      ["e", "3"],
+      ["f g", "4"],
+    ],
+  );
+  assert.deepEqual(inBody('{"birth":{"a":{"month":4},"b":{"day":2},"c":{"year":1990}}}'), ["birth date"]);
+});
+
+test("thirty ordinary requests pass for two people", () => {
+  const grace: Details = {
+    "full name": ["Grace Young"],
+    email: ["grace.young@example.com"],
+    phone: ["555-019-2283"],
+    "street address": ["1200 Main Street"],
+    city: ["Portland"],
+    state: ["OR"],
+    "zip code": ["97201"],
+    "birth date": ["1984-10-12"],
+  };
+  const id = "0f8b5c1e-7a9d-4c3b-9e21-6d5f4a3b2c1d";
+  const token = createHash("sha256").update("token").digest("base64url");
+  const jwt = `${base64('{"alg":"RS256","kid":"a1"}')}.${base64('{"sub":"u_71","iat":1766480000,"exp":1766483600}')}.${token}`;
+  const form = (query: string) => ({
+    headers: [{ name: "content-type", value: "application/x-www-form-urlencoded" }],
+    body: query,
+  });
+  const json = (value: unknown) => ({
+    headers: [{ name: "content-type", value: "application/json" }],
+    body: JSON.stringify(value),
+  });
+  const ordinary: [string, Partial<OutgoingRequest>][] = [
+    ["shop page", { method: "GET", path: "/products/garden-chair", query: "variant=40211&color=green" }],
+    ["add to cart", json({ items: [{ id: 40211, quantity: 2 }], sections: "cart-drawer" })],
+    ["news article", { method: "GET", path: "/2026/10/12/grace-period-for-young-drivers.html" }],
+    ["bank locator", { method: "GET", path: "/locator", query: "q=Portland%2C+OR&radius=10&type=atm" }],
+    ["flight search", { query: "from=PDX&to=ORD&depart=2026-10-12&return=2026-10-19&adults=1" }],
+    ["hotel dates", { query: "checkin=10/12/2026&checkout=10/14/2026&rooms=1&city=Springfield" }],
+    [
+      "ASP.NET form",
+      form(`__VIEWSTATE=${encodeURIComponent(base64("page state of a form ".repeat(20)))}&ctl00%24Go=Search`),
+    ],
+    ["form with a CSRF token", form(`csrf_token=${token}&topic=returns&agree=on`)],
+    [
+      "stored GraphQL query",
+      json({
+        operationName: "Cart",
+        variables: { first: 12 },
+        extensions: { persistedQuery: { version: 1, sha256Hash: hash("sha256", "query Cart") } },
+      }),
+    ],
+    ["GraphQL text", json({ query: "query Shop($n: Int!) { shop { name products(first: $n) { id } } }" })],
+    [
+      "GA4",
+      { path: "/g/collect", query: `v=2&tid=G-AB12CD34EF&cid=71.1766480000&_p=${1766480000123}&en=scroll` },
+    ],
+    [
+      "Sentry",
+      {
+        body: `{"event_id":"${id.replaceAll("-", "")}","sent_at":"2026-12-23T08:00:00Z"}\n{"type":"session"}\n{"init":true}`,
+      },
+    ],
+    [
+      "Datadog",
+      { query: `ddsource=browser&dd-request-id=${id}&batch_time=1766480000123`, body: '{"type":"view"}' },
+    ],
+    [
+      "OAuth token",
+      form(`grant_type=authorization_code&code=${token}&client_id=web-app&code_verifier=${token}`),
+    ],
+    ["JWT header", { headers: [{ name: "authorization", value: `Bearer ${jwt}` }] }],
+    [
+      "cancel request",
+      json({ subscription: "sub_71", reason: "too_expensive", feedback: "I will not use it" }),
+    ],
+    ["survey", form("q1=4&q2=2&q3=5&comment=the+main+page+is+slow")],
+    [
+      "multipart settings",
+      {
+        body: '--b\r\nContent-Disposition: form-data; name="newsletter"\r\n\r\noff\r\n--b\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--b--\r\n',
+      },
+    ],
+    ["reCAPTCHA", form(`v=pCoGBhjs9s8EhFOHJFe8cqis&reason=q&c=${token}&k=6Lc${token.slice(0, 37)}`)],
+    ["Next.js page data", { method: "GET", path: "/_next/data/k3J9xQ2/en/shop.json", query: "slug=shop" }],
+    [
+      "WordPress list",
+      { method: "GET", path: "/wp-json/wp/v2/posts", query: "per_page=12&page=10&_embed=1" },
+    ],
+    [
+      "Algolia search",
+      json({ requests: [{ indexName: "prod", params: "query=chair&hitsPerPage=20&page=0" }] }),
+    ],
+    ["government opt-out step", form("step=2&choice=opt-out-5-years&state=OR&next=Continue")],
+    ["map tile", { method: "GET", path: "/tiles/12/654/1466.png", query: "scale=2" }],
+    ["recipe search", { method: "GET", path: "/search", query: "q=young+coconut+curry+main+course" }],
+    ["Segment", json({ type: "page", messageId: `ajs-${id}`, timestamp: "2026-10-12T10:12:00.000Z" })],
+    ["style sheet", { method: "GET", path: "/assets/main.84f1012c.css", query: "ver=6.4.2" }],
+    ["store search", { query: "zip=97201&city=Portland&state=OR&limit=12" }],
+    [
+      "bot check data",
+      json({ s: token, w: 1920, h: 1080, tz: 480, t: [12, 10, 84, 1200], ua: "Mozilla/5.0" }),
+    ],
+    [
+      "packed analytics",
+      { body: asGzip(JSON.stringify({ events: [{ type: "click", at: 1766480000123, x: 482 }] })) },
+    ],
+  ];
+  assert.equal(ordinary.length, 30);
+  for (const details of [person, grace].map((each) => prepare(each)))
+    for (const [name, sent] of ordinary) assert.equal(judge(details, [], request(sent)), "pass", name);
+  const young = prepare(grace);
+  for (const query of ["q=does+grace+young+adults", "q=saving+grace+young+love"])
+    assert.equal(judge(young, [], request({ query })), "pass", query);
+  assert.deepEqual(inBody("Dear Grace Young,", [], young), ["full name"]);
 });
