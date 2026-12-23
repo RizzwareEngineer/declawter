@@ -55,6 +55,16 @@ Setup builds the plugin and the sandbox image, starts the guard as a service of 
 
 Without `--google`, everything except the two mail searches works.
 
+### Sign in with 1Password
+
+Without this, a job that needs an account stops at the sign-in page and gives you a step. With it, the agent signs in and never sees the password:
+
+1. Install the [1Password CLI](https://developer.1password.com/docs/cli/get-started/), version 2.
+2. Make a vault named `DeClawter`, and put only the logins in it that DeClawter may use.
+3. Make a service account that can only read this vault, and save its token in `~/.declawter/1password-token` with mode 0600.
+
+A login is lent to one job on the one site that you approved. OpenShell holds the password and puts it into the request outside the sandbox. When the job ends, OpenShell forgets it.
+
 ## What it does not promise
 
 - The guard finds your details in the forms that sites use: in fields, split over fields, encoded, and hashed. It can't find every disguise that someone could invent.

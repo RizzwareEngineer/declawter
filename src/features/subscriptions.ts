@@ -316,7 +316,7 @@ const ask = async (work: Work, senders: Sender[]) => {
 };
 
 type Place = { opening?: { type: "use-site"; site: string }; link?: string; login?: Login };
-type Parts = { logins: () => Login[]; test?: TestPlaces; now?: () => number };
+type Parts = { logins: () => Login[] | Promise<Login[]>; test?: TestPlaces; now?: () => number };
 
 const areSigned = (messages: Message[], domain: string | undefined) =>
   domain !== undefined && messages.every((message) => signers(message).includes(domain));
@@ -572,7 +572,7 @@ const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promis
     senders.slice(index * sendersAtOnce, (index + 1) * sendersAtOnce),
   );
   const answers = (await Promise.all(batches.map((batch) => ask(work, batch)))).flat();
-  const saved = logins();
+  const saved = await logins();
   const subscriptions = answers.flatMap(({ sender, services }) =>
     oneForEachKey(services.flatMap((service) => check(sender, service, saved, test))),
   );

@@ -16,3 +16,4 @@ await build({
 });
 cpSync("src/guard/proto", "dist/proto", { recursive: true });
 cpSync("sandbox/closed.json", "dist/closed.json");
+cpSync("src/logins/login-profile.json", "dist/login-profile.json");

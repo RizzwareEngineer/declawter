@@ -19,7 +19,7 @@ import type { Feature, Report, Search, Work } from "./feature.ts";
 import type { createJudge } from "./judge.ts";
 import { isOnApprovedSite } from "./sites.ts";
 import type { Result, State } from "./state.ts";
-import type { Details, Job, Kind, Plan } from "./types.ts";
+import type { Details, Job, Kind, Login, Plan } from "./types.ts";
 
 export type AskAgent = (request: {
   sessionKey: string;
@@ -38,6 +38,10 @@ export type EngineParts = {
   image: string;
   closedPolicy: string;
   keepProof: (jobId: string, picture: Buffer) => Promise<void>;
+  logins?: {
+    lend: <T>(login: Login, use: () => Promise<T>) => Promise<T>;
+    removeLeftOvers: () => Promise<void>;
+  };
   onChange?: () => void;
   onProblem?: (problem: unknown) => void;
   test?: TestPlaces;
@@ -283,11 +287,11 @@ export const createEngine = (parts: EngineParts) => {
       () => false,
     );
 
-  const perform = async (job: Job, stop: AbortController) => {
+  const workInSandbox = async (job: Job, stop: AbortController): Promise<Result> => {
     const sandbox = sandboxFor(job);
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(longestJob)]);
     const needsSandbox = job.plan.openings.length > 0;
-    let result: Result = { status: "failed", summary: "It did not start" };
+    let result: Result;
     let proof: Record<string, unknown> = {};
     try {
       if (needsSandbox) proof = { ...(await openSandbox(job, sandbox, signal)) };
@@ -305,8 +309,29 @@ export const createEngine = (parts: EngineParts) => {
       }
       proof = { ...proof, closed: closed || removed };
     }
-    const summary = cover(result.summary, parts.details());
-    state.finish(job.id, { ...result, summary, proof: { ...proof, ...result.proof } });
+    return { ...result, proof: { ...proof, ...result.proof } };
+  };
+
+  const workWithLogin = async (job: Job, login: Login, stop: AbortController): Promise<Result> => {
+    let result: Result | undefined;
+    try {
+      if (!parts.logins)
+        throw new Error("This job needs a saved login, and no password manager is connected");
+      await parts.logins.lend(login, async () => {
+        stop.signal.throwIfAborted();
+        result = await workInSandbox(job, stop);
+      });
+    } catch (problem) {
+      const summary = [result?.summary, messageOf(problem)].filter(Boolean).join(". ");
+      return { ...(result ?? { status: "failed" }), summary };
+    }
+    return result ?? { status: "failed", summary: "It did not start" };
+  };
+
+  const perform = async (job: Job, stop: AbortController) => {
+    const { login } = job.plan;
+    const result = await (login ? workWithLogin(job, login, stop) : workInSandbox(job, stop));
+    state.finish(job.id, { ...result, summary: cover(result.summary, parts.details()) });
   };
 
   const tick = () => {
@@ -373,6 +398,7 @@ export const createEngine = (parts: EngineParts) => {
   const start = async () => {
     state.stopRunning();
     await removeLeftOvers();
+    await parts.logins?.removeLeftOvers().catch((problem) => parts.onProblem?.(problem));
     startDueScans();
   };
 

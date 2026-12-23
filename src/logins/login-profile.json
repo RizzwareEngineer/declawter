@@ -1,0 +1,22 @@
+{
+  "id": "declawter-login",
+  "display_name": "DeClawter login",
+  "description": "Signs in on one approved site, only where an approval binds it",
+  "category": "other",
+  "credentials": [
+    {
+      "name": "username",
+      "env_vars": ["DECLAWTER_USERNAME"],
+      "required": true,
+      "auth_style": "bearer",
+      "header_name": "authorization"
+    },
+    {
+      "name": "password",
+      "env_vars": ["DECLAWTER_PASSWORD"],
+      "required": true,
+      "auth_style": "bearer",
+      "header_name": "authorization"
+    }
+  ]
+}

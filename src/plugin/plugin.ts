@@ -11,6 +11,7 @@ import { createInbox } from "../features/inbox.ts";
 import { createPostal } from "../features/postal.ts";
 import { createSubscriptions } from "../features/subscriptions.ts";
 import { readDetails } from "../guard/details.ts";
+import { createLogins } from "../logins/onepassword.ts";
 import { createGate } from "../openshell/gate.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 import { shell } from "../openshell/shell.ts";
@@ -24,12 +25,13 @@ const hour = 60 * 60_000;
 
 export type PluginParts = {
   detailsFile: string;
+  tokenFile: string;
   image: string;
   closedPolicy: string;
   test?: TestPlaces;
 };
 
-export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginParts) =>
+export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test }: PluginParts) =>
   defineFeaturePlugin({
     contract,
     name: app.name,
@@ -39,10 +41,17 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
       const model = createModel(api);
       const background = api.lifecycle.runInBackgroundContext;
       if (!background) throw new Error(`${app.name} needs OpenClaw 2026.12.18 or newer`);
+      const logProblem = (problem: unknown) => api.logger.error(String(problem));
+      const logins = createLogins({ run: shell, tokenFile, vault: app.name });
+      const savedLogins = () =>
+        logins.list().catch((problem) => {
+          logProblem(problem);
+          return [];
+        });
       const postal = createPostal(test);
       const features = [
         createInbox(test),
-        createSubscriptions({ logins: () => [], ...(test ? { test } : {}) }),
+        createSubscriptions({ logins: savedLogins, ...(test ? { test } : {}) }),
         createBrokers(test),
         postal,
       ];
@@ -66,7 +75,8 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
           closedPolicy,
           keepProof: pictures.keep,
           onChange: changed,
-          onProblem: (problem) => api.logger.error(String(problem)),
+          logins,
+          onProblem: logProblem,
           ...(test ? { test } : {}),
         });
         const views = createViews({ state, features, details, hasPicture: pictures.has });
@@ -85,7 +95,7 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
           const started = start(join(stateDir, app.id));
           const timer = background(() => setInterval(() => background(started.engine.startDueScans), hour));
           running = { ...started, timer };
-          await background(started.engine.start).catch((problem) => api.logger.error(String(problem)));
+          await background(started.engine.start).catch(logProblem);
         },
         stop: async () => {
           if (!running) return;
