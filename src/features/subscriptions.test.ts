@@ -1474,6 +1474,17 @@ test("a subscription that was started again gives no complaint about its next ch
       "You restarted your Lamps Plus membership.",
       "Thanks for signing up for Lamps Plus.",
       "Your Lamps Plus membership has been reactivated.",
+      "Your Lamps Plus membership is now active.",
+      "Thank you for joining Lamps Plus.",
+      "You're subscribed to Lamps Plus.",
+      "Your Lamps Plus subscription is confirmed.",
+      "Your Lamps Plus plan starts today.",
+      "Your Lamps Plus trial has started.",
+      "Your cancellation has been undone. Lamps Plus continues.",
+      "Lamps Plus will continue.",
+      "You renewed your Lamps Plus membership.",
+      "Your order is confirmed: Lamps Plus monthly plan.",
+      "Good to see you at Lamps Plus.",
     ],
     async (body) => {
       const again = mail("example.com", { subject: "Lamps Plus", at: noon(2026, 11, 20), body });
@@ -1507,6 +1518,113 @@ test("a receipt that names no day proves a charge after the cancellation only wh
   };
   assert.equal(await complaintAfter(29), undefined);
   assert.match(String(await complaintAfter(20)), /On December 3, 2026 I was charged/);
+});
+
+test("a receipt that names a day before the cancellation, or none near its own, gives no complaint", async () => {
+  const complaint = async (cancelledAt: number, mails: TestMail[], lastCharge: string) => {
+    const done = { "example.com lampsplus": cancelledOn(cancelledAt) };
+    const { found } = await scan(
+      mails,
+      () => [{ messages: mails.map((_mail, index) => index), lastCharge }],
+      {
+        done,
+      },
+    );
+    return only(found).facts.complaint;
+  };
+  const receipt = (at: number, day: string) =>
+    mail("example.com", { at, body: `Lamps Plus, monthly plan: $14.99 paid. ${day}` });
+  const december = noon(2026, 12, 1);
+  const late = receipt(noon(2026, 12, 2), "Charged on November 30, 2026. Created on December 2, 2026.");
+  const later = receipt(noon(2026, 12, 10), "Charged on November 30, 2026.");
+  const undated = receipt(noon(2026, 12, 3), "");
+  const statement = mail("example.com", {
+    at: noon(2026, 12, 3),
+    subject: "Your statement",
+    body: "Your statement of December 3, 2026 is ready.",
+  });
+  const dated = receipt(noon(2026, 12, 3), "Charged on December 3, 2026.");
+  assert.equal(await complaint(december, [late], "December 2, 2026"), undefined);
+  assert.equal(await complaint(december, [later], "December 10, 2026"), undefined);
+  assert.equal(await complaint(december, [undated, statement], "December 3, 2026"), undefined);
+  assert.match(String(await complaint(december, [dated], "December 3, 2026")), /Please refund/);
+});
+
+test("a receipt that greets a returning customer gives no complaint", async () => {
+  const body =
+    "Welcome back! Thank you for your payment on December 3, 2026. Lamps Plus, monthly plan: $14.99";
+  const done = { "example.com lampsplus": cancelledOn(noon(2026, 11, 1)) };
+  const { title, facts } = only((await scan([mail("example.com", { body })], undefined, { done })).found);
+  assert.deepEqual([title, facts.complaint], ["$14.99 a month, last charged December 3", undefined]);
+});
+
+test("a second mail that confirms the cancellation does not silence the complaint", async () => {
+  const goodbye = (day: number) =>
+    mail("example.com", { subject: "You cancelled Lamps Plus", at: noon(2026, 11, day), body: "" });
+  const { found } = await scan([mail("example.com"), goodbye(2), goodbye(1)], () => [
+    { messages: [0, 1, 2], cancelledIn: 2 },
+  ]);
+  assert.match(String(only(found).facts.complaint), /Please refund/);
+});
+
+test("a new start before the cancellation does not silence the complaint", async () => {
+  const start = mail("example.com", {
+    subject: "Welcome to Lamps Plus",
+    at: noon(2026, 10, 1),
+    body: "Your Lamps Plus membership is now active.",
+  });
+  const done = { "example.com lampsplus": cancelledOn(noon(2026, 11, 1)) };
+  const { found } = await scan([mail("example.com"), start], undefined, { done });
+  assert.match(String(only(found).facts.complaint), /Please refund/);
+});
+
+test("a charge that is still to come is never told as one that happened", async () => {
+  await all(
+    [
+      "Your Lamps Plus subscription has been renewed.\nMonthly plan\nTotal $14.99\nWe will charge your card on December 20, 2026.",
+      "Lamps Plus, monthly plan\nGrand total $14.99\nThis invoice is paid automatically with your card on December 20, 2026.",
+      "Lamps Plus, monthly plan\nGrand total $14.99\nYour invoice is paid by direct debit within 14 days.",
+      "Your free Lamps Plus access has been renewed.\nLamps Plus monthly $14.99 value",
+      "This Lamps Plus invoice is paid automatically with your card: $14.99",
+    ],
+    async (body) => {
+      const done = { "example.com lampsplus": cancelledOn(noon(2026, 11, 1)) };
+      const { found } = await scan([mail("example.com", { subject: "Lamps Plus", body })], undefined, {
+        done,
+      });
+      for (const { facts } of found) {
+        assert.deepEqual(
+          [facts.lastCharge, facts.yearly, facts.complaint],
+          [undefined, undefined, undefined],
+          body,
+        );
+      }
+    },
+  );
+});
+
+test("a yearly subscription that was started again stays on the list before its next charge", async () => {
+  const receipt = mail("example.com", {
+    at: noon(2026, 10, 3),
+    body: "You paid $99.00 for your yearly Lamps Plus plan.",
+  });
+  const goodbye = mail("example.com", {
+    subject: "You cancelled Lamps Plus",
+    at: noon(2026, 11, 1),
+    body: "",
+  });
+  const back = mail("example.com", {
+    subject: "Lamps Plus",
+    at: noon(2026, 11, 20),
+    body: "Your Lamps Plus membership has been reactivated.",
+  });
+  const answer = { price: "$99.00", period: "year" as const, lastCharge: "October 3, 2026" };
+  const again = await scan([back, goodbye, receipt], () => [
+    { ...answer, messages: [0, 1, 2], cancelledIn: 1 },
+  ]);
+  assert.deepEqual([again.found.length, again.over], [1, []]);
+  const gone = await scan([goodbye, receipt], () => [{ ...answer, messages: [0, 1], cancelledIn: 0 }]);
+  assert.deepEqual([gone.found.length, gone.over], [0, ["example.com lampsplus"]]);
 });
 
 test("the complaint says who cancelled, by the later of the two cancellations", async () => {
@@ -1737,6 +1855,16 @@ test("receipts of stores and of renewed plans are found with their charge and pe
       "Your Lamps Plus receipt",
       "Thank you for your payment on December 3, 2026.\nMonthly membership fee $12.99\nTax $2.00\nTotal $14.99",
       "$14.99 a month, last charged December 3",
+    ],
+    [
+      "Your Lamps Plus receipt",
+      "We charged $14.99 plus tax to your Visa for your monthly Lamps Plus plan on December 3, 2026.",
+      "$14.99 a month, last charged December 3",
+    ],
+    [
+      "Your Lamps Plus receipt",
+      "Thank you for your payment on December 3, 2026.\nLamps Plus $12.99\nTax $2.00\nTotal $14.99\nAnnual plan: $120.00",
+      "$14.99, last charged December 3",
     ],
   ] as const;
   const found = await eachAlone(cases.map(([subject, body]) => ({ subject, body })));

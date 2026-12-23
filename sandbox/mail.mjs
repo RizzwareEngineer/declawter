@@ -80,13 +80,14 @@ const characterFor = (all, name) => {
   return exists ? String.fromCodePoint(code) : all;
 };
 const withoutHidden = (html) => {
-  const start = /<(style|script|title)\b/gi;
+  const start = /<(style|script|title|template)\b|<!--/gi;
   const kept = [];
   let from = 0;
   for (let hidden = start.exec(html); hidden; hidden = start.exec(html)) {
     kept.push(html.slice(from, hidden.index));
-    const end = new RegExp(`</${hidden[1]}\\s*>`, "gi");
-    end.lastIndex = start.lastIndex;
+    const [, tag] = hidden;
+    const end = tag ? new RegExp(`</${tag}\\s*>`, "gi") : /-->/g;
+    end.lastIndex = tag ? start.lastIndex : hidden.index + 2;
     if (!end.exec(html)) return kept.join(" ");
     from = end.lastIndex;
     start.lastIndex = from;
