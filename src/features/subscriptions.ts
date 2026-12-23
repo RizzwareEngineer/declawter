@@ -156,8 +156,7 @@ const wordsOf = (message: Message) => `${message.headers.subject ?? ""}\n${messa
 
 const isSame = (a: Price | undefined, b: Price | undefined) =>
   a?.amount === b?.amount && a?.currency === b?.currency;
-const shows = (message: Message, price: Price) =>
-  pricesIn(wordsOf(message)).some((found) => isSame(found, price));
+const shows = (text: string, price: Price) => pricesIn(text).some((found) => isSame(found, price));
 
 const provenPrice = (messages: Message[], said: string | null) => {
   const [price, ...more] = pricesIn(said ?? "");
@@ -166,8 +165,8 @@ const provenPrice = (messages: Message[], said: string | null) => {
 };
 
 const provenRise = (messages: Message[], said: string | null, price: Price) => {
-  const newest = messages.find((message) => shows(message, price))?.at ?? 0;
-  const older = messages.filter((message) => message.at < newest && !shows(message, price));
+  const newest = messages.find((message) => shows(wordsOf(message), price))?.at ?? 0;
+  const older = messages.filter((message) => message.at < newest && !shows(wordsOf(message), price));
   const before = provenPrice(older, said);
   return before && before.currency === price.currency && before.amount < price.amount ? before : undefined;
 };
@@ -176,6 +175,19 @@ const undone =
   /\b(?:refund(?:ed|s|ing)?|credited|reversed|chargeback|fail(?:ed|ure|s)|declined|unsuccessful|(?:could not|couldn['’]t|unable to|not able to) (?:\w+ ){0,3}(?:charge|bill|process|collect|take|renew))\b/i;
 const coming =
   /\b(?:upcoming|renews|about to|due (?:on|by|date)|(?:payment|is) due|will (?:\w+ ){0,2}(?:charged?|billed?|renew(?:ed)?)|next (?:payment|charge|bill(?:ing)?|invoice|renewal))\b/i;
+
+const happened =
+  /\b(?:receipt|paid|thank(?:s| you) for your (?:payment|purchase|order)|payment (?:received|confirmation)|(?:was|were|been|have|we|successfully) charged|charged on)\b/i;
+
+const tellsOfCharge = (message: Message, price: Price) => {
+  const words = wordsOf(message);
+  if (!coming.test(words)) return shows(words, price);
+  const rest = words
+    .split(/\n|(?<=[.!?])\s+(?=\p{Lu})/u)
+    .filter((sentence) => !coming.test(sentence))
+    .join("\n");
+  return happened.test(rest) && shows(rest, price);
+};
 
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const month = String.raw`\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?`;
@@ -360,10 +372,9 @@ const check = (sender: Sender, said: Service, logins: Login[], test?: TestPlaces
   const charges = messages.filter(
     (message) =>
       price &&
-      shows(message, price) &&
+      tellsOfCharge(message, price) &&
       message !== sender.messages[said.cancelledIn ?? -1] &&
-      !undone.test(wordsOf(message)) &&
-      !coming.test(wordsOf(message)),
+      !undone.test(wordsOf(message)),
   );
   const cancelled = said.cancelledIn === null ? undefined : sender.messages[said.cancelledIn];
   return [
@@ -550,7 +561,8 @@ const isOver = ({ cancelledAt, lastCharge, messages, price }: Subscription) =>
   cancelledAt !== undefined &&
   (lastCharge ?? 0) <= cancelledAt &&
   !messages.some(
-    (message) => price && message.at > cancelledAt && shows(message, price) && !undone.test(wordsOf(message)),
+    (message) =>
+      price && message.at > cancelledAt && shows(wordsOf(message), price) && !undone.test(wordsOf(message)),
   );
 
 const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promise<Search> => {

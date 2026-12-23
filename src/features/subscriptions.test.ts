@@ -407,6 +407,7 @@ test("only a message about a payment that happened proves a charge", async () =>
       "We could not charge your card $14.99 for Lamps Plus on December 3, 2026.",
       "Your next payment for Lamps Plus is $14.99. This is a notice of December 3, 2026.",
       "Lamps Plus will automatically renew for $14.99. This is a notice of December 3, 2026.",
+      "Your next payment on Jan. 3 is $14.99 for Lamps Plus. This is a notice of December 3, 2026.",
     ],
     async (body) => {
       const older = "Thank you for your payment. Lamps Plus, monthly plan: $14.99";
@@ -424,6 +425,20 @@ test("only a message about a payment that happened proves a charge", async () =>
   const goodbye = mail("example.com", { subject: "You cancelled Lamps Plus", headers: {} });
   const { found } = await scan([goodbye], () => [{ cancelledIn: 0 }]);
   assert.equal(only(found).title, "$14.99 a month");
+});
+
+test("a receipt that also names the next payment still proves its own charge", async () => {
+  await all(
+    [
+      "Thank you for your payment. Lamps Plus, monthly plan: $14.99. Your next payment is on January 3, 2027.",
+      "Lamps Plus receipt\nTotal: $14.99\nDate: December 3, 2026\nNext billing date: January 3, 2027",
+      "We charged your card $14.99 for Lamps Plus. It renews on Jan. 3 for $14.99.",
+    ],
+    async (body) => {
+      const { found } = await scan([mail("example.com", { body })]);
+      assert.equal(only(found).title, "$14.99 a month, last charged December 3", body);
+    },
+  );
 });
 
 test("mail that a person passed on or answered is not read", async () => {
