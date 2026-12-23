@@ -31,7 +31,7 @@ const neverClaimSites = [
   ...["tiktok.com", "twitter.com", "x.com", "youtube.com", "youtu.be"],
 ];
 
-export type Rule = { question: string; statement: string };
+export type Rule = { question: string; statement: string; reach: "wide" | "narrow" };
 export type Candidate = {
   source: string;
   key?: string;
@@ -82,19 +82,25 @@ export const datesIn = (text: string) =>
 export const money = /\$\d[\d.,]*(?: ?(?:[KMB]|thousand|million|billion)\b)?/i;
 export const isFundAmount = (amount: string) =>
   /\d ?(?:[KMB]|thousand|million|billion)$|\d(?:,\d{3}){2}/i.test(amount);
-export const plainName = (title: string) => nameFrom(title.replace(money, ""));
+export const plainName = (title: string) =>
+  nameFrom(
+    title.replace(money, "").replace(/ [-–] .*$|(?: Class Action)?(?: Settlements?| Lawsuit)?$/i, ""),
+    10,
+  );
 
 const numbersIn = (text: string): string[] => text.match(/\d+/g) ?? [];
 const holds = (all: string[], some: string[]) => some.every((number) => all.includes(number));
 
-export const checkedRule = ({ question, statement }: Rule, source: string): Rule | undefined => {
+export const checkedRule = ({ question, statement, reach }: Rule, source: string): Rule | undefined => {
   const asked = oneLine(question);
   const said = oneLine(statement).replace(/[\s.]+$/, "");
   if (!/^(?:Did|Do|Have|Had|Were|Was|Are|Is) you[^{}<>"]{5,400}\?$/.test(asked)) return undefined;
   if (!/^I [^{}<>"]{5,400}$/.test(said)) return undefined;
   const [inQuestion, inStatement] = [numbersIn(asked), numbersIn(said)];
   const isSame = holds(inQuestion, inStatement) && holds(inStatement, inQuestion);
-  return isSame && holds(numbersIn(source), inStatement) ? { question: asked, statement: said } : undefined;
+  return isSame && holds(numbersIn(source), inStatement)
+    ? { question: asked, statement: said, reach }
+    : undefined;
 };
 
 export const casePage = (link: string, site: string) => {

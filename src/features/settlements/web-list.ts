@@ -19,7 +19,7 @@ import {
   shortDeadline,
 } from "./candidate.ts";
 import { tooFew } from "./directory.ts";
-import { proofAnswer, ruleInstructions } from "./rule.ts";
+import { proofAnswer, reachAnswer, ruleInstructions } from "./rule.ts";
 
 type List = typeof claimList | typeof caseList;
 type Link = { number: number; line: number; url: string };
@@ -42,6 +42,7 @@ const Entries = Type.Object({
       link: Type.Union([Type.Integer(), Type.Null()]),
       question: Type.String(),
       statement: Type.String(),
+      reach: reachAnswer,
     }),
   ),
 });

@@ -124,7 +124,7 @@ test("a finding asks one question, and its plan states the same facts", async ()
   const { found } = await scan({ coverage: () => ({ statement: `${covered.statement}.` }) });
   const { key, company, title, facts, plan: claim, seenAt } = only(found);
   assert.equal(key, "kravekratomsettlement.com");
-  assert.equal(company, "Krave Kratom & 7-OH Settlement");
+  assert.equal(company, "Krave Kratom & 7-OH");
   assert.equal(title, "$50 With No Receipt or Up to $1,000, claim by February 12, 2027");
   assert.equal(seenAt, today);
   assert.deepEqual(facts, {
@@ -132,6 +132,7 @@ test("a finding asks one question, and its plan states the same facts", async ()
     deadline: endOf(2027, 2, 12),
     proofNeeded: false,
     question: covered.question,
+    reach: "wide",
     sources: ["openclassactions.com"],
     caseUrl: kraveUrl,
   });
@@ -382,7 +383,7 @@ test("the list holds 40, first those without proof, then the nearest deadline, a
 test("a list that fails is named and does not stop the others, and when all fail the search fails", async () => {
   const pages = { [claimListUrl]: claimPage([{ name: "Lamp Settlement" }]) };
   const { found, note } = await scan({ pages, unread: [listUrl] });
-  assert.equal(only(found).company, "Lamp Settlement");
+  assert.equal(only(found).company, "Lamp");
   assert.equal(
     note,
     "The list on openclassactions.com could not be read. The list on www.claimdepot.com could not be read",

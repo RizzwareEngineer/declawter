@@ -72,11 +72,13 @@ export const covered = {
   proof: "no",
   question: "Did you buy Krave kratom products in the U.S. between February 16, 2020 and November 13, 2026?",
   statement: "I bought Krave kratom products in the U.S. between February 16, 2020 and November 13, 2026",
+  reach: "wide",
   link: 0 as number | null,
 };
 export const bought = {
   question: "Did you buy a product of this company?",
   statement: "I bought a product of this company",
+  reach: "wide",
 };
 
 export type ListEntry = {

@@ -79,6 +79,7 @@ const foundFrom = (candidate: Candidate, rule: Rule, key: string, group: Group):
     deadline: candidate.deadline,
     proofNeeded: candidate.proofNeeded !== false,
     question: rule.question,
+    reach: rule.reach,
     sources: listSites.filter((site) => group.some(({ source }) => source === site)),
     caseUrl: candidate.caseUrl,
   },

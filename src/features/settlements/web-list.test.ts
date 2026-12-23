@@ -79,10 +79,10 @@ test("a long list is read in batches, and each settlement stands once on the lis
   assert.ok(batches.every(({ lines }) => lines.join("").length < 13_000));
   assert.deepEqual(
     found.map(({ company }) => company).toSorted(),
-    ["Lamp Class Action Settlement", ...names].toSorted(),
+    ["Lamp", ...names.map((name) => name.replace(" Settlement", ""))].toSorted(),
   );
   const urls = found.map(({ company, plan: { start } }) => [company, start]);
-  assert.ok(urls.some(([name, start]) => name === "Desk34 Settlement" && start?.includes("desk34-")));
+  assert.ok(urls.some(([name, start]) => name === "Desk34" && start?.includes("desk34-")));
 });
 
 test("an entry that a batch cuts off is read from the next batch", async () => {
@@ -103,7 +103,7 @@ test("a link whose place on the page is not clear is never used", async () => {
   const page = claimPage([lamp, prager]);
   const pages = { [claimListUrl]: { ...page, links: page.links.toSpliced(3, 1) } };
   const { found, note } = await read([], [{ name: "Desk Settlement" }], { pages });
-  assert.equal(only(found).company, "Desk Settlement");
+  assert.equal(only(found).company, "Desk");
   assert.match(note, /The list on www\.classaction\.org could not be read/);
 });
 
@@ -144,9 +144,7 @@ test("strange text, a link from elsewhere, a made-up date and a link shortener g
     "https://www.claimdepot.com/",
     null,
   ]) {
-    assert.deepEqual(await companies([], [{ name: "Desk Settlement" }, { ...bad, url }]), [
-      "Desk Settlement",
-    ]);
+    assert.deepEqual(await companies([], [{ name: "Desk Settlement" }, { ...bad, url }]), ["Desk"]);
   }
   const { found, over } = await read([bad]);
   assert.equal(found.length, 2);
@@ -163,7 +161,7 @@ test("a deadline today counts, and one that varies, is over or does not exist do
     dated("Varies", "Varies"),
     dated("Never", "2/31/27"),
   ];
-  assert.deepEqual(await companies(claims), ["Today Settlement", "Whole Settlement"]);
+  assert.deepEqual(await companies(claims), ["Today", "Whole"]);
 });
 
 test("an entry that can't be claimed yet is no finding, and a fund is no payout", async () => {
@@ -173,9 +171,9 @@ test("an entry that can't be claimed yet is no finding, and a fund is no payout"
   ];
   const { found } = await read([{ name: "Fund Settlement", payout: "$7,000,000" }], cases);
   const titles = Object.fromEntries(found.map(({ company, title }) => [company, title]));
-  assert.equal(titles["Open Settlement"], "A share of $7 Million, claim by March 30, 2027");
-  assert.equal(titles["Fund Settlement"], "A share of $7,000,000, claim by March 30, 2027");
-  assert.equal(titles["Early Settlement"], undefined);
+  assert.equal(titles.Open, "A share of $7 Million, claim by March 30, 2027");
+  assert.equal(titles.Fund, "A share of $7,000,000, claim by March 30, 2027");
+  assert.equal(titles.Early, undefined);
 });
 
 const directoryUrl = "https://openclassactions.com/settlements/prageru.php";
@@ -257,4 +255,28 @@ test("a case page without a safe claim link leaves the entry to the person", asy
   const { found } = await read([], [{ name: "Desk Settlement" }], { pages: { [caseUrl]: page } });
   const desk = only(found.filter(({ company }) => company.startsWith("Desk")));
   assert.deepEqual([desk.plan.openings, desk.plan.start], [[], caseUrl]);
+});
+
+test("the name stays whole, without the words that every settlement has", async () => {
+  const names = [
+    [
+      "Pediatric Head & Neck Surgery Associates of Texas - Data Breach",
+      "Pediatric Head & Neck Surgery Associates of Texas",
+    ],
+    [
+      "Jefferson-Blount-St. Clair Health $2.5M Data Breach Settlement",
+      "Jefferson-Blount-St. Clair Health Data Breach",
+    ],
+    ["Desk Privacy Lawsuit", "Desk Privacy"],
+  ] as const;
+  for (const [name, company] of names) assert.deepEqual(await companies([{ name }]), [company]);
+});
+
+test("a settlement for people all over the country stands before one for few people", async () => {
+  const reach = (name: string) => ({ reach: name.startsWith("Clinic") ? "narrow" : "wide" });
+  const claims = [
+    { name: "Clinic Settlement", deadline: "1/5/27" },
+    { name: "Tea Settlement", deadline: "2/5/27" },
+  ];
+  assert.deepEqual(await companies(claims, [], { listed: ({ name }) => reach(name) }), ["Tea", "Clinic"]);
 });

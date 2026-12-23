@@ -63,6 +63,7 @@ export const inOrder = (groups: Group[]) => {
   return groups.toSorted((a, b) => {
     const [one, two] = [first(a), first(b)];
     return (
+      Number(one?.rule?.reach === "narrow") - Number(two?.rule?.reach === "narrow") ||
       Number(one?.proofNeeded ?? false) - Number(two?.proofNeeded ?? false) ||
       (one?.deadline ?? 0) - (two?.deadline ?? 0)
     );

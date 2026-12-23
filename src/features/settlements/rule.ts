@@ -7,15 +7,19 @@ const longestPage = 12_000;
 
 export const proofAnswer = Type.Union([Type.Literal("yes"), Type.Literal("no"), Type.Literal("unknown")]);
 
+export const reachAnswer = Type.Union([Type.Literal("wide"), Type.Literal("narrow")]);
+
 export const ruleInstructions = `In "question", ask the person in one plain sentence whether they are covered. Name every condition that the text names: the product, service or account, what the person did, the place and the dates. An ordinary person must be able to answer it from memory. Start with "Did you", "Were you", "Have you" or "Do you", and end with a question mark, such as: Did you create a PragerU account and watch a video between May 5, 2023 and May 5, 2025?
 In "statement", write the same facts as the sentence of the person who says yes. Start with "I", such as: I created a PragerU account and watched a video between May 5, 2023 and May 5, 2025
-Copy numbers and dates as they stand in the text, and use the same ones in both. Use no quotation marks and no braces.`;
+Copy numbers and dates as they stand in the text, and use the same ones in both. Use no quotation marks and no braces.
+In "reach", write "wide" when it is about a product, a brand, an app, a website or a service that people all over the country or a whole state buy or use. Write "narrow" when it is about one employer, hospital, clinic, school, building, town or local business, or about a company that most people never dealt with.`;
 
 const Case = Type.Object({
   claimable: Type.Boolean(),
   proof: proofAnswer,
   question: Type.String(),
   statement: Type.String(),
+  reach: reachAnswer,
   link: Type.Union([Type.Integer(), Type.Null()]),
 });
 
