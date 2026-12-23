@@ -68,7 +68,7 @@ export const createEngine = (parts: EngineParts) => {
     argv: string[],
     options: { input?: string; timeoutMs?: number; env?: Record<string, string> } = {},
   ) => {
-    const env = { HOME: "/sandbox", ...options.env };
+    const env = { HOME: "/sandbox", PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers", ...options.env };
     return succeed(
       run,
       [
@@ -136,7 +136,9 @@ export const createEngine = (parts: EngineParts) => {
       await inside(sandbox, ["bash", "/opt/declawter/start-browser.sh"]);
       browserRuns = true;
     };
-    const mailPlace: Record<string, string> = test?.mail ? { DECLAWTER_MAIL_URL: `http://${test.mail}` } : {};
+    const mailPlace: Record<string, string> = test?.mail
+      ? { DECLAWTER_MAIL_URL: `http://${test.mail}`, DECLAWTER_GMAIL_TOKEN: "test" }
+      : {};
     return {
       job,
       signal,

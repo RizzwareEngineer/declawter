@@ -1,0 +1,38 @@
+import { type Static, Type } from "typebox";
+import { Parse } from "typebox/value";
+import type { Work } from "./feature.ts";
+
+const Message = Type.Object({
+  id: Type.String(),
+  thread: Type.String(),
+  at: Type.Number(),
+  labels: Type.Array(Type.String()),
+  headers: Type.Record(Type.String(), Type.String()),
+  text: Type.Optional(Type.String()),
+});
+export type Message = Static<typeof Message>;
+const Found = Type.Object({ messages: Type.Array(Message), more: Type.Boolean() });
+const Trashed = Type.Object({
+  messages: Type.Array(Type.Object({ id: Type.String(), trashed: Type.Boolean() })),
+});
+
+const mailTool = ["/usr/local/bin/node", "/opt/declawter/mail.mjs"];
+const longest = 5 * 60_000;
+
+const ask = async (work: Work, request: object) =>
+  JSON.parse(await work.run(mailTool, { input: JSON.stringify(request), timeoutMs: longest })) as unknown;
+
+export const readMail = async (work: Work, request: { search: string; most: number; body?: boolean }) =>
+  Parse(Found, await ask(work, request)).messages;
+
+export const trashMail = async (work: Work, ids: string[]) => {
+  const { messages } = Parse(Trashed, await ask(work, { trash: ids }));
+  return messages.filter(({ trashed }) => trashed).length;
+};
+
+export const senderOf = (message: Message) => {
+  const from = message.headers.from ?? "";
+  const [, name = "", inside] = /^\s*"?([^"<]*)"?\s*<([^<>]+)>/.exec(from) ?? [];
+  const address = (inside ?? from).trim().toLowerCase();
+  return { name: name.trim() || address, address };
+};
