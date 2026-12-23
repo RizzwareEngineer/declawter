@@ -67,6 +67,24 @@ test("the text of an HTML mail is what a person sees", async () => {
   assert.equal(cut, "Hello");
 });
 
+test("encoded characters are read, and a number that is no character stays as it is written", async () => {
+  const [text] = await bodies(
+    "&euro;1 &pound;2 &yen;3 &#8364;4 &#x20AC;5 &#XA3;6 &#128;7 &amp;euro;8 &#0; &#99999999; &#xD800; &constructor; &#x;",
+  );
+  assert.equal(text, "€1 £2 ¥3 €4 €5 £6 €7 &euro;8 &#0; &#99999999; &#xD800; &constructor; &#x;");
+});
+
+test("only the first signature report counts, so a sender can't add its own", async () => {
+  const reports = {
+    "Authentication-Results": "mx.google.com; dkim=fail header.i=@example.com",
+    "authentication-results": "mx.google.com; dkim=pass header.i=@example.com",
+  };
+  const { result } = await withMail([mail(1, { headers: reports })], (work) =>
+    readMail(work, { search: "", most: 10 }),
+  );
+  assert.deepEqual(result.messages.map(signersOf), [[]]);
+});
+
 test("a mail without an HTML part is read as plain text, however short it is", async () => {
   const mails = ["Paid $14.99", "", "a < b > c"].map((body, index) => mail(index, { body }));
   const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 10, body: true }));

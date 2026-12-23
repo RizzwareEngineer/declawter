@@ -233,7 +233,7 @@ test("prices are read with their currency and shown as the mail writes them", as
     ["S$12.98", 12.98, "SGD"],
   ];
   await all(forms, async ([text, price, currency]) => {
-    const body = `Thank you for your payment for Lamps Plus.\nTotal: ${text}\nSee you next month`;
+    const body = `Thank you for your payment for Lamps Plus, monthly plan.\nTotal: ${text}\nSee you next month`;
     const { found } = await scan([mail("example.com", { body })], () => [{ price: text, lastCharge: null }]);
     const { title, facts } = only(found);
     assert.deepEqual([title, facts.price, facts.currency], [`${text} a month`, price, currency]);
@@ -332,7 +332,8 @@ test("an earlier price needs an older message, the same currency and a lower amo
 });
 
 test("a week counts 52 times, and an unknown rhythm has no yearly cost", async () => {
-  const week = only((await scan([mail("example.com")], () => [{ period: "week" }])).found);
+  const body = "Thank you for your payment. Lamps Plus, weekly plan.\nCharged on December 3, 2026: $14.99";
+  const week = only((await scan([mail("example.com", { body })], () => [{ period: "week" }])).found);
   assert.equal(week.facts.yearly, 779.48);
   const other = only((await scan([mail("example.com")], () => [{ period: "other" }])).found);
   assert.equal(other.title, "$14.99, last charged December 3");
@@ -686,7 +687,7 @@ const receipts: Partial<TestMail>[] = [
   },
   {
     subject: "Thank you for your purchase",
-    body: "Lamps Plus Yearly\n1 × $14.99\nSubtotal\n$14.99\nTaxes\n$0.00\nTotal\n$14.99 USD",
+    body: "Lamps Plus Monthly\n1 × $14.99\nSubtotal\n$14.99\nTaxes\n$0.00\nTotal\n$14.99 USD",
   },
   {
     subject: "Receipt for your subscription",
@@ -921,7 +922,13 @@ const withoutCharge = [
 ];
 
 test("a receipt in the form that shops use proves its charge", async () => {
-  const found = await eachAlone(receipts);
+  const found = await eachAlone(
+    receipts.map((one) =>
+      one.html
+        ? { ...one, html: `${one.html}<p>Monthly plan</p>` }
+        : { ...one, body: `${one.body}\nMonthly plan` },
+    ),
+  );
   assert.deepEqual(
     receipts.filter((_, index) => !found[index]?.title.endsWith("a month, last charged December 3")),
     [],
@@ -947,12 +954,13 @@ test("a subject that undoes the payment or puts it in the future proves no charg
     "Your payment is scheduled",
     "Your quote",
   ];
-  const mails = subjects.map((subject) => ({ subject, body: "Lamps Plus\nTotal $14.99\nVisa 4242" }));
-  const found = await eachAlone(mails);
-  assert.deepEqual(
-    found.map((one) => one?.title),
-    subjects.map(() => "$14.99 a month"),
-  );
+  const older = mail("example.com", { at: noon(2026, 11, 3) });
+  await all(subjects, async (subject) => {
+    const unpaid = mail("example.com", { subject, body: "Lamps Plus\nTotal $14.99\nVisa 4242" });
+    const { found } = await scan([unpaid, older], () => [{ messages: [0, 1] }]);
+    assert.equal(only(found).title, "$14.99 a month", subject);
+    assert.deepEqual((await scan([unpaid])).found, [], subject);
+  });
 });
 
 test("the price and the earlier price come only from mails that prove a charge", async () => {
@@ -981,12 +989,13 @@ test("the price and the earlier price come only from mails that prove a charge",
 test("an advert after the cancellation asks for no money back", async () => {
   const done = { "example.com lampsplus": cancelledOn(noon(2026, 11, 20)) };
   const body = "We miss you. Lamps Plus for $14.99 a month";
-  const { title, facts } = only((await scan([mail("example.com", { body })], undefined, { done })).found);
+  const mails = [mail("example.com", { body }), mail("example.com", { at: noon(2026, 11, 3) })];
+  const { title, facts } = only((await scan(mails, () => [{ messages: [0, 1] }], { done })).found);
   assert.deepEqual([title, facts.complaint, facts.lastCharge], ["$14.99 a month", undefined, undefined]);
 });
 
 test("each price of a receipt with several items is proven, and a yearly plan and a repeated receipt too", async () => {
-  const body = "Your receipt\nLamps Plus $9.99\nLamps Cloud $5.00\nTotal $14.99\nPaid December 3";
+  const body = "Your monthly receipt\nLamps Plus $9.99\nLamps Cloud $5.00\nTotal $14.99\nPaid December 3";
   for (const price of ["$9.99", "$5.00", "$14.99"]) {
     const [found] = await eachAlone([{ body }], { price });
     assert.equal(found?.title, `${price} a month, last charged December 3`);
@@ -1014,6 +1023,9 @@ test("a long mail that is built to be slow is read within one second", async () 
     "$14.99, ",
     "Dec 3 ",
     "1'000",
+    "your trial ",
+    "your premium ",
+    "you cancelled ",
   ];
   const prices = Array.from({ length: 1500 }, (_, index) => `$${index + 1}.99`);
   const bodies = [
@@ -1025,7 +1037,7 @@ test("a long mail that is built to be slow is read within one second", async () 
   for (const body of bodies) {
     const mails = [mail("example.com", { body })];
     const started = performance.now();
-    await scan(mails);
+    await scan(mails, () => [{}, { name: "Lamps", kind: "trial", price: null, cancelledIn: 0 }]);
     assert.ok(performance.now() - started < 1000, body.slice(0, 20));
   }
 });
@@ -1034,8 +1046,8 @@ test("a receipt that also names the next payment still proves its own charge", a
   await all(
     [
       "Thank you for your payment. Lamps Plus, monthly plan: $14.99. Your next payment is on January 3, 2027.",
-      "Lamps Plus receipt\nTotal: $14.99\nDate: December 3, 2026\nNext billing date: January 3, 2027",
-      "We charged your card $14.99 for Lamps Plus. It renews on Jan. 3 for $14.99.",
+      "Lamps Plus monthly receipt\nTotal: $14.99\nDate: December 3, 2026\nNext billing date: January 3, 2027",
+      "We charged your card $14.99 for Lamps Plus. It renews on Jan. 3 for $14.99 a month.",
     ],
     async (body) => {
       const { found } = await scan([mail("example.com", { body })]);
@@ -1227,7 +1239,8 @@ test("a PayPal payment joins the company's own entry, with its charge, its key a
   assert.equal(only(joined.found).key, "lampsplus.com lampsplus");
   assert.match(only(joined.found).title, /^Charged again on December 3/);
   assert.deepEqual(joined.over, ["paypal.com lampsplus"]);
-  const stopped = await scan(mails, answer({ cancelledIn: 0 }));
+  const goodbye = byPayPal({ subject: "You cancelled your automatic payments to Lamps Plus" });
+  const stopped = await scan([goodbye, ...mails.slice(1)], answer({ cancelledIn: 0 }));
   assert.deepEqual(stopped.found, []);
   assert.deepEqual(stopped.over, ["paypal.com lampsplus", "lampsplus.com lampsplus"]);
 });
@@ -1489,6 +1502,250 @@ test("the complaint says who cancelled, by the later of the two cancellations", 
       assert.ok(complaint.startsWith(`Hello,\n\n${text} On December 3`), complaint);
     },
   );
+});
+
+const receiptThen = (goodbye: Partial<TestMail>, day = noon(2026, 11, 1)) =>
+  [mail("example.com"), mail("example.com", { at: day, ...goodbye })].toSorted((a, b) => b.at - a.at);
+
+test("a mail that does not say that the cancellation happened never leads to a complaint", async () => {
+  await all(
+    [
+      ["How to cancel your membership", "Open your Lamps Plus account and choose Cancel."],
+      ["Your order was cancelled", "Your Lamps Plus order LP-1 was cancelled."],
+      ["Lamps Plus is paused", "Your Lamps Plus subscription is paused until January 3."],
+      ["We received your request", "Confirm to cancel Lamps Plus."],
+      ["Lamps Plus", "Cancel anytime. Lamps Plus is here for you."],
+      ["Lamps Plus", "If you cancel, your Lamps Plus subscription will not renew."],
+      ["Lamps Plus", "Once your subscription is cancelled, Lamps Plus stops."],
+      ["Lamps Plus", "Your Lamps Plus subscription will be cancelled on January 3 unless you pay."],
+      ["Lamps Plus", "Your subscription was not cancelled. Lamps Plus goes on."],
+      ["Lamps Plus", "Your Lamps Plus subscription has not been cancelled yet."],
+      ["Lamps Plus", "Have you cancelled Lamps Plus?"],
+      ["Lamps Plus", "To have your Lamps Plus subscription cancelled, answer this mail."],
+      ["Lamps Plus", "Your Lamps Plus subscription is cancelled. Please confirm your cancellation."],
+      ["Lamps Plus", "Your Lamps Plus subscription will not renew at the old price."],
+      ["Lamps Plus", "Your card was declined, so your Lamps Plus plan will not renew."],
+      ["Lamps Plus", "Welcome back! Your Lamps Plus subscription was cancelled in May."],
+      ["Lamps Plus", "Your request to cancel Lamps Plus was cancelled."],
+      ["Lamps Plus", "We thought you cancelled Lamps Plus. Good that you are still here."],
+      ["Lamps Plus", "Your Lamps Plus subscription won't renew without a valid card."],
+      ["Lamps Plus", "Your Lamps Plus subscription was cancelled by mistake and runs again."],
+      ["Lamps Plus", "Your Lamps Plus Family subscription was cancelled. You now have Lamps Plus Solo."],
+      ["Lamps Plus", "Your partner's Lamps Plus subscription is cancelled."],
+      ["Lamps Plus", "Your subscription was cancelled by us. Lamps Plus"],
+      ["Lamps Plus", "Your Lamps Plus trial has been cancelled and your paid plan starts today."],
+      ["Lamps Plus", "Your show at Lamps Plus is cancelled."],
+      ["Lamps Plus", "Your Lamps Plus gift was cancelled."],
+      ["Lamps Plus", "Your Lamps Cloud subscription has been cancelled. Lamps Plus goes on."],
+    ] as const,
+    async ([subject, body]) => {
+      const mails = receiptThen({ subject, body });
+      const { found, over } = await scan(mails, () => [{ messages: [0, 1], cancelledIn: 1 }]);
+      const { title, facts } = only(found);
+      assert.equal(title, "$14.99 a month, last charged December 3", body);
+      assert.deepEqual([facts.complaint, over], [undefined, []], body);
+    },
+  );
+});
+
+test("an active subscription stays on the list when the named mail confirms no cancellation", async () => {
+  const later = receiptThen({ subject: "How to cancel", body: "Lamps Plus help" }, noon(2026, 12, 20));
+  const now = noon(2026, 12, 21);
+  const howTo = await scan(later, () => [{ messages: [0, 1], cancelledIn: 0 }], { now });
+  const receipt = await scan([mail("example.com")], () => [{ cancelledIn: 0 }]);
+  for (const { found, over } of [howTo, receipt]) {
+    assert.equal(only(found).title, "$14.99 a month, last charged December 3");
+    assert.deepEqual(over, []);
+  }
+});
+
+test("a mail that says that the subscription ended counts, in the words that services use", async () => {
+  await all(
+    [
+      "Your Lamps Plus subscription is cancelled.",
+      "Your subscription has been canceled. Lamps Plus stays open to you until December 31, 2026.",
+      "Your Lamps Plus plan has been cancelled, and you will not be charged again.",
+      "You've cancelled your Lamps Plus membership. You can come back at any time.",
+      "We have cancelled your Lamps Plus subscription, as you asked.",
+      "Lamps Plus will not renew.",
+      "Your Lamps Plus membership won't renew after December 31, 2026.",
+      "Lamps Plus\nSubscription cancelled\nYour subscription is now cancelled.",
+      "Your Lamps Plus cancellation is confirmed.",
+      "This confirms the cancellation of your Lamps Plus subscription is complete.",
+    ],
+    async (body) => {
+      const mails = receiptThen({ subject: "Goodbye", body });
+      const { found } = await scan(mails, () => [{ messages: [0, 1], cancelledIn: 1 }]);
+      assert.match(
+        only(found).title,
+        /^Charged again on December 3, after you cancelled on November 1$/,
+        body,
+      );
+    },
+  );
+});
+
+test("a cancellation is found for a name with signs in it", async () => {
+  await all(["Lamps & Co", "Lamps+", "O'Lamps", "Lamps-Plus!"], async (name) => {
+    const body = `Your ${name} subscription is cancelled.`;
+    const receipt = mail("example.com", {
+      body: `You paid $14.99 a month for ${name}. Charged on December 3.`,
+    });
+    const { found } = await scan([receipt, mail("example.com", { body, at: noon(2026, 11, 1) })], () => [
+      { name, messages: [0, 1], cancelledIn: 1 },
+    ]);
+    assert.match(only(found).title, /^Charged again on December 3/, name);
+  });
+});
+
+test("a receipt and a cancellation in one mail end the subscription without a complaint", async () => {
+  const body =
+    "You paid $14.99 for your Lamps Plus monthly plan on December 3, 2026. Your Lamps Plus subscription is now cancelled.";
+  const { found, over } = await scan([mail("example.com", { body })], () => [{ cancelledIn: 0 }]);
+  assert.deepEqual([found, over], [[], ["example.com lampsplus"]]);
+});
+
+test("in a mail with two services only the cancelled one ends", async () => {
+  const body =
+    "Your Lamps Cloud subscription is cancelled.\nYou paid $14.99 a month for Lamps Plus.\nYou paid $5.00 a month for Lamps Cloud.";
+  const { found, over } = await scan([mail("example.com", { body })], () => [
+    { cancelledIn: 0 },
+    { name: "Lamps Cloud", price: "$5.00", cancelledIn: 0 },
+  ]);
+  assert.equal(only(found).key, "example.com lampsplus");
+  assert.deepEqual(over, ["example.com lampscloud"]);
+});
+
+test("without a proven charge nothing is shown as paid", async () => {
+  await all(
+    [
+      ["Payment failed", "Your payment of $14.99 for Lamps Plus failed."],
+      ["Your refund", "We refunded $14.99 for Lamps Plus."],
+      ["A gift for you", "Ana gave you a gift: one month of Lamps Plus, worth $14.99."],
+      ["Lamps Plus", "Get Lamps Plus for only $14.99 a month."],
+      ["Lamps Plus", "Renew now and save: Lamps Plus for only $14.99 a month."],
+      ["Your order", "Your order of Lamps Plus is waiting. Total $14.99"],
+    ] as const,
+    async ([subject, body]) => {
+      const { found, over } = await scan([mail("example.com", { subject, body })]);
+      assert.deepEqual([found, over], [[], ["example.com lampsplus"]], body);
+    },
+  );
+});
+
+test("a trial that started is a trial, also when the answer calls it paid, and an offered one is not", async () => {
+  const started = "Your free trial of Lamps Plus has started.";
+  await all(
+    [
+      [
+        `${started} It ends on December 17, 2026. Then you pay $14.99 a month.`,
+        "Trial until December 17, then $14.99 a month",
+      ],
+      [
+        `${started} Your trial ends on December 17, 2026. Then you pay $14.99 a month.`,
+        "Trial until December 17, then $14.99 a month",
+      ],
+      ["Start your free trial of Lamps Plus today. Then $14.99 a month.", undefined],
+    ] as const,
+    async ([body, title]) => {
+      for (const kind of ["paid", "trial"]) {
+        const trialEnds = kind === "trial" && title?.includes("until") ? "December 17, 2026" : null;
+        const { found } = await scan([mail("example.com", { subject: "Lamps Plus", body })], () => [
+          { kind, trialEnds, lastCharge: null },
+        ]);
+        assert.deepEqual(
+          found.map((one) => one.title),
+          title ? [title] : [],
+          `${kind} ${body}`,
+        );
+      }
+    },
+  );
+});
+
+test("a coming renewal without a proven charge adds no yearly cost", async () => {
+  const body = "Lamps Plus renews on January 3, 2027 for $14.99 a month.";
+  const { title, facts } = only((await scan([mail("example.com", { body })])).found);
+  assert.deepEqual([title, facts.yearly], ["$14.99 a month", undefined]);
+});
+
+test("the period is the one that the mail names with the price", async () => {
+  const yearly = "Your plan costs $8.00 a month, billed yearly at $96.00.";
+  await all(
+    [
+      ["Lamps Plus, annual plan, $99.00 per year", "$99.00", "month", "year", 99],
+      ["Lamps Plus $99.00/yr", "$99.00", "month", "year", 99],
+      ["Lamps Plus, billed annually. $99.00", "$99.00", "month", "year", 99],
+      ["Lamps Plus $99.00 for 12 months", "$99.00", "month", "year", 99],
+      ["Lamps Plus $8.00/mo", "$8.00", "year", "month", 96],
+      ["Lamps Plus $8.00 each week", "$8.00", "month", "week", 416],
+      ["Lamps Plus $8.00 every 3 months", "$8.00", "month", "other", undefined],
+      ["Lamps Plus $8.00 per quarter", "$8.00", "month", "other", undefined],
+      ["Lamps Plus $8.00", "$8.00", "week", "other", undefined],
+      ["Lamps Plus $8.00\nSee you next month", "$8.00", "month", "other", undefined],
+      ["Lamps Plus.\nUp to 10 downloads each month\nTotal $99.00", "$99.00", "month", "other", undefined],
+      ["Lamps Plus $99.00\nThat is a price of $8.25 per month", "$99.00", "month", "other", undefined],
+      ["Lamps Plus semi-annual plan $29.00", "$29.00", "year", "other", undefined],
+      ["Lamps Plus $8.00\nMonthly plan\nYearly plan", "$8.00", "month", "other", undefined],
+      [`Lamps Plus $8.00.\n${yearly}`, "$8.00", "month", "month", 96],
+      [`Lamps Plus $96.00.\n${yearly}`, "$96.00", "month", "year", 96],
+    ] as const,
+    async ([line, price, said, period, cost]) => {
+      const body = `Thank you for your payment on December 3, 2026.\nYou paid for ${line}`;
+      const { found } = await scan([mail("example.com", { body })], () => [{ price, period: said }]);
+      const { facts } = only(found);
+      assert.deepEqual([facts.period, facts.yearly], [period, cost], line);
+    },
+  );
+});
+
+test("a receipt in HTML with an encoded currency sign counts", async () => {
+  await all(["&euro;9.99", "&pound;9.99", "&#8364;9.99", "&#x20AC;9.99", "&yen;990"], async (sum) => {
+    const html = `<p>Thank you for your payment for Lamps Plus, monthly plan.</p><p>Total: ${sum}</p>`;
+    const { found } = await scan([mail("example.com", { html })], ({ messages }) => [
+      { price: /[€£¥][\d.]+/.exec(messages[0]?.text ?? "")?.[0] ?? null },
+    ]);
+    assert.match(only(found).title, /^[€£¥]99?[.0]9?9? a month, last charged December 3$/, sum);
+  });
+});
+
+test("a service that is judged no subscription any more is over, and one that was not read or is unclear stays", async () => {
+  const over = async (...said: Partial<Answer>[]) => (await scan([mail("example.com")], () => said)).over;
+  assert.deepEqual(await over({ kind: "other" }), ["example.com lampsplus"]);
+  assert.deepEqual(await over({ price: "$12.99" }), []);
+  assert.deepEqual(await over({ kind: "other", messages: [] }), []);
+  assert.deepEqual(await over({ kind: "other" }, {}), []);
+  assert.deepEqual((await scan([])).over, []);
+});
+
+test("the question keeps orders, refunds and free plans out, and the last page question knows a pause", async () => {
+  const asked: string[] = [];
+  const world = await startWorld([mail("example.com")]);
+  const { work } = testWork({
+    plan,
+    mail: world.port,
+    judge: (_data, instructions) => {
+      asked.push(instructions);
+      return { senders: [] };
+    },
+  });
+  const feature = createSubscriptions({ logins: () => [] });
+  await feature.scan?.find(work);
+  world.close();
+  const { found } = await scan([mail("example.com")]);
+  const { work: visit } = testWork({
+    plan: only(found).plan,
+    lastPage: "Your plan is paused",
+    judge: (_data, instructions) => {
+      asked.push(instructions);
+      return { shows: "pause" };
+    },
+  });
+  await feature.remove(visit, findingFrom(only(found)));
+  const [question = "", lastPage = ""] = asked;
+  for (const words of ["an order", "a refund", "a free plan"])
+    assert.match(question, new RegExp(`"other" for everything else[^\n]*${words}`));
+  assert.match(lastPage, /^- "pause": it says that the subscription is paused or will start again later\.$/m);
 });
 
 type Cancel = Options & {

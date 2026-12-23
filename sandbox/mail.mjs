@@ -60,7 +60,25 @@ const search = async (query, most) => {
 
 const parts = (part) => [part, ...(part?.parts ?? []).flatMap(parts)];
 const decode = (part) => Buffer.from(part?.body?.data ?? "", "base64url").toString("utf8");
-const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", "#36": "$" };
+const entities = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  euro: "€",
+  pound: "£",
+  yen: "¥",
+  "#128": "€",
+};
+const characterFor = (all, name) => {
+  if (Object.hasOwn(entities, name)) return entities[name];
+  if (!name.startsWith("#")) return all;
+  const code = Number(name.slice(1).replace(/^x/i, "0x"));
+  const exists = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+  return exists ? String.fromCodePoint(code) : all;
+};
 const withoutHidden = (html) => {
   const start = /<(style|script|head)\b/gi;
   const kept = [];
@@ -79,7 +97,7 @@ const strip = (html) =>
   withoutHidden(html)
     .replace(/<(br|\/p|\/div|\/tr|\/h\d|\/li)\b[^<>]*>/gi, "\n")
     .replace(/<[^<>]+>/g, " ")
-    .replace(/&(#?\w+);/g, (all, name) => entities[name] ?? all);
+    .replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, characterFor);
 const textOf = (payload) => {
   const all = parts(payload).filter((part) => !part?.filename);
   const plain = all
