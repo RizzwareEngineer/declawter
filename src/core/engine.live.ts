@@ -8,6 +8,7 @@ import { createInbox } from "../features/inbox.ts";
 import { readDetails } from "../guard/details.ts";
 import { createGate } from "../openshell/gate.ts";
 import { shell } from "../openshell/shell.ts";
+import { registerWith } from "../testing/register.ts";
 import { startWorld } from "../testing/world.ts";
 import { type AskAgent, createEngine } from "./engine.ts";
 import { createJudge } from "./judge.ts";
@@ -50,6 +51,12 @@ const mail = [
 
 const mailServer = await startWorld(mail, 8897);
 const site = await startWorld([], 8896);
+mailServer.profile.emailAddress = "marisol.tenley@example.com";
+site.files.register = registerWith(
+  "1,Ledger One,https://one.example.com,privacy@one.example.com,9,3",
+  "2,Springfield Records,https://two.example.com,springfield@two.example.com,9,2",
+  "3,Ledger Three,https://three.example.com,privacy@three.example.com,9,1",
+);
 const folder = mkdtempSync(join(tmpdir(), "declawter-live-"));
 const state = openState(join(folder, "state.sqlite"));
 const places = { sites: [`${here}:8896`], mail: "host.docker.internal:8897" };
@@ -125,7 +132,7 @@ test("marketing mail is found, unsubscribed and trashed, and nothing else is tou
   assert.ok(state.jobs().flatMap(({ id }) => state.activity(id)).length > 5);
 });
 
-test("the register is read, and each broker gets one email through the real policy and guard", async () => {
+test("each broker in the register gets one email, except where the real guard finds a detail in the address", async () => {
   const plan = createBrokers(places).scan?.plan;
   assert.ok(plan);
   state.approveScan("broker", plan, planHash(plan));
@@ -136,12 +143,12 @@ test("the register is read, and each broker gets one email through the real poli
   state.approve(found.id, planHash(found.plan));
   engine.tick();
   await engine.idle();
-  assert.equal(state.jobs().find(({ findingId }) => findingId === found.id)?.status, "done", explain());
+  const job = state.jobs().find(({ findingId }) => findingId === found.id);
+  assert.equal(job?.status, "needs-person", explain());
+  assert.equal(job?.summary, "The request went to 2 data brokers. The guard stopped 1");
+  assert.match(state.steps()[0]?.reason ?? "", /^Ask Springfield Records yourself/);
   const recipients = mailServer.sent.map((text) => /^To: (.*)\r$/m.exec(text)?.[1]);
-  assert.deepEqual(
-    recipients,
-    [1, 2, 3].map((number) => `privacy@broker${number}.example.com`),
-  );
+  assert.deepEqual(recipients, ["privacy@one.example.com", "privacy@three.example.com"]);
   assert.match(mailServer.sent[0] ?? "", /Name: Marisol Tenley\r\nEmail: marisol\.tenley@example\.com/);
   assert.deepEqual(problems, []);
 });

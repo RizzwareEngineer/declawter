@@ -277,8 +277,8 @@ test("an address at another domain than the broker's site is shown with that sit
   const read = readRegister(
     registerWith(
       "1,Parent Owned,https://www.owned.example.com,privacy@parent.example.org,9,3",
-      "2,Mailer,https://www.mailer.com,privacy@mail.mailer.com,9,2",
-      "3,No Site,,privacy@nosite.example.net,9,1",
+      "2,Mailer,https://www.example.net,privacy@mail.example.net,9,2",
+      "3,No Site,,privacy@nosite.example.org,9,1",
     ),
   );
   const [found] = findRegistered(read, nobody).found;

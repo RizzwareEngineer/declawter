@@ -515,7 +515,7 @@ test("a search takes a finding off the list once its deadline has passed", () =>
 });
 
 test("each address keeps the last time it was asked, whatever its letter case", () => {
-  state.noteAsked("Privacy@Example.com", start);
+  state.noteAsked("PRIVACY@example.com", start);
   state.noteAsked("privacy@example.com", start - day);
   state.noteAsked("legal@example.org");
   assert.deepEqual([...state.asked()].sort(), [

@@ -28,6 +28,7 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
   const sent: string[] = [];
   const received: { method: string; url: string; body: string }[] = [];
   const trashed = new Set<string>();
+  const files = { register: registerCsv(3) };
   const profile = { emailAddress: "marisol@example.com" };
   const server = createServer(async (request, response) => {
     const { method = "", url = "" } = request;
@@ -90,7 +91,7 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
       return json({ id, threadId: id, internalDate: String(message.at), labelIds, payload });
     }
     if (method === "GET" && pathname === "/data_broker_registry/registry.csv")
-      return response.writeHead(200, { "content-type": "text/csv" }).end(registerCsv(3));
+      return response.writeHead(200, { "content-type": "text/csv" }).end(files.register);
     if (method === "POST" && pathname === "/one-click") return page("ok");
     if (method === "GET" && pathname === "/choices") return page(form);
     if (method === "POST" && pathname === "/leave") {
@@ -106,6 +107,7 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
     port: (server.address() as AddressInfo).port,
     received,
     trashed,
+    files,
     profile,
     sent,
     sendAnswers,
