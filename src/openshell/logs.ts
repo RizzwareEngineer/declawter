@@ -26,6 +26,8 @@ const reasons: [RegExp, string][] = [
   [/credential/, "It used a login outside its own site"],
 ];
 
+const isUnreachable = /policy_dns_upstream/;
+
 const codeOf = (event: Event) => `${event.status_detail ?? ""} ${event.firewall_rule?.type ?? ""}`;
 
 const reasonFor = (event: Event) => {
@@ -47,6 +49,7 @@ const toEntry = (event: Event): Entry | undefined => {
   if (event.class_uid === connection && !blocked) return undefined;
   if (event.class_uid !== connection && event.class_uid !== request) return undefined;
   if (!blocked && event.firewall_rule?.type === "middleware") return undefined;
+  if (blocked && isUnreachable.test(codeOf(event))) return undefined;
   const { http_request: http, dst_endpoint: end } = event;
   const host = http?.url?.hostname ?? end?.domain ?? end?.ip;
   if (!host || !event.action) throw new Error("OpenShell reported an event without its site");

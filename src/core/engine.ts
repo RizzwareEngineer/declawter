@@ -63,6 +63,8 @@ export const sessionPrefix = `agent:${app.id}:job-`;
 const prefix = "dcjob-";
 const sandboxFor = (job: Job) => `${prefix}${job.id.replaceAll("-", "").slice(0, 12)}`;
 const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
+const isForPeople = (problem: unknown): problem is Error =>
+  problem instanceof Error && problem.constructor === Error;
 
 export const createEngine = (parts: EngineParts) => {
   const {
@@ -76,6 +78,11 @@ export const createEngine = (parts: EngineParts) => {
     longestJob = 15 * minute,
   } = parts;
   const changed = () => parts.onChange?.();
+  const tellable = (problem: unknown) => {
+    if (isForPeople(problem)) return problem.message;
+    parts.onProblem?.(problem);
+    return "Something on this computer failed. The log of OpenClaw says what";
+  };
   const visits = new Map<string, Visit>();
   const active = new Map<string, { stop: AbortController; ended: Promise<void> }>();
   let stopped = false;
@@ -196,7 +203,12 @@ export const createEngine = (parts: EngineParts) => {
       read: async (url) => {
         signal.throwIfAborted();
         await startBrowser();
-        await inside(sandbox, browserCommand(argumentsFor({ command: "goto", target: url }, job.plan, {})));
+        const visit = browserCommand(argumentsFor({ command: "goto", target: url }, job.plan, {}));
+        await inside(sandbox, visit).catch((problem) => {
+          signal.throwIfAborted();
+          parts.onProblem?.(problem);
+          throw new Error(`${new URL(url).host} did not open`);
+        });
         return lastPage();
       },
       lastPage,
@@ -298,7 +310,7 @@ export const createEngine = (parts: EngineParts) => {
       result = await doWork(job, sandbox, signal);
     } catch (problem) {
       const late = signal.aborted && !stop.signal.aborted;
-      result = { status: "failed", summary: late ? "It took too long and was stopped" : messageOf(problem) };
+      result = { status: "failed", summary: late ? "It took too long and was stopped" : tellable(problem) };
     }
     if (needsSandbox) {
       await keepActivity(job, sandbox).catch((problem) => parts.onProblem?.(problem));
@@ -322,7 +334,7 @@ export const createEngine = (parts: EngineParts) => {
         result = await workInSandbox(job, stop);
       });
     } catch (problem) {
-      const summary = [result?.summary, messageOf(problem)].filter(Boolean).join(". ");
+      const summary = [result?.summary, tellable(problem)].filter(Boolean).join(". ");
       return { ...(result ?? { status: "failed" }), summary };
     }
     return result ?? { status: "failed", summary: "It did not start" };

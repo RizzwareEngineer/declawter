@@ -38,10 +38,12 @@ export const shell: Shell = ([program = "", ...args], { input = "", timeoutMs = 
     child.stdin.end(input);
   });
 
+export class ProgramFailure extends Error {}
+
 export const succeed = async (run: Shell, argv: string[], options?: Parameters<Shell>[1]) => {
   const answer = await run(argv, options);
   if (answer.code !== 0) {
-    throw new Error(
+    throw new ProgramFailure(
       `${argv.slice(0, 3).join(" ")} failed: ${(answer.stderr || answer.stdout).trim().slice(-600)}`,
     );
   }

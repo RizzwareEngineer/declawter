@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Type } from "typebox";
+import { ProgramFailure } from "../openshell/shell.ts";
 import { testMachine } from "../testing/machine.ts";
 import { type AskAgent, createEngine, type EngineParts } from "./engine.ts";
 import type { Feature, Report } from "./feature.ts";
@@ -567,4 +568,50 @@ test("a job that is stopped while it waits for its login makes no sandbox", asyn
   await stopped;
   assert.equal(state.job(id).summary, "DeClawter stopped before this was finished");
   assert.deepEqual(machine.made, []);
+});
+
+test("a page that does not open is named plainly, and the log keeps the exact words", async () => {
+  const problems: string[] = [];
+  const { engine, state } = setUp({
+    machine: {
+      exec: ({ argv }) => {
+        if (argv.includes("goto")) throw new ProgramFailure("### Error net::ERR_INTERNET_DISCONNECTED");
+        return "";
+      },
+    },
+    feature: {
+      scan: {
+        plan: search,
+        find: async (work) => {
+          await work.read("https://list.example.com/all.txt");
+          return [];
+        },
+      },
+    },
+    onProblem: (problem) => problems.push(String(problem)),
+  });
+  state.approveScan("inbox", search, planHash(search));
+  const { id } = engine.startScan("inbox");
+  await engine.idle();
+  assert.deepEqual(
+    [state.job(id).status, state.job(id).summary],
+    ["failed", "list.example.com did not open"],
+  );
+  assert.match(problems.join(), /ERR_INTERNET_DISCONNECTED/);
+});
+
+test("the words of a failed program go to the log and not to the page", async () => {
+  const problems: string[] = [];
+  const { engine, state, approve } = setUp({
+    feature: {
+      remove: async () => {
+        throw new ProgramFailure("openshell sandbox exec failed: exit 7");
+      },
+    },
+    onProblem: (problem) => problems.push(String(problem)),
+  });
+  const id = approve();
+  await engine.idle();
+  assert.equal(state.job(id).summary, "Something on this computer failed. The log of OpenClaw says what");
+  assert.match(problems.join(), /exit 7/);
 });

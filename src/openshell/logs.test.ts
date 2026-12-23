@@ -187,3 +187,10 @@ test("the log comes from the one supervisor of that sandbox", async () => {
   await assert.rejects(answer("abc\ndef\n").read(), /not found/);
   await assert.rejects(answer("abc\n", 1).read(), /could not be read/);
 });
+
+test("an approved site that did not answer is not in the list, because nothing was blocked", () => {
+  const unanswered = event(4001, "Denied", "dns", { status_detail: "policy_dns_upstream_nxdomain" });
+  const refused = event(4001, "Denied", "dns", { status_detail: "policy_dns_not_allowed" });
+  assert.deepEqual(summary(line(0, unanswered)), []);
+  assert.equal(summary(line(0, refused))[0]?.[0], "blocked");
+});
