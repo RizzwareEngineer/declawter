@@ -32,9 +32,20 @@ export const approvedDetail = (name: DetailName, plan: Plan, details: Details) =
   return value;
 };
 
-const nameWords: Record<string, (words: string[]) => string> = {
-  "first name": (words) => words[0] ?? "",
-  "last name": (words) => words.slice(1).at(-1) ?? "",
+const splitName = (fullName: string) => {
+  const [first = "", ...rest] = fullName.trim().split(/\s+/);
+  const last = rest.at(-1) ?? "";
+  const isClear = rest.length === 1 || (rest.length === 2 && /^\p{L}\.?$/u.test(rest[0] ?? ""));
+  if (!isClear || fullName.includes(",") || /^(?:jr|sr|ii|iii|iv)\.?$/i.test(last)) return undefined;
+  return { "first name": first, "last name": last };
+};
+
+const approvedPart = (name: "first name" | "last name", plan: Plan, details: Details) => {
+  const parts = splitName(approvedDetail("full name", plan, details));
+  if (parts) return parts[name];
+  throw new Error(
+    'DeClawter can\'t tell the first name from the last name. If the form needs them apart, report "needs-person"',
+  );
 };
 
 export const fillIn = (text: string, plan: Plan, details: Details) =>
@@ -44,8 +55,7 @@ export const fillIn = (text: string, plan: Plan, details: Details) =>
       if (!plan.login) throw new Error("This job has no approved login");
       return `openshell:resolve:env:${loginWords[name]}`;
     }
-    const part = nameWords[name]?.(approvedDetail("full name", plan, details).split(/\s+/));
-    if (part) return part;
+    if (name === "first name" || name === "last name") return approvedPart(name, plan, details);
     const detail = detailNames.find((known) => known === name);
     if (!detail) throw new Error(`There is no personal detail called ${name}`);
     return approvedDetail(detail, plan, details);
@@ -53,18 +63,29 @@ export const fillIn = (text: string, plan: Plan, details: Details) =>
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export const cover = (page: string, details: Details) =>
-  detailNames
-    .flatMap((name) => (details[name] ?? []).map((value) => ({ name, value })))
-    .sort((a, b) => b.value.length - a.value.length)
-    .reduce(
-      (text, { name, value }) =>
-        text.replace(
-          new RegExp(`(?<![\\p{L}\\p{N}])${escaped(value)}(?![\\p{L}\\p{N}])`, "giu"),
-          `{{${name}}}`,
-        ),
-      page,
-    );
+const partsToCover = (fullName: string) => {
+  const parts = splitName(fullName);
+  return fullName
+    .split(/[\s,]+/)
+    .filter((word) => (word.match(/\p{L}/gu) ?? []).length >= 3)
+    .map((value) => {
+      if (value === parts?.["first name"]) return { name: "first name", value };
+      return { name: value === parts?.["last name"] ? "last name" : "part of the full name", value };
+    });
+};
+
+export const cover = (page: string, details: Details) => {
+  const known = [
+    ...detailNames.flatMap((name) => (details[name] ?? []).map((value) => ({ name, value }))),
+    ...(details["full name"] ?? []).flatMap(partsToCover),
+  ].sort((a, b) => b.value.length - a.value.length);
+  if (known.length === 0) return page;
+  const values = known.map(({ value }) => `(${escaped(value)})`).join("|");
+  return page.replace(
+    new RegExp(`(?<![\\p{L}\\p{N}])(?:${values})(?![\\p{L}\\p{N}])`, "giu"),
+    (_all, ...found) => `{{${known[found.findIndex((value) => value !== undefined)]?.name}}}`,
+  );
+};
 
 export const coverAll = (value: unknown, details: Details): unknown => {
   if (typeof value === "string") return cover(value, details);

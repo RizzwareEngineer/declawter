@@ -1,9 +1,11 @@
 import { type Static, Type } from "typebox";
-import type { Feature, Work } from "../core/feature.ts";
+import type { Feature, Search, Work } from "../core/feature.ts";
 import { type Message, readMail, senderOf } from "../core/mail.ts";
+import { nameFrom } from "../core/names.ts";
+import { canOpen, isOnApprovedSite, isWithin } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
-import type { Finding, Found, Login, Opening, Plan } from "../core/types.ts";
-import { networkFor, type TestPlaces } from "../openshell/policy.ts";
+import type { Finding, Found, Login, Plan } from "../core/types.ts";
+import type { TestPlaces } from "../openshell/policy.ts";
 
 const search = `newer_than:400d -in:sent -in:drafts -in:chats {${[
   "subject:receipt",
@@ -31,6 +33,7 @@ const sendersAtOnce = 4;
 const longestSender = 60_000;
 const longestMessage = 3000;
 const shortestMessage = 600;
+const longestLastPage = 20_000;
 const day = 24 * 60 * 60_000;
 
 const fixedPages = [
@@ -74,7 +77,6 @@ const ownDomain = (host: string) => {
 };
 
 const isShared = (domain: string) => sharedNames.has(domain.split(".")[0] ?? "");
-const isWithin = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 const domainOf = (address: string) => ownDomain(address.split("@").at(-1) ?? "");
 const fixedPageFor = (address: string) => fixedPages.find(({ sender }) => sender.test(address));
 
@@ -87,6 +89,21 @@ const signers = (message: Message) => {
     return host ? [ownDomain(host.toLowerCase())] : [];
   });
 };
+
+const plainName = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const isLongEnough = (word: string) => (word.match(/\p{L}/gu) ?? []).length >= 3;
+
+const isNamedAfter = (name: string, domain = "") => {
+  const [label = ""] = domain.split(".");
+  const words = name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const starts = words.map((_word, last) => words.slice(0, last + 1).join(""));
+  return isLongEnough(label) && starts.includes(plainName(label));
+};
+
+const passedOn = /^\s*(?:re|fwd?|aw|wg|tr|rv|sv|antw)\s*(?:\[\d+\])?\s*:/i;
+const passedOnText = /^[-_ ]*(?:begin forwarded message|forwarded message|original message)\b/im;
+const isPassedOn = ({ headers, text = "" }: Message) =>
+  passedOn.test(headers.subject ?? "") || passedOnText.test(text);
 
 type Sender = { key: string; name: string; address: string; domain: string | undefined; messages: Message[] };
 
@@ -137,13 +154,28 @@ const pricesIn = (text: string): Price[] =>
 
 const wordsOf = (message: Message) => `${message.headers.subject ?? ""}\n${message.text ?? ""}`;
 
+const isSame = (a: Price | undefined, b: Price | undefined) =>
+  a?.amount === b?.amount && a?.currency === b?.currency;
+const shows = (message: Message, price: Price) =>
+  pricesIn(wordsOf(message)).some((found) => isSame(found, price));
+
 const provenPrice = (messages: Message[], said: string | null) => {
   const [price, ...more] = pricesIn(said ?? "");
   if (!price || more.length > 0) return undefined;
-  return messages
-    .flatMap((message) => pricesIn(wordsOf(message)))
-    .find(({ amount, currency }) => amount === price.amount && currency === price.currency);
+  return messages.flatMap((message) => pricesIn(wordsOf(message))).find((found) => isSame(found, price));
 };
+
+const provenRise = (messages: Message[], said: string | null, price: Price) => {
+  const newest = messages.find((message) => shows(message, price))?.at ?? 0;
+  const older = messages.filter((message) => message.at < newest && !shows(message, price));
+  const before = provenPrice(older, said);
+  return before && before.currency === price.currency && before.amount < price.amount ? before : undefined;
+};
+
+const undone =
+  /\b(?:refund(?:ed|s|ing)?|credited|reversed|chargeback|fail(?:ed|ure|s)|declined|unsuccessful|(?:could not|couldn['’]t|unable to|not able to) (?:\w+ ){0,3}(?:charge|bill|process|collect|take|renew))\b/i;
+const coming =
+  /\b(?:upcoming|renews|about to|due (?:on|by|date)|(?:payment|is) due|will (?:\w+ ){0,2}(?:charged?|billed?|renew(?:ed)?)|next (?:payment|charge|bill(?:ing)?|invoice|renewal))\b/i;
 
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const month = String.raw`\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?`;
@@ -272,16 +304,7 @@ const ask = async (work: Work, senders: Sender[]) => {
 };
 
 type Place = { opening?: { type: "use-site"; site: string }; link?: string; login?: Login };
-type Parts = { logins: () => Login[]; test?: TestPlaces };
-
-const canOpen = (opening: Opening, login: Login | undefined, test: TestPlaces | undefined) => {
-  try {
-    networkFor({ openings: [opening], details: [], ...(login ? { login } : {}) }, test);
-    return true;
-  } catch {
-    return false;
-  }
-};
+type Parts = { logins: () => Login[]; test?: TestPlaces; now?: () => number };
 
 const areSigned = (messages: Message[], domain: string | undefined) =>
   domain !== undefined && messages.every((message) => signers(message).includes(domain));
@@ -298,25 +321,26 @@ const placeFor = (sender: Sender, messages: Message[], logins: Login[], test?: T
   const login = logins.find(({ site }) => fits(site));
   const site = login?.site ?? test?.sites.find(fits) ?? fixedHost ?? domain;
   const opening = { type: "use-site" as const, site };
-  if (!canOpen(opening, login, test)) return unsure;
+  if (!canOpen({ openings: [opening], details: [], ...(login ? { login } : {}) }, test)) return unsure;
   const link = page ?? `${test?.sites.includes(site) ? "http" : "https"}://${site}/`;
   return { opening, link, ...(login ? { login } : {}) };
 };
 
 const nameFor = (said: string, { key, name, domain }: Sender, messages: Message[]) => {
-  const short = said.trim().replace(/\s+/g, " ");
+  const short = nameFrom(said);
   const words = [name, ...messages.map(wordsOf)].join("\n").replace(/\s+/g, " ").toLowerCase();
-  const isPlain = /^[\p{L}\p{N}][\p{L}\p{N} .&+'’!-]{0,39}$/u.test(short) && short.split(" ").length <= 5;
   const sites = short.toLowerCase().match(/[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu) ?? [];
   const isOwn = sites.every((site) => domain !== undefined && isWithin(site, domain));
-  if (isPlain && isOwn && words.includes(short.toLowerCase())) return short;
+  if (short && isOwn && words.includes(short.toLowerCase())) return short;
   return key === domain && !isShared(domain) ? domain : undefined;
 };
 
 type Subscription = {
   key: string;
+  joinedKeys: string[];
   sender: Sender;
   name: string;
+  isNamedAfterSender: boolean;
   isTrial: boolean;
   messages: Message[];
   place: Place;
@@ -333,39 +357,46 @@ const check = (sender: Sender, said: Service, logins: Login[], test?: TestPlaces
   const price = provenPrice(messages, said.price);
   const name = nameFor(said.name, sender, messages);
   if (said.kind === "other" || messages.length === 0 || !name || (said.kind === "paid" && !price)) return [];
-  const before = provenPrice(messages, said.priceBefore);
-  const wasLower = price && before && before.currency === price.currency && before.amount < price.amount;
+  const charges = messages.filter(
+    (message) =>
+      price &&
+      shows(message, price) &&
+      message !== sender.messages[said.cancelledIn ?? -1] &&
+      !undone.test(wordsOf(message)) &&
+      !coming.test(wordsOf(message)),
+  );
   const cancelled = said.cancelledIn === null ? undefined : sender.messages[said.cancelledIn];
   return [
     {
-      key: sender.key,
+      key: `${sender.key} ${plainName(name)}`,
+      joinedKeys: [],
       sender,
       name,
+      isNamedAfterSender: isNamedAfter(name, sender.domain),
       isTrial: said.kind === "trial",
       messages,
       place: placeFor(sender, messages, logins, test),
       period: said.period,
       price,
-      priceBefore: wasLower ? before : undefined,
-      lastCharge: provenDay(messages, said.lastCharge, chargeRange, true),
+      priceBefore: price && provenRise(messages, said.priceBefore, price),
+      lastCharge: provenDay(charges, said.lastCharge, chargeRange, true),
       trialEnds: provenDay(messages, said.trialEnds, trialRange),
-      cancelledAt: cancelled && messages.includes(cancelled) ? cancelled.at : undefined,
+      cancelledAt:
+        cancelled && messages.includes(cancelled) && areSigned([cancelled], sender.domain)
+          ? cancelled.at
+          : undefined,
     },
   ];
 };
 
 const later = (a: number | undefined, b: number | undefined) => Math.max(a ?? 0, b ?? 0) || undefined;
-const plainName = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
-const withKeys = (subscriptions: Subscription[]) => {
-  const names = new Set(subscriptions.map(({ name }) => plainName(name)));
+const oneForEachKey = (subscriptions: Subscription[]) => {
   const kept = new Map<string, Subscription>();
   for (const subscription of subscriptions) {
-    const key =
-      names.size > 1 ? `${subscription.sender.key} ${plainName(subscription.name)}` : subscription.key;
-    const known = kept.get(key);
+    const known = kept.get(subscription.key);
     if (!known || (subscription.lastCharge ?? 0) > (known.lastCharge ?? 0)) {
-      kept.set(key, { ...subscription, key });
+      kept.set(subscription.key, subscription);
     }
   }
   return [...kept.values()];
@@ -377,10 +408,11 @@ const joinPayments = (subscriptions: Subscription[]) => {
   const joined = subscriptions.filter((subscription) => !isPayment(subscription));
   for (const payment of subscriptions.filter(isPayment)) {
     const same = joined.flatMap((own, index) =>
+      own.isNamedAfterSender &&
+      own.place.opening &&
       !fixedPageFor(own.sender.address) &&
       plainName(own.name) === plainName(payment.name) &&
-      own.price?.amount === payment.price?.amount &&
-      own.price?.currency === payment.price?.currency
+      isSame(own.price, payment.price)
         ? [{ own, index }]
         : [],
     );
@@ -389,6 +421,7 @@ const joinPayments = (subscriptions: Subscription[]) => {
     else {
       joined[match.index] = {
         ...match.own,
+        joinedKeys: [...match.own.joinedKeys, payment.key],
         messages: [...match.own.messages, ...payment.messages].toSorted((a, b) => b.at - a.at),
         lastCharge: later(match.own.lastCharge, payment.lastCharge),
         cancelledAt: later(match.own.cancelledAt, payment.cancelledAt),
@@ -407,11 +440,16 @@ const chargesIn: Record<Service["period"], number | undefined> = {
 
 const titleFor = (
   { isTrial, price, priceBefore, period, lastCharge, trialEnds }: Subscription,
-  thisYear: number,
+  now: number,
 ) => {
+  const thisYear = new Date(now).getFullYear();
   const cost = price && `${price.text}${period === "other" ? "" : ` a ${period}`}`;
   if (isTrial) {
-    const trial = trialEnds === undefined ? "Trial" : `Trial until ${inWords(trialEnds, thisYear)}`;
+    const isPast = trialEnds !== undefined && trialEnds < startOfDay(now);
+    const trial =
+      trialEnds === undefined
+        ? "Trial"
+        : `Trial ${isPast ? "ended" : "until"} ${inWords(trialEnds, thisYear)}`;
     return cost ? `${trial}, then ${cost}` : trial;
   }
   return [
@@ -423,7 +461,8 @@ const titleFor = (
     .join(", ");
 };
 
-const planFor = ({ name, place: { opening, login } }: Subscription): Plan => {
+const planFor = ({ name, sender, isNamedAfterSender, place: { opening, login } }: Subscription): Plan => {
+  const isKnown = isNamedAfterSender || fixedPageFor(sender.address) !== undefined;
   if (!opening) {
     return {
       title: `Get help to cancel ${name} yourself`,
@@ -445,30 +484,51 @@ const planFor = ({ name, place: { opening, login } }: Subscription): Plan => {
     openings: [opening],
     details: ["email"],
     ...(login ? { login } : {}),
+    ...(isKnown ? {} : { confirm: `I know that ${sender.domain} sends the mail for ${name}` }),
   };
 };
 
-const complaintFor = ({ name, price }: Subscription, charged: number, cancelled: number) =>
+type Cancellation = { at: number; text: string };
+
+const cancellationOf = (work: Work, subscription: Subscription): Cancellation | undefined => {
+  const { key, joinedKeys, name, cancelledAt } = subscription;
+  const [job] = [key, ...joinedKeys]
+    .flatMap((candidate) => work.lastDone(candidate) ?? [])
+    .toSorted((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
+  const at = later(job?.endedAt ?? undefined, cancelledAt);
+  if (at === undefined) return undefined;
+  const isOurs = job?.endedAt && job.proof.byPerson !== true && at - job.endedAt < day;
+  const who = isOurs
+    ? `An assistant cancelled my subscription to ${name} for me`
+    : `I cancelled my subscription to ${name}`;
+  return {
+    at,
+    text: at === cancelledAt ? `${who}, and you confirmed it on ${inWords(at)}` : `${who} on ${inWords(at)}`,
+  };
+};
+
+const complaintFor = ({ price }: Subscription, charged: number, cancelled: Cancellation) =>
   [
     "Hello,",
-    `My subscription to ${name} was cancelled on ${inWords(cancelled)}. On ${inWords(charged)} I was charged ${price ? `${price.text} ` : ""}again. Please refund this charge and confirm that the subscription has ended.`,
+    `${cancelled.text}. On ${inWords(charged)} I was charged ${price ? `${price.text} ` : ""}again. Please refund this charge and confirm that the subscription has ended.`,
     "Thank you",
   ].join("\n\n");
 
 const known = (facts: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
 
-const toFound = (work: Work, subscription: Subscription, thisYear: number): Found => {
+const toFound = (work: Work, subscription: Subscription, now: number): Found => {
   const { key, name, messages, place, period, price, priceBefore, lastCharge, trialEnds } = subscription;
-  const cancelled = work.lastDone(key)?.endedAt ?? undefined;
-  const again = cancelled !== undefined && lastCharge !== undefined && lastCharge > cancelled;
+  const cancelled = cancellationOf(work, subscription);
+  const again = cancelled !== undefined && lastCharge !== undefined && lastCharge > cancelled.at;
+  const thisYear = new Date(now).getFullYear();
   const times = chargesIn[period];
   return {
     key,
     company: name,
     title: again
-      ? `Charged again on ${inWords(lastCharge, thisYear)}, after you cancelled on ${inWords(cancelled, thisYear)}`
-      : titleFor(subscription, thisYear),
+      ? `Charged again on ${inWords(lastCharge, thisYear)}, after you cancelled on ${inWords(cancelled.at, thisYear)}`
+      : titleFor(subscription, now),
     facts: known({
       price: price?.amount,
       currency: price?.currency,
@@ -486,24 +546,40 @@ const toFound = (work: Work, subscription: Subscription, thisYear: number): Foun
   };
 };
 
-const isOver = ({ cancelledAt, lastCharge }: Subscription) =>
-  cancelledAt !== undefined && (lastCharge === undefined || lastCharge <= cancelledAt);
+const isOver = ({ cancelledAt, lastCharge, messages, price }: Subscription) =>
+  cancelledAt !== undefined &&
+  (lastCharge ?? 0) <= cancelledAt &&
+  !messages.some(
+    (message) => price && message.at > cancelledAt && shows(message, price) && !undone.test(wordsOf(message)),
+  );
 
-const find = async (work: Work, { logins, test }: Parts): Promise<Found[]> => {
-  const messages = await readMail(work, { search, most: mostMessages, body: true });
-  const senders = groupBySender(messages);
+const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promise<Search> => {
+  const { messages, more } = await readMail(work, { search, most: mostMessages, body: true });
+  const senders = groupBySender(messages.filter((message) => !isPassedOn(message)));
   const batches = Array.from({ length: Math.ceil(senders.length / sendersAtOnce) }, (_, index) =>
     senders.slice(index * sendersAtOnce, (index + 1) * sendersAtOnce),
   );
   const answers = (await Promise.all(batches.map((batch) => ask(work, batch)))).flat();
   const saved = logins();
   const subscriptions = answers.flatMap(({ sender, services }) =>
-    withKeys(services.flatMap((service) => check(sender, service, saved, test))),
+    oneForEachKey(services.flatMap((service) => check(sender, service, saved, test))),
   );
-  const thisYear = new Date(Math.max(...messages.map(({ at }) => at))).getFullYear();
-  return joinPayments(subscriptions)
-    .filter((subscription) => !isOver(subscription))
-    .map((subscription) => toFound(work, subscription, thisYear));
+  const joined = joinPayments(subscriptions);
+  const time = now();
+  return {
+    found: joined
+      .filter((subscription) => !isOver(subscription))
+      .map((subscription) => toFound(work, subscription, time)),
+    over: joined.flatMap((subscription) => [
+      ...subscription.joinedKeys,
+      ...(isOver(subscription) ? [subscription.key] : []),
+    ]),
+    ...(more
+      ? {
+          note: `Only the newest ${mostMessages} of these emails were read, so an older subscription can be missing`,
+        }
+      : {}),
+  };
 };
 
 const goalFor = (name: string, site: string, hasLogin: boolean) =>
@@ -520,10 +596,42 @@ const goalFor = (name: string, site: string, hasLogin: boolean) =>
     .join(" ")
     .concat(' and report "needs-person" with the link of the exact page.');
 
+const LastPage = Type.Object({
+  shows: Type.Union([
+    Type.Literal("ended"),
+    Type.Literal("pause"),
+    Type.Literal("discount"),
+    Type.Literal("active"),
+    Type.Literal("unclear"),
+  ]),
+});
+const pageInstructions = `This is the text of the last page that was open after a try to cancel one subscription. Say what the page shows about the service that "service" names.
+- "ended": it says that the subscription is cancelled or will not renew, also when the person can still use it until a date.
+- "pause": it says that the subscription is paused or will start again later.
+- "discount": it says that a lower price, a credit or another plan was accepted or applied.
+- "active": it says that the subscription goes on or will renew.
+- "unclear": it says none of this, or you are not sure.`;
+
+const checkLastPage = async (work: Work, company: string, result: Result): Promise<Result> => {
+  const read = async () => {
+    const { text } = await work.lastPage();
+    const data = { service: company, text: text.slice(0, longestLastPage) };
+    return (await work.judge({ instructions: pageInstructions, schema: LastPage, data })).shows;
+  };
+  const shows = await read().catch(() => "unclear" as const);
+  if (shows === "ended") return result;
+  const problem = {
+    pause: `The last page speaks of a pause, so ${company} is not cancelled`,
+    discount: `The last page speaks of a discount or another plan, so ${company} is not cancelled`,
+    active: `The last page shows that ${company} is still active`,
+    unclear: `DeClawter could not see on the last page that ${company} is cancelled. Check it on the site`,
+  };
+  return { ...result, status: "failed", summary: problem[shows] };
+};
+
 const remove = async (work: Work, { company, facts }: Finding, test?: TestPlaces): Promise<Result> => {
   const { openings, login } = work.job.plan;
-  const sites = openings.flatMap((opening) => (opening.type === "use-site" ? [opening.site] : []));
-  const [site] = sites;
+  const [site] = openings.flatMap((opening) => (opening.type === "use-site" ? [opening.site] : []));
   const link = typeof facts.link === "string" ? facts.link : undefined;
   if (!site || !link) {
     return {
@@ -538,21 +646,18 @@ const remove = async (work: Work, { company, facts }: Finding, test?: TestPlaces
       ],
     };
   }
-  const isApproved = (candidate: string | undefined) => {
-    const url = URL.parse(candidate ?? "");
-    if (!url) return false;
-    if (test?.sites.includes(url.host)) return sites.includes(url.host);
-    return url.protocol === "https:" && sites.some((approved) => isWithin(url.host, approved));
-  };
   const result = await work.browse({ goal: goalFor(company, site, login !== undefined), start: link });
+  if (result.status === "done") return checkLastPage(work, company, result);
   if (!result.steps) return result;
   return {
     ...result,
-    steps: result.steps.map((step) => (isApproved(step.link) ? step : { ...step, link })),
+    steps: result.steps.map((step) =>
+      isOnApprovedSite(step.link, openings, test) ? step : { ...step, link },
+    ),
   };
 };
 
-export const createSubscriptions = (parts: Parts): Feature => ({
+export const createSubscriptions = (parts: Parts): Feature<Search> => ({
   kind: "subscription",
   title: "Subscriptions",
   scan: {

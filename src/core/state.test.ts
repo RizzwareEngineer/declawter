@@ -113,6 +113,33 @@ test("a finished finding stays off the list during its quiet time, and comes bac
   assert.deepEqual([first().status, first().cameBack], ["open", true]);
 });
 
+test("a finding that a search knows is over leaves the list, unless a job for it waits or runs", () => {
+  const keys = ["over", "waits", "runs", "dismissed", "stays"];
+  state.record(
+    "subscription",
+    keys.map((key) => found(key, start, { company: key })),
+  );
+  state.record("inbox", [found("over", start, { company: "another kind" })]);
+  const idOf = (company: string) => state.findings().find((one) => one.company === company)?.id ?? "";
+  state.approve(idOf("runs"), planHash(plan()));
+  state.claim(3);
+  state.approve(idOf("waits"), planHash(plan()));
+  state.dismiss(idOf("dismissed"));
+  state.record("subscription", [], [...keys.slice(0, 4), "unknown"]);
+  assert.deepEqual(Object.fromEntries(state.findings().map(({ company, status }) => [company, status])), {
+    over: "gone",
+    waits: "open",
+    runs: "open",
+    dismissed: "dismissed",
+    stays: "open",
+    "another kind": "open",
+  });
+  state.record("subscription", [found("over", start, { company: "over" })]);
+  assert.equal(state.finding(idOf("over")).status, "gone");
+  state.record("subscription", [found("over", start + 1, { company: "over" })]);
+  assert.equal(state.finding(idOf("over")).status, "open");
+});
+
 test("a dismissed finding stays dismissed after a new search", () => {
   state.record("inbox", [found("shop@example.com")]);
   state.dismiss(first().id);
@@ -143,6 +170,7 @@ test("a job is done when the person finished the last of its steps", () => {
   assert.equal(state.job(job.id).status, "needs-person");
   state.finishStep(two.id);
   assert.equal(state.job(job.id).status, "done");
+  assert.equal(state.job(job.id).proof.byPerson, true);
   assert.equal(first().status, "gone");
   assert.throws(() => state.finishStep(two.id), /already done/);
 });

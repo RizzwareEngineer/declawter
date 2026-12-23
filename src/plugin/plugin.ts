@@ -163,6 +163,7 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
             judge: (question) =>
               judge({ ...question, data: coverAll(question.data, details()) }, AbortSignal.timeout(180_000)),
             at: Date.now(),
+            details: details(),
           });
           state.record(postal.kind, [found]);
           changed();

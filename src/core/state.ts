@@ -155,7 +155,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
     return job(id);
   };
 
-  const record = (kind: Kind, found: Found[]) =>
+  const record = (kind: Kind, found: Found[], over: string[] = []) =>
     together(() => {
       for (const item of found) {
         run(
@@ -172,6 +172,14 @@ export const openState = (file: string, now: () => number = Date.now) => {
           JSON.stringify(item.facts),
           JSON.stringify(item.plan),
           item.seenAt,
+        );
+      }
+      for (const key of over) {
+        run(
+          `update finding set status = 'gone', came_back = 0, quiet_until = ? where id = ? and status = 'open'
+           and not exists (select 1 from job where finding_id = finding.id and status in ('waiting','running'))`,
+          now(),
+          findingId(kind, key),
         );
       }
     });
@@ -310,7 +318,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
       const jobId = String(step.job_id);
       if (one("select 1 from step where job_id = ? and done_at is null", jobId)) return;
       const changed = run(
-        "update job set status = 'done', ended_at = ? where id = ? and status = 'needs-person'",
+        "update job set status = 'done', ended_at = ?, proof = json_set(proof, '$.byPerson', json('true')) where id = ? and status = 'needs-person'",
         now(),
         jobId,
       );

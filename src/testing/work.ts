@@ -12,6 +12,7 @@ type Answers = {
   mail?: number;
   judge?: (data: unknown, instructions: string) => unknown;
   pages?: Record<string, Page>;
+  lastPage?: string;
   details?: Details;
   done?: Record<string, Job>;
   browse?: Result;
@@ -44,6 +45,7 @@ export const testWork = ({
   mail,
   judge,
   pages = {},
+  lastPage,
   details = {},
   done = {},
   browse,
@@ -69,6 +71,10 @@ export const testWork = ({
       const page = pages[url];
       if (page === undefined) throw new Error(`There is no test page at ${url}`);
       return page;
+    },
+    lastPage: async () => {
+      if (lastPage === undefined) throw new Error("The browser shows no page");
+      return { text: lastPage, links: [] };
     },
     judge: async ({ data, instructions }) => judge?.(data, instructions) as never,
     browse: async (task) => {

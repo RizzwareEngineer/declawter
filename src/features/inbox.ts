@@ -1,9 +1,11 @@
 import { Type } from "typebox";
 import type { Feature, Work } from "../core/feature.ts";
 import { type Message, readMail, senderOf, trashMail } from "../core/mail.ts";
+import { nameFrom } from "../core/names.ts";
+import { canOpen } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
 import type { Finding, Found, Opening, Plan } from "../core/types.ts";
-import { networkFor, type TestPlaces } from "../openshell/policy.ts";
+import type { TestPlaces } from "../openshell/policy.ts";
 
 const oneClick = "List-Unsubscribe=One-Click";
 const mostMessages = 800;
@@ -19,15 +21,6 @@ const linksOf = (message: Message) =>
     const url = URL.parse(link.trim());
     return url ? [url] : [];
   });
-
-const canOpen = (opening: Opening, test: TestPlaces | undefined) => {
-  try {
-    networkFor({ openings: [opening], details: [] }, test);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 const wayOut = (message: Message, test: TestPlaces | undefined): Leave => {
   const links = linksOf(message);
@@ -46,7 +39,9 @@ const wayOut = (message: Message, test: TestPlaces | undefined): Leave => {
           body: oneClick,
         }
       : { type: "use-site", site: web.host };
-  return canOpen(opening, test) ? { opening, link: web.href } : { link: web.href };
+  return canOpen({ openings: [opening], details: [] }, test)
+    ? { opening, link: web.href }
+    : { link: web.href };
 };
 
 const groupBySender = (messages: Message[], test: TestPlaces | undefined): Sender[] => {
@@ -62,7 +57,7 @@ const groupBySender = (messages: Message[], test: TestPlaces | undefined): Sende
     return {
       key: address,
       address,
-      name: newest ? senderOf(newest).name : address,
+      name: (newest && nameFrom(senderOf(newest).name)) || address,
       messages: sorted,
       leave: newest ? wayOut(newest, test) : {},
     };
@@ -132,7 +127,7 @@ const planFor = ({ name, leave, messages }: Sender): Plan => {
 };
 
 const find = async (work: Work, test: TestPlaces | undefined): Promise<Found[]> => {
-  const messages = await readMail(work, {
+  const { messages } = await readMail(work, {
     search: "newer_than:60d -in:sent -in:drafts -in:chats",
     most: mostMessages,
   });
@@ -169,7 +164,7 @@ const leaveSender = async (
   const [opening] = work.job.plan.openings;
   const link = typeof facts.link === "string" ? facts.link : undefined;
   if (opening?.type === "use-site" && link) {
-    const goal = `Unsubscribe the person from all email of ${company}. Stop when the page confirms it.`;
+    const goal = `Unsubscribe the person from all email of "${company}". Stop when the page confirms it.`;
     return work.browse({ goal, start: link });
   }
   if (opening?.type === "one-request" && link) {
@@ -211,7 +206,7 @@ const remove = async (work: Work, finding: Finding, test: TestPlaces | undefined
   return { ...left, summary, quietDays };
 };
 
-export const createInbox = (test?: TestPlaces): Feature => ({
+export const createInbox = (test?: TestPlaces): Feature<Found[]> => ({
   kind: "inbox",
   title: "Marketing mail",
   scan: {

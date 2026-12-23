@@ -25,7 +25,7 @@ const ask = async (work: Work, request: object) =>
   JSON.parse(await work.run(mailTool, { input: JSON.stringify(request), timeoutMs: longest })) as unknown;
 
 export const readMail = async (work: Work, request: { search: string; most: number; body?: boolean }) =>
-  Parse(Found, await ask(work, request)).messages;
+  Parse(Found, await ask(work, request));
 
 export const trashMail = async (work: Work, ids: string[]) => {
   const { messages } = Parse(Trashed, await ask(work, { trash: ids }));

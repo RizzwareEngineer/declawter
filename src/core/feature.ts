@@ -12,6 +12,8 @@ export type Report = {
 
 export type Page = { text: string; links: { text: string; url: string }[] };
 
+export type Search = { found: Found[]; over?: string[]; note?: string };
+
 export type Work = {
   job: Job;
   signal: AbortSignal;
@@ -19,6 +21,7 @@ export type Work = {
   lastDone: (key: string) => Job | undefined;
   run: (argv: string[], options?: { input?: string; timeoutMs?: number }) => Promise<string>;
   read: (url: string) => Promise<Page>;
+  lastPage: () => Promise<Page>;
   judge: <Schema extends TSchema>(question: {
     instructions: string;
     data: unknown;
@@ -27,9 +30,9 @@ export type Work = {
   browse: (task: { goal: string; start: string }) => Promise<Result>;
 };
 
-export type Feature = {
+export type Feature<Answer extends Found[] | Search = Found[] | Search> = {
   kind: Kind;
   title: string;
-  scan?: { plan: Plan; find: (work: Work) => Promise<Found[]> };
+  scan?: { plan: Plan; find: (work: Work) => Promise<Answer> };
   remove: (work: Work, finding: Finding) => Promise<Result>;
 };

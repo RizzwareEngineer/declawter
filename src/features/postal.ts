@@ -1,15 +1,17 @@
 import { type Static, Type } from "typebox";
 import type { Feature, Work } from "../core/feature.ts";
+import { nameFrom } from "../core/names.ts";
+import { canOpen } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
-import type { DetailName, Finding, Found, Plan } from "../core/types.ts";
-import { networkFor, type TestPlaces } from "../openshell/policy.ts";
+import type { DetailName, Details, Finding, Found, Plan } from "../core/types.ts";
+import { judge as judgeRequest, prepare } from "../guard/rules.ts";
+import type { TestPlaces } from "../openshell/policy.ts";
 
 const officialSite = "www.optoutprescreen.com";
 const officialKind = "credit and insurance offers";
 const officialQuietDays = 1700;
 const senderQuietDays = 90;
 const longestText = 20_000;
-const longestName = 60;
 const postalDetails: DetailName[] = ["full name", "street address", "city", "state", "zip code"];
 const junk = {
   advertising: "Advertising",
@@ -17,6 +19,23 @@ const junk = {
   charity: "Charity appeal",
   offer: "Offer",
 } as const;
+const neededMail = new RegExp(
+  `\\b(?:${[
+    "please pay|pay by|(?:amount|balance|total|payment|premium|tax(?:es)?) (?:is )?(?:now )?due",
+    "due date|past[ -]due|overdue|minimum payment|late (?:fee|payment)|(?:final|second) notice|invoice",
+    "(?:this|your|an?|the|\\w+ing|electric|gas|water|phone|medical|hospital) bill|debt|collection agency",
+    "statement(?! credit)|account (?:ending|number|summary)|overdraft|new balance|available balance",
+    "summons|subpoena|plaintiff|defendant|lawsuit|attorney|jury|legal notice",
+    "(?:district|county|superior|circuit|municipal|small claims|supreme|federal|family|housing|traffic|to|in) court",
+    "court (?:date|order|case|hearing|clerk|of)",
+    "(?:case|claim|policy) (?:no(?=[.:]| ?\\d)|number|#)|your (?:coverage|policy|loan|mortgage)|explanation of benefits|(?<!tax[- ])deductible|copay(?:ment)?",
+    "diagnos[ei]s|patient|prescription|(?:test|lab) results|medical record|your appointment|your doctor",
+    "internal revenue|irs|department of|social security|tax return|medicare|medicaid|immigration|citation",
+  ]
+    .join("|")
+    .replaceAll(" ", "\\s")})\\b|^\\W*bill\\b(?! \\p{L})`,
+  "imu",
+);
 
 const Letter = Type.Object({
   company: Type.String(),
@@ -45,7 +64,9 @@ const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ??
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const printed = (value: string, text: string) => {
-  const parts = value.split(/\{\{(?:city|state|zip code)\}\}/).map(wordsOf);
+  const parts = value
+    .split(/\{\{(?:city|state|zip code|first name|last name|part of the full name)\}\}/)
+    .map(wordsOf);
   if (parts.every((words) => words.length === 0) || value.split("{{").length !== parts.length) return "";
   const gap = "[^\\p{L}\\p{N}]+";
   const pattern = parts
@@ -66,13 +87,10 @@ const isRecipient = (value: string, { name, address }: Letter["recipient"]) => {
   );
 };
 
-const canOpen = (site: string, test: TestPlaces | undefined) => {
-  try {
-    networkFor({ openings: [{ type: "use-site", site }], details: [] }, test);
-    return true;
-  } catch {
-    return false;
-  }
+const personalCheck = (details: Details) => {
+  const known = prepare(details);
+  return (body: string) =>
+    judgeRequest(known, [], { method: "", host: "", path: "", query: "", headers: [], body }) !== "pass";
 };
 
 const emailPattern = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]*[\p{L}\p{N}]/gu;
@@ -89,7 +107,8 @@ const printedSite = (web: string, text: string, test: TestPlaces | undefined) =>
   const site = [...text.replace(emailPattern, " ").matchAll(webPattern)]
     .map(([, host = ""]) => host.toLowerCase())
     .find((host) => bare(host) === bare(wanted));
-  return site && bare(site) !== bare(officialSite) && canOpen(site, test) ? site : "";
+  if (!site || bare(site) === bare(officialSite)) return "";
+  return canOpen({ openings: [{ type: "use-site", site }], details: [] }, test) ? site : "";
 };
 
 const printedEmail = (email: string, text: string) => {
@@ -135,29 +154,40 @@ const ownPlan = (name: string, email: string): Plan => ({
   details: [],
 });
 
+const isNumber = (value: string) =>
+  value.length <= 40 && value.split(" ").every((word) => /^[\p{L}-]*\p{N}[\p{L}\p{N}-]*$/u.test(word));
+
+const refuseNeeded = (isNeeded: boolean) => {
+  if (!isNeeded) return;
+  throw new Error(
+    "DeClawter leaves this letter alone. It may be a bill or mail from a bank, court, doctor, government office or person",
+  );
+};
+
+type Picture = { describe: () => Promise<string>; judge: Work["judge"]; at: number; details?: Details };
+
 const fromPicture = async (
-  { describe, judge, at }: { describe: () => Promise<string>; judge: Work["judge"]; at: number },
+  { describe, judge, at, details = {} }: Picture,
   test: TestPlaces | undefined,
 ): Promise<Found> => {
   const text = await readable(describe);
+  refuseNeeded(neededMail.test(text.replace(/\s*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")));
   const letter = await judge({ instructions, data: { text }, schema: Letter });
   const { kind, recipient } = letter;
-  if (!(kind in junk)) {
+  refuseNeeded(!Object.hasOwn(junk, kind));
+  if ([recipient.name, recipient.address].some((value) => wordsOf(value).length === 0)) {
     throw new Error(
-      "DeClawter leaves this letter alone. It may be a bill or mail from a bank, court, doctor, government office or person",
+      "DeClawter could not tell who this letter was sent to. Take a photo of the whole letter, with your name and address",
     );
   }
-  const own = (value: string) => (isRecipient(value, recipient) ? "" : value);
+  const isPersonal = personalCheck(details);
+  const own = (value: string) => (isRecipient(value, recipient) || isPersonal(value) ? "" : value);
   const site = own(printedSite(letter.web, text, test));
   const email = own(printedEmail(letter.email, text));
   const address = own(printed(letter.address, text)).slice(0, 200);
   const number = own(printed(letter.number, text));
-  const listNumber = /^[\p{L}\p{N} -]{1,40}$/u.test(number) ? number : "";
-  const company = own(printed(letter.company, text))
-    .replace(/[^\p{L}\p{N} &.,'?!-]/gu, "")
-    .slice(0, longestName)
-    .trim();
-  const name = company || bare(site);
+  const listNumber = isNumber(number) ? number : "";
+  const name = nameFrom(own(printed(letter.company, text))) || bare(site);
   if (!name)
     throw new Error("DeClawter could not tell who sent this letter. Take a photo of the whole letter");
   return {
@@ -208,7 +238,7 @@ const senderGoal = `Stop this sender's advertising mail to the person's postal a
 const useSite = async (work: Work, { facts }: Finding, site: string): Promise<Result> => {
   const official = facts.kind === officialKind;
   const start = `https://${site}/`;
-  const number = typeof facts.number === "string" ? ` The letter shows this number: ${facts.number}` : "";
+  const number = typeof facts.number === "string" ? ` The letter shows this number: "${facts.number}"` : "";
   const goal = official ? officialGoal : `${senderGoal}.${number}`;
   const result = await work.browse({ goal, start });
   return {
@@ -263,7 +293,7 @@ const remove = async (work: Work, finding: Finding): Promise<Result> => {
 
 export const createPostal = (
   test?: TestPlaces,
-): Feature & { fromPicture: (parts: Parameters<typeof fromPicture>[0]) => Promise<Found> } => ({
+): Feature<Found[]> & { fromPicture: (parts: Picture) => Promise<Found> } => ({
   kind: "postal",
   title: "Junk mail",
   scan: {

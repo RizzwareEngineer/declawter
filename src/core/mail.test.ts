@@ -27,7 +27,7 @@ const withMail = async <T>(
 const bodies = async (...html: string[]) => {
   const mails = html.map((content, index) => mail(index, { html: content }));
   const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 10, body: true }));
-  return result.map(({ text }) => text);
+  return result.messages.map(({ text }) => text);
 };
 
 test("a message that can't be moved does not hide the ones that were", async () => {
@@ -42,15 +42,20 @@ test("a message that went away during the search is left out", async () => {
   const mails = [mail(1), mail(2, { vanished: true }), mail(3)];
   const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 10 }));
   assert.deepEqual(
-    result.map((message) => message.id),
+    result.messages.map((message) => message.id),
     [id(1), id(3)],
   );
 });
 
-test("no more messages are read than asked for", async () => {
+test("no more messages are read than asked for, and the answer says when some were left out", async () => {
   const mails = Array.from({ length: 9 }, (_, index) => mail(index));
-  const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 5 }));
-  assert.equal(result.length, 5);
+  for (const [most, count, more] of [
+    [5, 5, true],
+    [9, 9, false],
+  ] as const) {
+    const { result } = await withMail(mails, (work) => readMail(work, { search: "", most }));
+    assert.deepEqual([result.messages.length, result.more], [count, more]);
+  }
 });
 
 test("the text of an HTML mail is what a person sees", async () => {
