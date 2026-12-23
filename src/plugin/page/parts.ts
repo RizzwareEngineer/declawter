@@ -1,7 +1,7 @@
 import { type ComponentChildren, h } from "preact";
 import type { DetailName } from "../../core/types.ts";
 import type { PlanView } from "../contract.ts";
-import { planWords } from "./words.ts";
+import { planWords, startWords } from "./words.ts";
 
 export const name = (...names: (string | false | undefined)[]) =>
   names
@@ -88,6 +88,7 @@ export const band = (
 
 export const planBlock = (plan: PlanView, known: DetailName[]) => {
   const { opens, sends, login, missing } = planWords(plan, known);
+  const start = startWords(plan);
   const line = (label: string, content: ComponentChildren) =>
     h("div", { class: name("fact") }, h("dt", null, label), h("dd", null, content));
   return h(
@@ -105,6 +106,7 @@ export const planBlock = (plan: PlanView, known: DetailName[]) => {
         "Opens",
         opens.map((text, index) => h("div", { key: index }, text)),
       ),
+      start && line("Starts at", start),
       line("Sends", sends),
       line("Login", login),
     ),

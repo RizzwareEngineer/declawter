@@ -68,12 +68,12 @@ test("the count covers all jobs", () => {
 test("a seal shows only for what is proven, and a missing one is said", () => {
   const sent = { allowed: 1 };
   assert.deepEqual(sealsOf(job(sent)), [
-    { good: true, text: "Checked by the OpenShell prover" },
+    { good: true, text: "OpenShell checked that only this was open" },
     { good: true, text: "Closed again" },
   ]);
   const unproven = { proven: false, closed: false };
   assert.deepEqual(sealsOf(job({ ...sent, ...unproven })), [
-    { good: false, text: "Not checked by the OpenShell prover" },
+    { good: false, text: "OpenShell did not check what was open" },
     { good: false, text: "Not confirmed closed" },
   ]);
   assert.deepEqual(sealsOf(job({ ...unproven, status: "running" })), []);

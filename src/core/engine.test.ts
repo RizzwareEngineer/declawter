@@ -1053,3 +1053,22 @@ test("the browser is out of reach when the agent has ended without a report", as
   });
   assert.equal((await finished(setup)).summary, "The agent stopped without a result");
 });
+
+test("a job gets the facts that were approved, not those of a later search", async () => {
+  const seen: unknown[] = [];
+  const { engine, state } = setUp({
+    feature: {
+      remove: async (_work, { company, facts }) => {
+        seen.push([company, facts]);
+        return { status: "done", summary: "" };
+      },
+    },
+  });
+  const item = { key: "shop", company: "Shop", title: "", facts: { number: 1 }, plan: leave, seenAt: 1 };
+  state.record("inbox", [item]);
+  state.approve(state.findings()[0]?.id ?? "", planHash(leave));
+  state.record("inbox", [{ ...item, company: "Else", facts: { number: 2 } }]);
+  engine.tick();
+  await engine.idle();
+  assert.deepEqual(seen, [["Shop", { number: 1 }]]);
+});

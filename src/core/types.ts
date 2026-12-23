@@ -29,6 +29,7 @@ export type Plan = {
   steps: string[];
   openings: Opening[];
   details: DetailName[];
+  start?: string;
   login?: Login;
   confirm?: string;
 };

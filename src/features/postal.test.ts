@@ -19,6 +19,7 @@ PO Box 900, Dayton, OH 45401
 Visit WWW.lamps.example.com/JaneSample or write to stop@lamps.example.com.
 Customer number: LS-4471`;
 const judged = {
+  senders: 1,
   company: "Lamps & Shades Co.",
   web: "https://lamps.example.com",
   email: "stop@lamps.example.com",
@@ -299,4 +300,8 @@ test("the model never sees the person's details that a letter holds", async () =
   const seen = JSON.stringify(asked);
   assert.match(seen, /\{\{full name\}\}.*\{\{street address\}\}/);
   assert.doesNotMatch(seen, /Jane Sample|12 Elm Street/);
+});
+
+test("a photo with mail from two senders is refused, so that one never gets the other's request", async () => {
+  await assert.rejects(picture({ senders: 2 }), /more than one sender.*one letter at a time/);
 });

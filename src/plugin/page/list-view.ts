@@ -7,8 +7,10 @@ import {
   isSearching,
   onList,
   readFacts,
+  removed,
   type Section,
   sectionsOf,
+  standing,
   stateOf,
   yearlyOf,
 } from "./list.ts";
@@ -114,7 +116,7 @@ const row = (finding: FindingView, parts: Parts) => {
   const { screen, act, now } = parts;
   const { id, company } = finding;
   const state = stateOf(finding);
-  const refusal = screen.refusals.get(id);
+  const refusal = standing(screen.refusals.get(id), finding);
   const isOpened = screen.opened.has(id);
   const isChosen = screen.chosen.has(id) && canChoose(finding);
   const isOpen = state === "open" || state === "failed";
@@ -427,10 +429,11 @@ const chosenBar = (chosen: FindingView[], { act }: Parts) => {
 export const listView = (parts: Parts) => {
   const { screen, overview, act, now } = parts;
   const { findings, steps, searches, jobs } = overview;
-  const listed = arrange(screen.order, onList(findings, screen.seenOpen));
+  const listed = arrange(screen.order, onList(findings, screen.seenOpen, now));
   const choosable = listed.filter(canChoose);
   const chosen = choosable.filter(({ id }) => screen.chosen.has(id));
   const gone = findings.filter(({ status }) => status === "gone");
+  const removals = removed(findings).length;
   const cost = yearlyOf(listed.filter(({ kind, status }) => kind === "subscription" && status === "open"));
   const saved = yearlyOf(cancelled(findings));
   const underWay = listed.filter((finding) => ["waiting", "running"].includes(stateOf(finding))).length;
@@ -448,7 +451,7 @@ export const listView = (parts: Parts) => {
             open: choosable.length,
             underWay,
             steps: steps.length,
-            gone: gone.length,
+            gone: removals,
             searching: searches.some(isSearching),
             searches: searches.filter(({ approved }) => approved).length,
           }),
@@ -477,7 +480,7 @@ export const listView = (parts: Parts) => {
             }),
         ),
       ),
-      gone.length > 0 && tallyMarks(gone.length, screen.goneBefore),
+      removals > 0 && tallyMarks(removals, screen.goneBefore),
     ),
     steps.length > 0 &&
       band(

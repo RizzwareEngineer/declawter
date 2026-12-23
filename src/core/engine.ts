@@ -310,7 +310,7 @@ export const createEngine = (parts: EngineParts) => {
 
   const doWork = (job: Job, sandbox: string, signal: AbortSignal) => {
     const work = workFor(job, sandbox, signal);
-    const subject = job.findingId ? state.finding(job.findingId) : undefined;
+    const subject = state.approvedFinding(job);
     return limited(() => (subject ? featureFor(job.kind).remove(work, subject) : scan(job, work)), signal);
   };
 

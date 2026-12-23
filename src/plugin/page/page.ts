@@ -3,7 +3,7 @@ import { createFeatureClient } from "openclaw/plugin-sdk/feature-contract";
 import { type ComponentChildren, h, render } from "preact";
 import type { FindingView, Overview } from "../contract.ts";
 import { browserContract, type Contract } from "./client.ts";
-import { arrange, isFirstVisit, onList, stateOf } from "./list.ts";
+import { arrange, isFirstVisit, onList, removed, standing, stateOf } from "./list.ts";
 import { listView } from "./list-view.ts";
 import { allOf, type Everything } from "./load.ts";
 import { crossOff } from "./motion.ts";
@@ -14,7 +14,7 @@ import { type Review, reviewView } from "./review-view.ts";
 import type { Acts, Screen } from "./screen.ts";
 import { detailFields, detailsIn, startView, whyDetails } from "./start-view.ts";
 import { style } from "./style.ts";
-import { approvalsFor, askWords, inBatches, when } from "./words.ts";
+import { approvalsFor, askWords, count, inBatches, when } from "./words.ts";
 
 const retryAfter = 3000;
 const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
@@ -114,9 +114,9 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
     new Map([...map].filter(([id]) => !ids.includes(id)));
 
   const showLetter = (id: string) => {
-    awaited = undefined;
     const finding = screen.overview?.findings.find((candidate) => candidate.id === id);
     if (!finding) return;
+    awaited = undefined;
     const words = {
       kept: `You kept ${finding.company}. Put it back from the list of kept ones.`,
       gone: `${finding.company} is gone already. It comes back when it writes again later.`,
@@ -133,12 +133,11 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
   const take = (overview: Everything) => {
     const before = screen.overview;
     const changes = before ? changesIn(before, overview) : [];
-    const gone = changes.filter(({ status }) => status === "gone");
     const open = overview.findings.filter(({ status }) => status === "open").map(({ id }) => id);
     const seenOpen = new Set([...screen.seenOpen, ...open]);
     const flights = crossOff(
       frame,
-      gone.map(({ id }) => id),
+      removed(changes).map(({ id }) => id),
     );
     set({
       overview,
@@ -146,8 +145,8 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
       problem: "",
       online: true,
       seenOpen,
-      order: arrange(screen.order, onList(overview.findings, seenOpen)).map(({ id }) => id),
-      ...(before ? {} : { goneBefore: overview.findings.filter(({ status }) => status === "gone").length }),
+      order: arrange(screen.order, onList(overview.findings, seenOpen, Date.now())).map(({ id }) => id),
+      ...(before ? {} : { goneBefore: removed(overview.findings).length }),
       ...(changes.length > 0 ? { spoken: spokenFor(changes) } : {}),
     });
     flights();
@@ -277,6 +276,15 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
     );
   };
 
+  const showRefusals = (ids: ReadonlySet<string>) => {
+    const refused = (screen.overview?.findings ?? []).filter(
+      (finding) => ids.has(finding.id) && standing(screen.refusals.get(finding.id), finding),
+    );
+    if (refused.length === 0) return;
+    set({ opened: new Set([...screen.opened, ...refused.map(({ kind }) => kind)]) });
+    tell(`${count(refused.length, "thing")} not started. The reason is in the row.`, "error");
+  };
+
   const act: Acts = {
     show: (next) => {
       set({ view: next });
@@ -298,18 +306,27 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
         .map(({ id, company, plan }) => ({ id, company, plan }))
         .sort((a, b) => Number(b.plan.confirm !== undefined) - Number(a.plan.confirm !== undefined));
       const { title, yes } = askWords(findings);
+      const jobs = new Map(findings.map(({ id, job }) => [id, job?.id]));
       openReview({ title, items, yes }, async (confirmed) => {
-        for (const batch of inBatches(approvalsFor(items, confirmed))) {
-          const { refused } = await client.invoke("approve", { items: batch });
-          const sent = batch.map(({ id }) => id);
-          set({
-            chosen: new Set([...screen.chosen].filter((id) => !sent.includes(id))),
-            refusals: new Map([
-              ...without(screen.refusals, sent),
-              ...refused.map(({ id, reason }) => [id, `Not started. ${reason}`] as const),
-            ]),
-          });
-          if (refused.length > 0) set({ spoken: `${refused.length} not started. The reason is in the row.` });
+        const refusedIds = new Set<string>();
+        try {
+          for (const batch of inBatches(approvalsFor(items, confirmed))) {
+            const { refused } = await client.invoke("approve", { items: batch });
+            const sent = batch.map(({ id }) => id);
+            for (const { id } of refused) refusedIds.add(id);
+            set({
+              chosen: new Set([...screen.chosen].filter((id) => !sent.includes(id))),
+              refusals: new Map([
+                ...without(screen.refusals, sent),
+                ...refused.map(
+                  ({ id, reason }) =>
+                    [id, { reason: `Not started. ${reason}`, jobId: jobs.get(id) }] as const,
+                ),
+              ]),
+            });
+          }
+        } finally {
+          showRefusals(refusedIds);
         }
       });
     },
@@ -382,7 +399,9 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
           "form",
           { class: name("review"), onSubmit: save },
           h("h2", { class: name("review-title"), tabIndex: -1, autofocus: true }, title),
-          whyDetails.map((text) => h("p", { key: text, class: name("lead") }, text)),
+          whyDetails(screen.overview?.knownDetails ?? []).map((text) =>
+            h("p", { key: text, class: name("lead") }, text),
+          ),
           h("div", { class: name("scroll") }, detailFields(screen.overview?.knownDetails ?? [])),
           h(
             "footer",

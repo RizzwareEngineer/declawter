@@ -28,6 +28,7 @@
     "@biomejs/biome": "2.6.12",
     "@types/node": "24.19.5",
     "esbuild": "0.28.2",
+    "happy-dom": "21.0.4",
     "js-tokens": "10.0.3",
     "openclaw": "2026.12.18",
     "typescript": "7.0.2"

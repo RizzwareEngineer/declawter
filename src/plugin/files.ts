@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Details } from "../core/types.ts";
+import { type Details, detailNames } from "../core/types.ts";
 import { readDetails } from "../guard/details.ts";
 import { prepare } from "../guard/rules.ts";
 
@@ -39,10 +39,18 @@ export const createPictures = (folder: string) => {
   };
 };
 
-const trimmed = (details: Details): Details =>
-  Object.fromEntries(
-    Object.entries(details).map(([name, values]) => [name, values.map((value) => value.trim())]),
-  );
+export const mergeDetails = (known: Details, more: Details): Details => {
+  const changed = detailNames.flatMap((name) => {
+    const [before, after] = [known[name] ?? [], more[name] ?? []];
+    const places = Array.from(
+      { length: Math.max(before.length, after.length) },
+      (_, place) => (after[place]?.trim() || before[place]) ?? "",
+    );
+    const values = places.filter(Boolean);
+    return values.length > 0 ? [[name, values]] : [];
+  });
+  return Object.fromEntries(changed);
+};
 
 export const recoverDetails = (file: string): Details => {
   try {
@@ -54,7 +62,7 @@ export const recoverDetails = (file: string): Details => {
 };
 
 export const saveDetails = (file: string, known: Details, more: Details) => {
-  const details = { ...known, ...trimmed(more) };
+  const details = mergeDetails(known, more);
   prepare(details);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const draft = `${file}.new`;

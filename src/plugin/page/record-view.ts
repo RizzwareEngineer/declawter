@@ -64,6 +64,8 @@ const requestList = ({ requests }: JobRecord) =>
     ),
   );
 
+const partMissing = "Part of the record is missing";
+
 const emptyWords = ({ allowed, blocked, endedAt }: JobView) => {
   if (allowed + blocked > 0) return "Reading its requests.";
   return endedAt === undefined
@@ -74,6 +76,7 @@ const emptyWords = ({ allowed, blocked, endedAt }: JobView) => {
 const jobView = (record: JobRecord, parts: Parts) => {
   const { screen, act, now } = parts;
   const { job, places, requests } = record;
+  const { allowed, blocked, partRecord } = job;
   const key = `requests ${job.id}`;
   const isOpened = screen.opened.has(key);
   return band(
@@ -94,7 +97,9 @@ const jobView = (record: JobRecord, parts: Parts) => {
       ),
       places.length > 0
         ? h("ul", { key: "places", class: name("places") }, places.map(placeRow))
-        : h("p", { key: "none", class: name("empty") }, emptyWords(job)),
+        : (allowed + blocked > 0 || !partRecord) &&
+          h("p", { key: "none", class: name("empty") }, emptyWords(job)),
+      partRecord && h("p", { key: "part", class: name("warning") }, `${partMissing}.`),
       h(
         "div",
         { key: "more", class: name("actions") },
@@ -126,7 +131,9 @@ export const recordView = (parts: Parts) => {
           "h1",
           { class: name("headline"), tabIndex: -1 },
           allowed + blocked === 0
-            ? "Nothing sent so far."
+            ? jobs.some(({ partRecord }) => partRecord)
+              ? `${partMissing}.`
+              : "Nothing sent so far."
             : [
                 `${allowed.toLocaleString("en-US")} allowed, `,
                 h("span", { class: name("accent") }, `${blocked.toLocaleString("en-US")} blocked.`),
@@ -135,7 +142,7 @@ export const recordView = (parts: Parts) => {
         h(
           "p",
           { class: name("lead") },
-          "Each job runs in its own closed box on this computer, called a sandbox. Your yes opens only the places it named, and the OpenShell prover checks that before the job starts. Every other request stops at the wall.",
+          "Each job runs in its own closed box on this computer. Your yes opens only the places it named, and OpenShell checks that before the job starts. Every other request stops at the wall.",
         ),
       ),
     ),

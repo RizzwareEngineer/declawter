@@ -12,6 +12,8 @@ export const count = (amount: number, one: string, many = `${one}s`) =>
 export const join = (words: string[]) =>
   words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 
+const capital = (text: string) => text.replace(/^./, (letter) => letter.toUpperCase());
+
 export const money = ({ amount, currency }: Money) => {
   try {
     return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(amount);
@@ -43,7 +45,7 @@ export const rowText = (finding: FindingView, refusal?: string) => {
   const summary = finding.job?.summary ?? "";
   switch (stateOf(finding)) {
     case "gone":
-      return summary || "Gone";
+      return finding.job?.status === "done" ? summary || "Gone" : "Not on offer any more";
     case "waiting":
       return "Waiting for its turn";
     case "running":
@@ -65,18 +67,24 @@ const endMark = (what: string, over: string, ends: number | undefined, now: numb
   return left <= soon ? [`${what} in ${count(left, "day")}`] : [];
 };
 
-export const marksOf = ({ facts, cameBack }: FindingView, now: number) => {
+export const marksOf = ({ kind, facts, cameBack }: FindingView, now: number) => {
   const { complaint, priceBefore, trialEnds, deadline } = readFacts(facts);
   return [
     ...(complaint ? ["Charged after you cancelled"] : []),
-    ...(cameBack ? ["Came back"] : []),
+    ...(cameBack ? [kind === "broker" ? "Time to ask again" : "Came back"] : []),
+    ...(kind === "inbox" && facts.kind === "newsletter" ? ["Newsletter"] : []),
     ...(priceBefore === undefined ? [] : ["Price went up"]),
     ...endMark("Trial ends", "Trial is over", trialEnds, now),
     ...endMark("Closes", "Closed", deadline, now),
   ];
 };
 
-const openingWords = ({ type, site = "An unnamed site", messages = 0 }: PlanView["opens"][number]) => {
+const openingWords = ({
+  type,
+  site = "An unnamed site",
+  address = site,
+  messages = 0,
+}: PlanView["opens"][number]) => {
   switch (type) {
     case "gmail-read":
       return "Your Gmail, only to read";
@@ -87,9 +95,12 @@ const openingWords = ({ type, site = "An unnamed site", messages = 0 }: PlanView
     case "use-site":
       return `${site}, to read it and fill in forms`;
     case "one-request":
-      return `${site}, for one single request`;
+      return `${address}, for one single request`;
   }
 };
+
+const ownLink = "the sender's own link, which can hold your email address";
+const hasOwnLink = (opens: PlanView["opens"]) => opens.some(({ type }) => type === "one-request");
 
 const sitesIn = (opens: PlanView["opens"]) => opens.flatMap(({ site }) => (site ? [site] : []));
 
@@ -97,16 +108,23 @@ export const planWords = ({ opens, details, login }: PlanView, known: DetailName
   const visited = sitesIn(opens.filter(({ type }) => type !== "one-request"));
   const takers = join(visited.length > 0 ? visited : sitesIn(opens));
   const missing = details.filter((name) => !known.includes(name));
+  const sends = [
+    ...(details.length > 0 ? [`your ${join(details)}${takers && `, only to ${takers}`}`] : []),
+    ...(hasOwnLink(opens) ? [ownLink] : []),
+  ];
   return {
     opens: opens.length === 0 ? ["Nothing"] : opens.map(openingWords),
-    sends:
-      details.length === 0
-        ? "None of your details"
-        : `Your ${join(details)}${takers && `, only to ${takers}`}`,
+    sends: sends.length === 0 ? "None of your details" : capital(sends.join(". Also ")),
     login: login ? `Your saved login, only on ${login}` : "No saved login",
     missing:
       missing.length === 0 ? "" : `You have not filled in your ${join(missing)}, so this may stop halfway`,
   };
+};
+
+export const startWords = ({ start }: PlanView) => {
+  const url = URL.parse(start ?? "");
+  if (!start || !url) return start ?? "";
+  return url.protocol !== "mailto:" && url.pathname === "/" && !url.search && !url.hash ? "" : start;
 };
 
 export const reachWords = (plans: PlanView[]) => {
@@ -118,7 +136,11 @@ export const reachWords = (plans: PlanView[]) => {
   ];
   const details = [...new Set(plans.flatMap((plan) => plan.details))];
   const joint = places.length > 0 ? ", and" : " and";
-  const sends = details.length > 0 ? `may send your ${join(details)}` : "sends none of your details";
+  const sent = [
+    ...(details.length > 0 ? [`your ${join(details)}`] : []),
+    ...(hasOwnLink(opens) ? [ownLink] : []),
+  ];
+  const sends = sent.length > 0 ? `may send ${sent.join(" and ")}` : "sends none of your details";
   return `DeClawter opens ${join(places) || "no site"}${joint} ${sends}.`;
 };
 
@@ -146,15 +168,29 @@ export const linkWords = (link: string) => {
   return url.protocol === "mailto:" ? "Open the email" : `Open ${url.host}`;
 };
 
-export const askWords = (findings: Pick<FindingView, "kind" | "company">[]) => {
+type Asked = { kind: FindingView["kind"]; company: string; plan: Pick<PlanView, "opens"> };
+
+const verbFor = ({ kind, plan }: Asked) => {
+  if (plan.opens.length === 0) return "show";
+  return kind === "settlement" ? "claim" : "get rid of";
+};
+
+export const askWords = (findings: Asked[]) => {
+  const verbs = [...new Set(findings.map(verbFor))];
+  const verb = verbs.length === 1 ? verbs[0] : "do";
   const [first] = findings;
-  const claims = findings.filter(({ kind }) => kind === "settlement").length;
-  if (findings.length === 1 && first)
-    return claims
-      ? { title: `File a claim for ${first.company}?`, one: "File this claim", yes: () => "Yes, file it" }
-      : { title: `Get rid of ${first.company}?`, one: "Get rid of this one", yes: () => "Yes, do this" };
-  const verb = claims === 0 ? "get rid of" : claims === findings.length ? "claim" : "do";
-  const start = verb.replace(/^./, (letter) => letter.toUpperCase());
+  const only = findings.length === 1 ? first : undefined;
+  if (verb === "show")
+    return {
+      title: only ? `Do your part for ${only.company}?` : `Do your part for these ${findings.length}?`,
+      one: "Show me what to do",
+      yes: () => "Yes, show me what to do",
+    };
+  if (only)
+    return verb === "claim"
+      ? { title: `File a claim for ${only.company}?`, one: "File this claim", yes: () => "Yes, file it" }
+      : { title: `Get rid of ${only.company}?`, one: "Get rid of this one", yes: () => "Yes, do this" };
+  const start = capital(verb ?? "do");
   return {
     title: `${start} these ${findings.length}?`,
     one: `${start} these ${findings.length}`,

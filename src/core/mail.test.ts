@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testWork } from "../testing/work.ts";
 import { startWorld, type TestMail } from "../testing/world.ts";
-import { readMail, senderOf, trashMail } from "./mail.ts";
+import { type Message, readMail, senderOf, signersOf, trashMail } from "./mail.ts";
 
 const id = (number: number) => `aaaa0000000000${10 + number}`;
 const mail = (number: number, more: Partial<TestMail> = {}): TestMail => ({
@@ -90,4 +90,80 @@ test("a stranger's mail can't make a finding too large: long subjects, names and
   assert.equal(message.headers.subject, "s".repeat(200));
   assert.equal(message.headers["list-unsubscribe"], undefined);
   assert.ok(senderOf(message).name.length <= 100);
+});
+
+const withHeaders = (headers: Record<string, string>): Message => ({
+  id: "a",
+  thread: "a",
+  at: 1,
+  labels: [],
+  headers,
+});
+
+test("the sender is the address after the name, and never one that the name holds", () => {
+  const cases: [string, string, string][] = [
+    ['"Example Bank <info@bank.example.com>" <x@evil.example.net>', "Example Bank", "x@evil.example.net"],
+    ["Example Bank <info@bank.example.com> <x@evil.example.net>", "Example Bank", "x@evil.example.net"],
+    ["info@bank.example.com <x@evil.example.net>", "info@bank.example.com", "x@evil.example.net"],
+    ['"Tenley, Marisol" <MARISOL@example.com>', "Tenley, Marisol", "marisol@example.com"],
+    ["Tenley, Marisol <marisol@example.com>", "Tenley, Marisol", "marisol@example.com"],
+    ['"The \\"Lamp\\" <Shop>" <a@example.com>', 'The "Lamp"', "a@example.com"],
+    ['Marisol "Mari" Tenley <a@example.com>', "Marisol Mari Tenley", "a@example.com"],
+    [
+      "=?UTF-8?B?PGluZm9AYmFuay5leGFtcGxlLmNvbT4=?= <a@example.com>",
+      "=?UTF-8?B?PGluZm9AYmFuay5leGFtcGxlLmNvbT4=?=",
+      "a@example.com",
+    ],
+    ["<a@example.com>", "a@example.com", "a@example.com"],
+    [" A@example.com ", "a@example.com", "a@example.com"],
+  ];
+  for (const [from, name, address] of cases) {
+    assert.deepEqual(senderOf(withHeaders({ from })), { name, address }, from);
+  }
+});
+
+test("a header that can't be read clearly gives no sender", () => {
+  for (const from of [
+    "",
+    "Lamps",
+    "Lamps <>",
+    "Lamps <a b@example.com>",
+    '"Lamps <a@example.com>',
+    "A <a@example.com>, B <b@example.net>",
+    "a@example.com, b@example.net",
+    "Friends: a@example.com, B <b@example.net>;",
+    "Undisclosed recipients:;",
+    "Lamps <a@example.com> and more",
+    "Lamps <a@b@example.com>",
+  ]) {
+    assert.deepEqual(senderOf(withHeaders({ from })), { name: "", address: "" }, from);
+  }
+});
+
+test("a sender that is built to be slow to read is read at once", () => {
+  const started = Date.now();
+  for (const part of ['"', "<", '"a" ', "<a@b> ", '"\\', "<a@b>,"]) {
+    senderOf(withHeaders({ from: part.repeat(20_000 / part.length) }));
+  }
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("only a passed signature that Gmail itself reports counts", () => {
+  const signers = (results: string) => signersOf(withHeaders({ "authentication-results": results }));
+  const google = "mx.google.com;";
+  assert.deepEqual(
+    signers(
+      `${google} dkim=pass header.i=@Example.org header.s=a; dkim=pass (2048-bit key) header.d=example.com`,
+    ),
+    ["example.org", "example.com"],
+  );
+  assert.deepEqual(signersOf(withHeaders({})), []);
+  for (const results of [
+    `${google} dkim=fail header.i=@example.com`,
+    "mx.example.org; dkim=pass header.i=@example.com",
+    `${google} spf=pass smtp.mailfrom="a; dkim=pass header.i=@example.com"@example.org`,
+    `${google} spf=pass (a (b) ; dkim=pass header.i=@example.com ) smtp.mailfrom=example.org`,
+  ]) {
+    assert.deepEqual(signers(results), [], results);
+  }
 });

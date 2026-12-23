@@ -48,7 +48,6 @@ test("details that the guard can't use are refused and leave the file as it was"
   const file = join(folder, "details.json");
   saveDetails(file, {}, { email: ["marisol@example.com"] });
   const before = readFileSync(file, "utf8");
-  assert.throws(() => saveDetails(file, readDetails(file), { email: [""] }));
   assert.throws(() => saveDetails(file, readDetails(file), { "birth date": ["soon"] }));
   assert.equal(readFileSync(file, "utf8"), before);
 });
@@ -72,4 +71,19 @@ test("a photo is taken only when it arrived whole and is of the type that it say
     assert.throws(() => photoFrom("image/jpeg", parts), /did not arrive whole/);
   }
   assert.throws(() => photoFrom("image/png", [text]), /did not arrive whole/);
+});
+
+test("each email has its own place, and an empty one keeps what is saved", () => {
+  const file = join(folder, "details.json");
+  const saved = (email: string[]) => {
+    saveDetails(file, readDetails(file), { email });
+    return readDetails(file).email;
+  };
+  saveDetails(file, {}, { email: ["one@example.com", ""] });
+  assert.deepEqual(saved(["", "two@example.com"]), ["one@example.com", "two@example.com"]);
+  assert.deepEqual(saved(["three@example.com", ""]), ["three@example.com", "two@example.com"]);
+  assert.deepEqual(saved(["four@example.com"]), ["four@example.com", "two@example.com"]);
+  assert.deepEqual(saved([" ", ""]), ["four@example.com", "two@example.com"]);
+  saveDetails(file, readDetails(file), { city: [""] });
+  assert.deepEqual(readDetails(file), { email: ["four@example.com", "two@example.com"] });
 });

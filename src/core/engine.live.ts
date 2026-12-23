@@ -14,7 +14,9 @@ import { planHash } from "./plan.ts";
 import { openState } from "./state.ts";
 
 const here = "host.openshell.internal";
-const signed = { "Authentication-Results": "mx.google.com; dkim=pass header.i=@shop.example" };
+const signedBy = (domain: string) => ({
+  "Authentication-Results": `mx.google.com; dkim=pass header.i=@${domain}`,
+});
 const day = 86_400_000;
 const mail = [
   {
@@ -23,7 +25,7 @@ const mail = [
     subject: "Half price lamps",
     at: Date.now() - day,
     headers: {
-      ...signed,
+      ...signedBy("example.com"),
       "List-Unsubscribe": `<http://${here}:8896/one-click?u=a%40example.com&t=1>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     },
@@ -40,7 +42,7 @@ const mail = [
     from: "Gardenbox <news@example.org>",
     subject: "Spring is here",
     at: Date.now() - day,
-    headers: { "List-Unsubscribe": `<http://${here}:8896/choices>` },
+    headers: { ...signedBy("example.org"), "List-Unsubscribe": `<http://${here}:8896/choices>` },
   },
   { id: "aaaa000000000004", from: "Ana <ana@example.net>", subject: "Dinner?", at: Date.now() },
 ];

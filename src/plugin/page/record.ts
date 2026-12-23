@@ -34,7 +34,10 @@ export const sealsOf = ({ status, proven, closed, allowed, blocked }: JobView) =
   const isOver = status !== "waiting" && status !== "running";
   if (!isOver || (allowed + blocked === 0 && !proven && !closed)) return [];
   return [
-    { good: proven, text: `${proven ? "Checked" : "Not checked"} by the OpenShell prover` },
+    {
+      good: proven,
+      text: proven ? "OpenShell checked that only this was open" : "OpenShell did not check what was open",
+    },
     { good: closed, text: closed ? "Closed again" : "Not confirmed closed" },
   ];
 };

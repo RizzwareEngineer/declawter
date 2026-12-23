@@ -10,6 +10,7 @@ import type { Details, Found, Kind, Opening, Plan } from "../../core/types.ts";
 import { createInbox } from "../../features/inbox.ts";
 import { createPostal } from "../../features/postal.ts";
 import { createSubscriptions } from "../../features/subscriptions.ts";
+import { mergeDetails } from "../files.ts";
 import { pageFrom } from "../limits.ts";
 import { partOf } from "../split.ts";
 import { createViews } from "../views.ts";
@@ -73,12 +74,17 @@ const subscription = (
 const sender = (company: string, emails: number) => {
   const site = `mail.${company.toLowerCase().replace(/[^a-z]/g, "") || "shop"}.example.com`;
   const messages = Array.from({ length: emails }, (_, index) => `${index}`.padStart(8, "0"));
-  const request: Opening = { type: "one-request", site, path: "/u", query: "", body: "" };
+  const request: Opening = { type: "one-request", site, path: "/u", query: "u=me%40example.com", body: "" };
   const steps = [
     `Send one unsubscribe request to ${site}`,
     `Move ${emails} emails to the trash. Gmail keeps them there for 30 days`,
   ];
-  const facts = { emails, subjects: ["Last chance: 40% off", "We miss you", "Your picks for the week"] };
+  const kind = company === "Saffron Table" ? "newsletter" : "marketing";
+  const facts = {
+    kind,
+    emails,
+    subjects: ["Last chance: 40% off", "We miss you", "Your picks for the week"],
+  };
   const title = `${emails} emails in 60 days, ${Math.round(emails * 0.8)} unread`;
   const plan = planOf(`Unsubscribe from ${company} and trash ${emails} emails`, steps, [
     request,
@@ -115,7 +121,9 @@ const claim = planOf(
   [use("brightwater.example.org")],
   {
     details: ["full name", "email", "street address"],
-    confirm: "I bought a Brightwater filter between 2021 and 2024",
+    start: "https://brightwater.example.org/claim?from=list",
+    confirm:
+      "I bought a Brightwater filter between 2021 and 2024. I got an email about this, on March 3, 2023. The name, email and postal address that I saved in DeClawter are mine",
   },
 );
 const broker = planOf(
@@ -329,7 +337,7 @@ const createWorld = (scene: string) => {
     restore: ({ id }: { id: string }) => state.restore(id),
     "finish-step": ({ id }: { id: string }) => state.finishStep(id),
     "save-details": ({ details: more }: { details: Details }) => {
-      details = { ...details, ...more };
+      details = mergeDetails(details, more);
     },
     "read-letter": async () => {
       await pause(2500);

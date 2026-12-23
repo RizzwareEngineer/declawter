@@ -15,6 +15,7 @@ import {
   rowText,
   safeLink,
   searchWords,
+  startWords,
   when,
 } from "./words.ts";
 
@@ -127,7 +128,8 @@ test("a plan names every opening, each detail with the sites that get it, and th
       "Your Gmail, only to read",
       "Your Gmail, only to move 1 email to the trash",
     ],
-    sends: "Your full name, email and zip code, only to acme.example.com and help.example.com",
+    sends:
+      "Your full name, email and zip code, only to acme.example.com and help.example.com. Also the sender's own link, which can hold your email address",
     login: "Your saved login, only on acme.example.com",
     missing: "You have not filled in your full name and zip code, so this may stop halfway",
   });
@@ -153,7 +155,10 @@ test("the summary counts each site once and keeps mail apart", () => {
     }),
     plan({ opens: [{ type: "one-request", site: "b.example.com" }], details: [] }),
   ];
-  assert.equal(reachWords(plans), "DeClawter opens 2 sites and your Gmail, and may send your email.");
+  assert.equal(
+    reachWords(plans),
+    "DeClawter opens 2 sites and your Gmail, and may send your email and the sender's own link, which can hold your email address.",
+  );
   assert.equal(
     reachWords([plan({ opens: [], details: [] })]),
     "DeClawter opens no site and sends none of your details.",
@@ -241,8 +246,9 @@ test("a search says when it ran and what came of it, also when nothing is open",
 });
 
 test("the question says whether the yes removes things or files claims", () => {
-  const gym = { kind: "subscription" as const, company: "Gym" };
-  const filter = { kind: "settlement" as const, company: "Filters" };
+  const gym = { kind: "subscription" as const, company: "Gym", plan: plan() };
+  const filter = { kind: "settlement" as const, company: "Filters", plan: plan() };
+  const byHand = { ...filter, plan: plan({ opens: [] }) };
   const said = (...findings: (typeof gym | typeof filter)[]) => {
     const { title, one, yes } = askWords(findings);
     return [title, one, yes(1)];
@@ -252,9 +258,52 @@ test("the question says whether the yes removes things or files claims", () => {
   assert.deepEqual(said(gym, gym), ["Get rid of these 2?", "Get rid of these 2", "Yes, get rid of 1"]);
   assert.deepEqual(said(filter, filter), ["Claim these 2?", "Claim these 2", "Yes, claim 1"]);
   assert.deepEqual(said(gym, filter), ["Do these 2?", "Do these 2", "Yes, do 1"]);
+  const show = ["Show me what to do", "Yes, show me what to do"];
+  assert.deepEqual(said(byHand), ["Do your part for Filters?", ...show]);
+  assert.deepEqual(said(byHand, byHand), ["Do your part for these 2?", ...show]);
+  assert.deepEqual(said(filter, byHand), ["Do these 2?", "Do these 2", "Yes, do 1"]);
 });
 
 test("a class action says when it closes only near the end", () => {
   const marks = (days: number) => marksOf(finding({ facts: { deadline: now + days * day } }), now);
   assert.deepEqual([marks(3), marks(30), marks(0)], [["Closes in 3 days"], [], ["Closes today"]]);
+});
+
+test("a request with the sender's own link shows the whole address and what it can hold", () => {
+  const address = "https://mail.example.com/out?email=me%40example.com";
+  const request = plan({
+    opens: [{ type: "one-request", site: "mail.example.com", address }],
+    details: [],
+  });
+  const words = planWords(request, []);
+  assert.deepEqual(words.opens, [`${address}, for one single request`]);
+  assert.equal(words.sends, "The sender's own link, which can hold your email address");
+  assert.equal(
+    reachWords([request]),
+    "DeClawter opens 1 site, and may send the sender's own link, which can hold your email address.",
+  );
+});
+
+test("the start of the work shows when it is more than the site", () => {
+  for (const start of [undefined, "https://acme.example.com/", "https://acme.example.com"])
+    assert.equal(startWords(plan(start ? { start } : {})), "", start);
+  for (const start of [
+    "https://acme.example.com/delete-account",
+    "https://acme.example.com/?u=1",
+    "https://acme.example.com/#leave",
+    "mailto:out@example.com",
+  ])
+    assert.equal(startWords(plan({ start })), start);
+});
+
+test("a newsletter is marked, and a broker that is due again does not claim that it came back", () => {
+  assert.deepEqual(marksOf(finding({ kind: "inbox", facts: { kind: "newsletter" } }), now), ["Newsletter"]);
+  assert.deepEqual(marksOf(finding({ kind: "inbox", facts: { kind: "marketing" } }), now), []);
+  assert.deepEqual(marksOf(finding({ kind: "broker", cameBack: true }), now), ["Time to ask again"]);
+});
+
+test("a finding that left without a finished job is not called done", () => {
+  const failed = finding({ status: "gone", job: { ...job, status: "failed" } });
+  assert.equal(rowText(finding({ status: "gone" })), "Not on offer any more");
+  assert.equal(rowText(failed), "Not on offer any more");
 });

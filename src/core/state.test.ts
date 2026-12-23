@@ -316,3 +316,49 @@ test("a search that can't be stored whole is not stored at all", () => {
   assert.throws(() => state.record("inbox", [found("a"), broken]));
   assert.deepEqual(state.findings(), []);
 });
+
+test("the same finding with another start link needs a new approval", () => {
+  const starting = (start: string) => found("shop@example.com", start.length, { plan: { ...plan(), start } });
+  state.record("inbox", [starting("https://www.example.com/a")]);
+  const shown = planHash(first().plan);
+  state.record("inbox", [starting("https://www.example.com/delete-account")]);
+  assert.throws(() => state.approve(first().id, shown), /plan changed/);
+  assert.deepEqual(state.jobs(), []);
+});
+
+test("a job reads the finding as it was at the approval, whatever a later search finds", () => {
+  state.record("inbox", [found("shop@example.com")]);
+  const job = approveFirst();
+  state.record("inbox", [
+    found("shop@example.com", start, { company: "Another", facts: { count: 99 }, plan: plan("Else") }),
+  ]);
+  const { company, facts, plan: approved } = state.approvedFinding(job) ?? {};
+  assert.deepEqual([company, facts, approved], ["Example Shop", { count: 12 }, plan()]);
+  assert.equal(first().company, "Another");
+  const search = plan("Search");
+  state.approveScan("inbox", search, planHash(search));
+  assert.equal(state.approvedFinding(state.startScan("inbox", search)), undefined);
+});
+
+test("a search takes a finding off the list once its deadline has passed", () => {
+  const due = (deadline: number) => found("case", start, { facts: { deadline } });
+  state.record("settlement", [due(start + day)]);
+  state.record("inbox", [found("mail", start, { company: "Mail" })]);
+  clock = start + day;
+  state.record("settlement", []);
+  assert.deepEqual(new Set(state.findings().map(({ status }) => status)), new Set(["open"]));
+  clock += 1;
+  state.record("inbox", []);
+  assert.equal(state.findings().filter(({ status }) => status === "gone").length, 0);
+  state.record("settlement", []);
+  assert.deepEqual(
+    state
+      .findings()
+      .map(({ kind, status }) => [kind, status])
+      .sort(),
+    [
+      ["inbox", "open"],
+      ["settlement", "gone"],
+    ],
+  );
+});

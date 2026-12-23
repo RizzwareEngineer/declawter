@@ -76,8 +76,22 @@ export const stateOf = ({ status, job }: FindingView): RowState => {
 
 export const canChoose = (finding: FindingView) => ["open", "failed"].includes(stateOf(finding));
 
-export const onList = (findings: FindingView[], seenOpen: ReadonlySet<string>) =>
-  findings.filter(({ id, status }) => status === "open" || (status === "gone" && seenOpen.has(id)));
+const isClosed = (finding: FindingView, now: number) => {
+  const { deadline } = readFacts(finding.facts);
+  return deadline !== undefined && deadline < new Date(now).setHours(0, 0, 0, 0) && canChoose(finding);
+};
+
+export const onList = (findings: FindingView[], seenOpen: ReadonlySet<string>, now: number) =>
+  findings.filter(
+    (finding) =>
+      (finding.status === "open" && !isClosed(finding, now)) ||
+      (finding.status === "gone" && seenOpen.has(finding.id)),
+  );
+
+export type Refusal = { reason: string; jobId: string | undefined };
+
+export const standing = (refusal: Refusal | undefined, { job }: FindingView) =>
+  refusal && refusal.jobId === job?.id ? refusal.reason : undefined;
 
 const byValue = (a: FindingView, b: FindingView) => {
   const [one, two] = [readFacts(a.facts), readFacts(b.facts)];
@@ -125,10 +139,11 @@ export const yearlyOf = (findings: FindingView[]): { sums: Money[]; without: num
   return { sums: sums.sort((a, b) => b.amount - a.amount), without };
 };
 
+export const removed = (findings: FindingView[]) =>
+  findings.filter(({ status, job }) => status === "gone" && job?.status === "done");
+
 export const cancelled = (findings: FindingView[]) =>
-  findings.filter(
-    ({ kind, status, job }) => kind === "subscription" && status === "gone" && job?.status === "done",
-  );
+  removed(findings).filter(({ kind }) => kind === "subscription");
 
 export const isSearching = ({ approved, last }: SearchView) =>
   approved && (last?.status === "waiting" || last?.status === "running");

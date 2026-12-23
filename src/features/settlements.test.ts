@@ -296,11 +296,14 @@ test("a finding holds what the list, the page and the mail show", async () => {
       { subject: "Your Krave order 1", at: noon(2024, 5, 1) },
     ],
     caseUrl: kraveUrl,
-    claimUrl: claimForm,
   });
+  assert.equal(claim.start, claimForm);
   assert.deepEqual(claim.openings, [{ type: "use-site", site: "www.kravekratomsettlement.com" }]);
   assert.deepEqual(claim.details, ["full name", "email", "street address", "city", "state", "zip code"]);
-  assert.equal(claim.confirm, `${covered.condition}, and everything in this claim is true.`);
+  const statements = `${covered.condition}. I got 2 emails about this, on May 2, 2024 and on May 1, 2024. The name, email and postal address that I saved in DeClawter are mine`;
+  assert.equal(claim.confirm, statements);
+  assert.ok(claim.steps.includes(`State only this in the claim: ${statements}`));
+  assert.doesNotMatch(claim.steps.join(), /Your Krave order/);
   assert.doesNotThrow(() => networkFor(claim));
 });
 
@@ -398,7 +401,7 @@ test("without a safe claim link the person gets the case page", async () => {
   for (const { found } of [unlinked, invented, unsure]) {
     const first = only(found);
     assert.deepEqual([first.plan.openings, first.plan.details, first.plan.confirm], [[], [], undefined]);
-    assert.equal(first.facts.claimUrl, undefined);
+    assert.equal(first.plan.start, kraveUrl);
     const { work, browsed } = testWork({ plan: first.plan });
     const result = await feature.remove(work, findingFrom(first));
     assert.equal(result.status, "needs-person");
@@ -451,26 +454,25 @@ type Claim = {
   lastPage?: string;
   received?: boolean;
   change?: Partial<Plan>;
-  claimUrl?: string;
+  unread?: boolean;
 };
 const claim = async ({
   browse,
   lastPage = "Thank you. Your claim was received.",
   received = true,
   change = {},
-  claimUrl,
+  unread = false,
 }: Claim = {}) => {
   const { found } = await scan({ mails: [mail(1, { subject: "Ana Lampert, your Krave order" })] });
   const first = only(found);
-  const finding = findingFrom({ ...first, facts: { ...first.facts, ...(claimUrl ? { claimUrl } : {}) } });
   const { work, browsed } = testWork({
     plan: { ...first.plan, ...change },
     details: person,
-    lastPage,
+    ...(unread ? {} : { lastPage }),
     judge: () => ({ received }),
     ...(browse ? { browse } : {}),
   });
-  return { work, browsed, result: await feature.remove(work, finding) };
+  return { work, browsed, result: await feature.remove(work, findingFrom(first)) };
 };
 
 test("the claim is filed at the approved link, with the evidence, the confirmed sentence and the limits", async () => {
@@ -479,11 +481,15 @@ test("the claim is filed at the approved link, with the evidence, the confirmed 
   assert.equal(browsed.length, 1);
   assert.equal(browsed[0]?.start, claimForm);
   const goal = browsed[0]?.goal ?? "";
-  assert.ok(goal.includes(`"${covered.condition}, and everything in this claim is true."`));
+  assert.ok(
+    goal.includes(
+      `"${covered.condition}. I got an email about this, on May 1, 2024. The name, email and postal address that I saved in DeClawter are mine"`,
+    ),
+  );
   assert.ok(goal.includes('An email of 2024-05-01 with the subject "{{full name}}, your Krave order"'));
   assert.doesNotMatch(goal, /Lampert/);
   for (const rule of [
-    /Fill in only what the evidence and the confirmed sentence show/,
+    /Fill in only what the evidence and the confirmed statements show/,
     /Never guess an answer/,
     /Never claim more than the evidence shows/,
     /Never upload a file/,
@@ -496,9 +502,11 @@ test("the claim is filed at the approved link, with the evidence, the confirmed 
 });
 
 test("a claim that the last page does not confirm is never reported as done", async () => {
-  const { result } = await claim({ received: false });
-  assert.equal(result.status, "needs-person");
-  assert.equal(result.steps?.[0]?.link, claimForm);
+  for (const last of [{ received: false }, { unread: true }]) {
+    const { result } = await claim(last);
+    assert.equal(result.status, "needs-person");
+    assert.equal(result.steps?.[0]?.link, claimForm);
+  }
 });
 
 test("what the agent hands to the person stays as it is", async () => {
@@ -516,7 +524,7 @@ test("nothing is filed after the deadline, without a confirmed sentence or on a 
   const { work, browsed } = testWork({ plan: unconfirmed, details: person });
   assert.equal((await feature.remove(work, findingFrom(first))).status, "failed");
   assert.deepEqual(browsed, []);
-  const elsewhere = await claim({ claimUrl: "https://claims.lampsettlement.com/" });
+  const elsewhere = await claim({ change: { start: "https://claims.lampsettlement.com/" } });
   assert.deepEqual([elsewhere.result.status, elsewhere.browsed], ["failed", []]);
   mock.timers.setTime(endOf(2027, 2, 12));
   const inTime = testWork({
@@ -530,4 +538,26 @@ test("nothing is filed after the deadline, without a confirmed sentence or on a 
   const late = testWork({ plan: first.plan, details: person });
   assert.equal((await feature.remove(late.work, findingFrom(first))).status, "failed");
   assert.deepEqual(late.browsed, []);
+});
+
+test("every settlement that may fit is checked, up to 60", async () => {
+  const names = Array.from({ length: 62 }, (_, index) => `Lamp ${index} Settlement`);
+  const entries = names.map((name) => entry(name, "March 1, 2027"));
+  const pages = Object.fromEntries(
+    names.map((_name, index) => [`${site}/settlements/lamp-${index}-settlement.php`, kravePage]),
+  );
+  const { asked, note } = await scan({
+    entries,
+    pages,
+    pairs: ({ settlements }) =>
+      settlements.map(({ settlement }) => ({ settlement, sender: 0, messages: [0] })),
+  });
+  assert.equal(asked.length, 60);
+  assert.match(note ?? "", /could not be checked: 2$/);
+});
+
+test("a search that could not read all mail says so", async () => {
+  const mails = Array.from({ length: 1501 }, (_, index) => mail(index, { at: noon(2024, 5, 1) + index }));
+  const { note } = await scan({ mails, pairs: () => [] });
+  assert.match(note ?? "", /Only the newest 1500 of these emails were read/);
 });

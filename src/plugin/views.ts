@@ -10,6 +10,10 @@ const viewOpening = (opening: Opening): PlanView["opens"][number] => {
       return { type: opening.type };
     case "gmail-trash":
       return { type: opening.type, messages: opening.messages.length };
+    case "one-request": {
+      const { type, site, path, query } = opening;
+      return { type, site, address: `https://${site}${path}${query ? `?${query}` : ""}` };
+    }
     default:
       return { type: opening.type, site: opening.site };
   }
@@ -21,6 +25,7 @@ export const viewPlan = (plan: Plan): PlanView => ({
   steps: plan.steps,
   opens: plan.openings.map(viewOpening),
   details: plan.details,
+  ...(plan.start ? { start: plan.start } : {}),
   ...(plan.login ? { login: plan.login.site } : {}),
   ...(plan.confirm ? { confirm: plan.confirm } : {}),
 });
@@ -39,6 +44,7 @@ const viewJob = (job: Job, hasPicture: boolean, { allowed, blocked }: Counts): J
   hasPicture,
   allowed,
   blocked,
+  ...(job.proof.partRecord === true ? { partRecord: true } : {}),
   ...(job.findingId ? { findingId: job.findingId } : {}),
   ...(job.startedAt === null ? {} : { startedAt: job.startedAt }),
   ...(job.endedAt === null ? {} : { endedAt: job.endedAt }),

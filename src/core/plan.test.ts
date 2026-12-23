@@ -22,6 +22,8 @@ test("any change to a plan needs a new approval", () => {
     { ...plan, details: ["email", "phone"] },
     { ...plan, login: { name: "other", site: "www.example.com" } },
     { ...plan, login: undefined },
+    { ...plan, start: "https://www.example.com/a" },
+    { ...plan, start: "https://www.example.com/delete-account" },
     { ...plan, confirm: "I want that" },
     { ...plan, confirm: undefined },
   ];

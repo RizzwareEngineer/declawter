@@ -1,5 +1,6 @@
 import type { Details, Kind } from "../../core/types.ts";
 import type { ActivityView, FindingView, PlanView } from "../contract.ts";
+import type { Refusal } from "./list.ts";
 import type { Everything } from "./load.ts";
 
 export type Letter = { status: "idle" | "reading" | "failed"; message: string; url?: string };
@@ -19,7 +20,7 @@ export type Screen = {
   seenOpen: ReadonlySet<string>;
   goneBefore: number;
   opened: ReadonlySet<string>;
-  refusals: ReadonlyMap<string, string>;
+  refusals: ReadonlyMap<string, Refusal>;
   busy: ReadonlySet<string>;
   letter: Letter;
   requests: ReadonlyMap<string, Requests>;

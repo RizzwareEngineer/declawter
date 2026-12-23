@@ -46,9 +46,29 @@ export const trashMail = async (work: Work, ids: string[]) => {
   return { trashed: messages.filter(({ trashed }) => trashed).length, problem: [...problems].join(", ") };
 };
 
+const quoted = /"((?:[^"\\]|\\.)*)"/g;
+const nameThenAddress = /^((?:"(?:[^"\\]|\\.)*"|[^"])*)<([^<>]*)>\s*$/;
+const oneAddress = /^[^\s<>"(),:;@]+@[\p{L}\p{N}.-]+$/u;
+
 export const senderOf = (message: Message) => {
   const from = message.headers.from ?? "";
-  const [, name = "", inside] = /^\s*"?([^"<]*)"?\s*<([^<>]+)>/.exec(from) ?? [];
-  const address = (inside ?? from).trim().toLowerCase();
-  return { name: name.trim().slice(0, longestName) || address, address };
+  const [, before = "", inside = from] = nameThenAddress.exec(from) ?? [];
+  const address = inside.trim().toLowerCase();
+  const isList = /<[^<>]*>\s*,/.test(before.replace(quoted, ""));
+  if (isList || !oneAddress.test(address)) return { name: "", address: "" };
+  const name = before
+    .replace(quoted, (_all, text: string) => text.replace(/\\(.)/g, "$1"))
+    .replace(/<[^<>]*>/g, " ")
+    .trim();
+  return { name: name.slice(0, longestName) || address, address };
+};
+
+export const signersOf = (message: Message) => {
+  const plain = (message.headers["authentication-results"] ?? "").replace(/\([^()]*\)/g, "");
+  const [server, ...results] = plain.split(";");
+  if (server?.trim() !== "mx.google.com" || /["()]/.test(plain)) return [];
+  return results.flatMap((result) => {
+    const [, host] = /^\s*dkim=pass\s+header\.[id]=(?:[^\s@]*@)?([a-z0-9.-]+)(?:\s|$)/i.exec(result) ?? [];
+    return host ? [host.toLowerCase()] : [];
+  });
 };

@@ -8,7 +8,9 @@ import {
   isFirstVisit,
   onList,
   readFacts,
+  removed,
   sectionsOf,
+  standing,
   stateOf,
   yearlyOf,
 } from "./list.ts";
@@ -109,8 +111,11 @@ test("only a subscription that is gone after a finished job counts as cancelled"
     finding("open", { facts: usd(200) }),
     finding("kept", { status: "dismissed", facts: usd(300) }),
     finding("mail", { status: "gone", kind: "inbox", facts: usd(400), job: job("done") }),
+    finding("over", { status: "gone", facts: usd(500) }),
+    finding("over after a failure", { status: "gone", facts: usd(600), job: job("failed") }),
   ];
   assert.deepEqual(ids(cancelled(all)), ["gone"]);
+  assert.deepEqual(ids(removed(all)), ["gone", "mail"]);
 });
 
 test("a finding can be chosen when it is open and no job works on it", () => {
@@ -138,7 +143,7 @@ test("a gone finding stays on the list only when this visit saw it open", () => 
     finding("old", { status: "gone" }),
     finding("kept", { status: "dismissed" }),
   ];
-  assert.deepEqual(ids(onList(all, new Set(["open", "seen", "kept"]))), ["open", "seen"]);
+  assert.deepEqual(ids(onList(all, new Set(["open", "seen", "kept"]), 0)), ["open", "seen"]);
 });
 
 test("facts of the wrong type are left out", () => {
@@ -174,4 +179,25 @@ test("class actions stand by their deadline, with the mail and the page that sho
     proof: evidence,
     notes: [{ label: "Why it fits", text: "You bought one" }],
   });
+});
+
+test("a passed deadline takes a class action off the list, and the last day still counts", () => {
+  const now = new Date(2026, 11, 23, 15, 0).getTime();
+  const due = (id: string, day: number, more: Partial<FindingView> = {}) =>
+    finding(id, { kind: "settlement", facts: { deadline: new Date(2026, 11, day, 9).getTime() }, ...more });
+  const all = [
+    due("today", 23),
+    due("yesterday", 22),
+    due("failed", 22, { job: job("failed") }),
+    due("your turn", 22, { job: job("needs-person") }),
+  ];
+  assert.deepEqual(ids(onList(all, new Set(), now)), ["today", "your turn"]);
+});
+
+test("a refusal stands until the finding has a newer job", () => {
+  const refusal = { reason: "Not started", jobId: "job-failed" };
+  assert.equal(standing(refusal, finding("a", { job: job("failed") })), "Not started");
+  assert.equal(standing(refusal, finding("a", { job: job("failed", { id: "newer" }) })), undefined);
+  assert.equal(standing({ ...refusal, jobId: undefined }, finding("a")), "Not started");
+  assert.equal(standing(undefined, finding("a")), undefined);
 });

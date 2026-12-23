@@ -1,10 +1,10 @@
 import { Type } from "typebox";
-import type { Feature, Work } from "../core/feature.ts";
-import { type Message, readMail, senderOf, trashMail } from "../core/mail.ts";
+import type { Feature, Search, Work } from "../core/feature.ts";
+import { type Message, readMail, senderOf, signersOf, trashMail } from "../core/mail.ts";
 import { nameFrom } from "../core/names.ts";
-import { canOpen } from "../core/sites.ts";
+import { canOpen, isWithin } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
-import type { Finding, Found, Opening, Plan } from "../core/types.ts";
+import type { Finding, Opening, Plan } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 
 const oneClick = "List-Unsubscribe=One-Click";
@@ -13,53 +13,75 @@ const mostForOneSender = 100;
 const sendersAtOnce = 12;
 const quietDays = 10;
 
-type Leave = { opening?: Opening; link?: string };
-type Sender = { key: string; name: string; address: string; messages: Message[]; leave: Leave };
+type Leave = { opening?: Opening; start?: string };
+type Sender = {
+  key: string;
+  name: string;
+  address: string;
+  messages: Message[];
+  hasMore: boolean;
+  leave: Leave;
+};
 
 const linksOf = (message: Message) =>
   [...(message.headers["list-unsubscribe"] ?? "").matchAll(/<([^<>]+)>/g)].flatMap(([, link = ""]) => {
     const url = URL.parse(link.trim());
-    return url ? [url] : [];
+    return url && !url.username && !url.password ? [url] : [];
   });
 
-const wayOut = (message: Message, test: TestPlaces | undefined): Leave => {
+const recipientOf = (url: URL) => {
+  const isPlain =
+    url.protocol === "mailto:" && [...url.searchParams.keys()].every((key) => /^(subject|body)$/i.test(key));
+  return isPlain && /^[a-z0-9._+=-]+@([a-z0-9-]+\.)+[a-z]{2,}$/i.test(url.pathname)
+    ? url.pathname
+    : undefined;
+};
+
+const wayOut = (message: Message, test: TestPlaces | undefined): Leave | undefined => {
   const links = linksOf(message);
-  const web = links.find((url) => url.protocol === "https:" || test?.sites.includes(url.host));
-  const mail = links.find((url) => url.protocol === "mailto:");
-  if (!web) return mail ? { link: mail.href } : {};
   const isOneClick = message.headers["list-unsubscribe-post"]?.replace(/\s/g, "") === oneClick;
-  const isSigned = /\bdkim=pass\b/i.test(message.headers["authentication-results"] ?? "");
-  const opening: Opening =
-    isOneClick && isSigned
-      ? {
-          type: "one-request",
-          site: web.host,
-          path: web.pathname,
-          query: web.search.slice(1),
-          body: oneClick,
-        }
-      : { type: "use-site", site: web.host };
-  return canOpen({ openings: [opening], details: [] }, test)
-    ? { opening, link: web.href }
-    : { link: web.href };
+  for (const url of links) {
+    const { host: site, pathname: path } = url;
+    if (url.protocol !== "https:" && !test?.sites.includes(site)) continue;
+    const request: Opening = { type: "one-request", site, path, query: url.search.slice(1), body: oneClick };
+    if (isOneClick && canOpen({ openings: [request], details: [] }, test)) return { opening: request };
+    const visit: Opening = { type: "use-site", site };
+    if (canOpen({ openings: [visit], details: ["email"] }, test)) return { opening: visit, start: url.href };
+  }
+  const mail = links.find(recipientOf);
+  return mail && { start: mail.href };
+};
+
+const isSignedBySender = (message: Message) => {
+  const domain = senderOf(message).address.split("@").at(-1) ?? "";
+  return signersOf(message).some((signer) => isWithin(signer, domain) || isWithin(domain, signer));
+};
+
+const safeWayOut = (newestFirst: Message[], test: TestPlaces | undefined): Leave => {
+  for (const message of newestFirst.filter(isSignedBySender)) {
+    const leave = wayOut(message, test);
+    if (leave) return leave;
+  }
+  return {};
 };
 
 const groupBySender = (messages: Message[], test: TestPlaces | undefined): Sender[] => {
   const groups = new Map<string, Message[]>();
   for (const message of messages) {
-    if (!message.headers["list-unsubscribe"] || message.labels.includes("STARRED")) continue;
     const { address } = senderOf(message);
+    if (!address || !message.headers["list-unsubscribe"] || message.labels.includes("STARRED")) continue;
     groups.set(address, [...(groups.get(address) ?? []), message]);
   }
   return [...groups].map(([address, all]) => {
-    const sorted = all.toSorted((a, b) => b.at - a.at).slice(0, mostForOneSender);
+    const sorted = all.toSorted((a, b) => b.at - a.at);
     const [newest] = sorted;
     return {
       key: address,
       address,
       name: (newest && nameFrom(senderOf(newest).name)) || address,
-      messages: sorted,
-      leave: newest ? wayOut(newest, test) : {},
+      messages: sorted.slice(0, mostForOneSender),
+      hasMore: sorted.length > mostForOneSender,
+      leave: safeWayOut(sorted, test),
     };
   });
 };
@@ -103,31 +125,36 @@ const sort = async (work: Work, senders: Sender[]) => {
 
 const mails = (count: number) => (count === 1 ? "1 email" : `${count} emails`);
 
-const leaveStep = ({ opening, link }: Leave) => {
+const leaveStep = ({ opening, start }: Leave) => {
   if (opening?.type === "one-request") return `Send one unsubscribe request to ${opening.site}`;
   if (opening?.type === "use-site") return `Unsubscribe on ${opening.site}`;
-  if (link) return "You unsubscribe with a link that DeClawter gives you";
-  return undefined;
+  if (start)
+    return `You unsubscribe with an email to ${new URL(start).pathname}. DeClawter gives you the link for it`;
+  return "Leave the subscription as it is, because these emails show no safe way to unsubscribe";
 };
 
 const planFor = ({ name, leave, messages }: Sender): Plan => {
-  const step = leaveStep(leave);
+  const { opening, start } = leave;
+  const amount = mails(messages.length);
   return {
-    title: `Unsubscribe from ${name} and trash ${mails(messages.length)}`,
-    steps: [
-      ...(step ? [step] : []),
-      `Move ${mails(messages.length)} to the trash. Gmail keeps them there for 30 days`,
-    ],
+    title: opening || start ? `Unsubscribe from ${name} and trash ${amount}` : `Trash ${amount} from ${name}`,
+    steps: [leaveStep(leave), `Move ${amount} to the trash. Gmail keeps them there for 30 days`],
     openings: [
-      ...(leave.opening ? [leave.opening] : []),
+      ...(opening ? [opening] : []),
       { type: "gmail-trash", messages: messages.map(({ id }) => id) },
     ],
-    details: leave.opening?.type === "use-site" ? ["email"] : [],
+    details: opening?.type === "use-site" ? ["email"] : [],
+    ...(start ? { start } : {}),
   };
 };
 
-const find = async (work: Work, test: TestPlaces | undefined): Promise<Found[]> => {
-  const { messages } = await readMail(work, {
+const titleFor = ({ messages, hasMore }: Sender, unread: number) => {
+  const least = hasMore ? "at least " : "";
+  return `${least}${mails(messages.length)} in 60 days, ${least}${unread} unread`.replace(/^a/, "A");
+};
+
+const find = async (work: Work, test: TestPlaces | undefined): Promise<Search> => {
+  const { messages, more } = await readMail(work, {
     search: "newer_than:60d -in:sent -in:drafts -in:chats",
     most: mostMessages,
   });
@@ -135,45 +162,52 @@ const find = async (work: Work, test: TestPlaces | undefined): Promise<Found[]> 
   const batches = Array.from({ length: Math.ceil(senders.length / sendersAtOnce) }, (_, index) =>
     senders.slice(index * sendersAtOnce, (index + 1) * sendersAtOnce),
   );
-  const sorted = await Promise.all(batches.map((batch) => sort(work, batch)));
-  return sorted.flat().map((sender) => {
-    const unread = sender.messages.filter(({ labels }) => labels.includes("UNREAD")).length;
-    return {
-      key: sender.key,
-      company: sender.name,
-      title: `${mails(sender.messages.length)} in 60 days, ${unread} unread`,
-      facts: {
-        kind: sender.kind,
-        address: sender.address,
-        emails: sender.messages.length,
-        unread,
-        subjects: sender.messages.slice(0, 3).map(({ headers }) => headers.subject ?? ""),
-        ...(sender.leave.link ? { link: sender.leave.link } : {}),
-      },
-      plan: planFor(sender),
-      seenAt: sender.messages[0]?.at ?? 0,
-    };
-  });
+  const sorted = (await Promise.all(batches.map((batch) => sort(work, batch)))).flat();
+  const offered = new Set(sorted.map(({ key }) => key));
+  const read = new Set(messages.map((message) => senderOf(message).address).filter(Boolean));
+  return {
+    found: sorted.map((sender) => {
+      const unread = sender.messages.filter(({ labels }) => labels.includes("UNREAD")).length;
+      return {
+        key: sender.key,
+        company: sender.name,
+        title: titleFor(sender, unread),
+        facts: {
+          kind: sender.kind,
+          address: sender.address,
+          emails: sender.messages.length,
+          unread,
+          subjects: sender.messages.slice(0, 3).map(({ headers }) => headers.subject ?? ""),
+        },
+        plan: planFor(sender),
+        seenAt: sender.messages[0]?.at ?? 0,
+      };
+    }),
+    over: [...read].filter((address) => !offered.has(address)),
+    ...(more ? { note: `Only the newest ${mostMessages} emails were read, so a sender can be missing` } : {}),
+  };
 };
 
 const leaveSender = async (
   work: Work,
-  { company, facts }: Finding,
+  { company }: Finding,
   test: TestPlaces | undefined,
-): Promise<Result> => {
-  const [opening] = work.job.plan.openings;
-  const link = typeof facts.link === "string" ? facts.link : undefined;
-  if (opening?.type === "use-site" && link) {
+): Promise<Result | undefined> => {
+  const { openings, start } = work.job.plan;
+  const [opening] = openings;
+  if (opening?.type === "use-site" && start) {
     const goal = `Unsubscribe the person from all email of "${company}". Stop when the page confirms it.`;
-    return work.browse({ goal, start: link });
+    return work.browse({ goal, start });
   }
-  if (opening?.type === "one-request" && link) {
+  if (opening?.type === "one-request") {
+    const scheme = test?.sites.includes(opening.site) ? "http" : "https";
+    const link = `${scheme}://${opening.site}${opening.path}${opening.query ? `?${opening.query}` : ""}`;
     const code = await work
       .run([
         "curl",
         ...["--silent", "--globoff", "--output", "/dev/null", "--write-out", "%{http_code}"],
         ...["--max-time", "30", "--data", opening.body],
-        `${test?.sites.includes(opening.site) ? "http" : "https"}://${opening.site}${opening.path}${opening.query ? `?${opening.query}` : ""}`,
+        link,
       ])
       .catch(() => "no answer");
     if (/^2\d\d$/.test(code))
@@ -184,11 +218,11 @@ const leaveSender = async (
       steps: [{ reason: `Unsubscribe from ${company} on its page`, link }],
     };
   }
-  if (!link) return { status: "done", summary: `${company} gives no way to unsubscribe` };
+  if (!start) return undefined;
   return {
     status: "needs-person",
     summary: `${company} takes this only from you`,
-    steps: [{ reason: `Unsubscribe from ${company}`, link }],
+    steps: [{ reason: `Unsubscribe from ${company}`, link: start }],
   };
 };
 
@@ -198,15 +232,15 @@ const remove = async (work: Work, finding: Finding, test: TestPlaces | undefined
     opening.type === "gmail-trash" ? opening.messages : [],
   );
   const { trashed, problem } = await trashMail(work, ids);
-  const summary = `${left.summary}. ${mails(trashed)} moved to the trash`;
+  const summary = [left?.summary, `${mails(trashed)} moved to the trash`].filter(Boolean).join(". ");
   if (trashed < ids.length) {
     const why = problem ? ` (${problem})` : "";
     return { ...left, status: "failed", summary: `${summary}, ${ids.length - trashed} not${why}` };
   }
-  return { ...left, summary, quietDays };
+  return { status: "done", ...left, summary, quietDays };
 };
 
-export const createInbox = (test?: TestPlaces): Feature<Found[]> => ({
+export const createInbox = (test?: TestPlaces): Feature<Search> => ({
   kind: "inbox",
   title: "Marketing mail",
   scan: {

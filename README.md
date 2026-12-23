@@ -8,9 +8,9 @@ You press approve once. An agent then does the clicking, and only what truly nee
 
 | Search             | Where it looks                                                         | What an approval does                                                                                                       |
 | ------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Marketing mail     | The last 60 days of your Gmail                                         | Unsubscribes, and moves that sender's mail to the trash                                                                     |
+| Marketing mail     | The last 60 days of your Gmail                                         | Unsubscribes when a signed mail holds a safe link, and moves that sender's mail to the trash                                |
 | Subscriptions      | Receipts in your Gmail                                                 | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation                              |
-| Class actions      | Three years of your Gmail, and the public list on openclassactions.com | Fills in the claim after you confirm the sentence that makes you eligible                                                   |
+| Class actions      | Three years of your Gmail, and the public list on openclassactions.com | Fills in the claim after you confirm the statements that it will make                                                       |
 | Junk mail on paper | A photo that you add, and the official opt-out list                    | Asks the sender to stop, or gives you the official page                                                                     |
 | Data brokers       | A fixed list; it looks nobody up                                       | Asks PeopleConnect to remove you from four sites at once, and gives you the removal page of nine sites that refuse programs |
 

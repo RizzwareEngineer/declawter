@@ -25,10 +25,12 @@ const PlanView = Type.Object({
     Type.Object({
       type: oneOf(["gmail-read", "gmail-trash", "read-site", "use-site", "one-request"]),
       site: maybe(Type.String()),
+      address: maybe(Type.String()),
       messages: maybe(Type.Integer()),
     }),
   ),
   details: Type.Array(DetailName),
+  start: maybe(Type.String()),
   login: maybe(Type.String()),
   confirm: maybe(Type.String()),
 });
@@ -46,6 +48,7 @@ const JobView = Type.Object({
   endedAt: maybe(time),
   proven: Type.Boolean(),
   closed: Type.Boolean(),
+  partRecord: maybe(Type.Boolean()),
   hasPicture: Type.Boolean(),
   allowed: Type.Integer(),
   blocked: Type.Integer(),
@@ -190,14 +193,14 @@ export const contract = defineFeatureContract({
     "save-details": {
       kind: "action",
       description:
-        "Save the person's details in a file that only they can read. No operation shows them again",
+        "Save the person's details in a file that only they can read. An empty text keeps what is saved in its place. No operation shows them again",
       input: Type.Object({
         details: Type.Partial(
           Type.Object(
             Object.fromEntries(
               detailNames.map((name) => [
                 name,
-                Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 5 }),
+                Type.Array(Type.String({ maxLength: 200 }), { minItems: 1, maxItems: 5 }),
               ]),
             ) as Record<
               (typeof detailNames)[number],

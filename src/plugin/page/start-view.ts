@@ -25,10 +25,8 @@ const fields: Field[] = [
 export const detailsIn = (form: FormData): Details =>
   Object.fromEntries(
     detailNames.flatMap((detail) => {
-      const values = form
-        .getAll(detail)
-        .flatMap((value) => (typeof value === "string" && value.trim() ? [value.trim()] : []));
-      return values.length > 0 ? [[detail, values]] : [];
+      const values = form.getAll(detail).map((value) => (typeof value === "string" ? value.trim() : ""));
+      return values.some(Boolean) ? [[detail, values]] : [];
     }),
   );
 
@@ -61,9 +59,10 @@ export const detailFields = (known: DetailName[]) =>
     ]),
   );
 
-export const whyDetails = [
+export const whyDetails = (known: DetailName[]) => [
   "DeClawter checks everything that leaves for a site. It stops a detail that you did not approve, but only if it knows the detail.",
   "They stay in one file on this computer and are never shown again. Each one may stay empty.",
+  ...(known.length > 0 ? ["Leave a field empty to keep what is saved."] : []),
 ];
 
 const searchChoice = ({ kind, title, plan }: SearchView, known: DetailName[]) =>
@@ -132,7 +131,7 @@ export const startView = ({ screen, overview, act }: Parts) => {
     ),
     band(
       "What must not leak?",
-      whyDetails.map((text) => h("p", { key: text }, text)),
+      whyDetails(knownDetails).map((text) => h("p", { key: text }, text)),
       detailFields(knownDetails),
     ),
     band(

@@ -39,6 +39,7 @@ const neededMail = new RegExp(
 );
 
 const Letter = Type.Object({
+  senders: Type.Integer(),
   company: Type.String(),
   web: Type.String(),
   email: Type.String(),
@@ -54,7 +55,7 @@ const Letter = Type.Object({
 type Letter = Static<typeof Letter>;
 
 const instructions = `This is the text of one paper letter, read from a photo. Say who sent it and what it is. Copy each value exactly as the text shows it, and use "" for a value that the text does not show.
-"company": the sender's name. "web": the sender's own web address. "email": the sender's email address. "address": the sender's postal address. "number": the customer number or list number. "recipient": the name and postal address that the letter was sent to.
+"senders": the number of different senders whose letters the text shows, 1 for a single letter, also when it names other companies. "company": the sender's name. "web": the sender's own web address. "email": the sender's email address. "address": the sender's postal address. "number": the customer number or list number. "recipient": the name and postal address that the letter was sent to.
 "kind" is one of:
 - "advertising", "catalog", "charity" or "offer": mail that nobody asked for. Advertising from a bank, insurer or clinic belongs here.
 - "bill", "bank", "court", "medical", "government" or "personal": mail that the person may need. "bank" means a statement or notice about an account. "medical" means mail from a doctor, clinic or health insurer about care or payment.
@@ -180,6 +181,9 @@ const fromPicture = async (
     throw new Error(
       "DeClawter could not tell who this letter was sent to. Take a photo of the whole letter, with your name and address",
     );
+  }
+  if (letter.senders > 1) {
+    throw new Error("This photo shows mail from more than one sender. Take a photo of one letter at a time");
   }
   const isPersonal = personalCheck(details);
   const own = (value: string) => (isRecipient(value, recipient) || isPersonal(value) ? "" : value);

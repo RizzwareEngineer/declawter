@@ -240,12 +240,12 @@ In "why", write one short sentence to the person ("you") that says what the mess
 In "condition", write everything that the person must have done or been to be covered, as the page says it, with the product, the place and the dates. Write it as the person, in one sentence that starts with "I", without quotation marks and without double braces, such as: I bought a Shark vacuum between 2019 and 2023
 In "link", write the number of the link that leads to the claim form of this settlement, or else to its official site. Write null when no link clearly does.`;
 
+const inFull = (time: number) =>
+  new Date(time).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 const inWords = (time: number) =>
-  new Date(time).toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    ...(new Date(time).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
-  });
+  new Date(time).getFullYear() === new Date().getFullYear()
+    ? new Date(time).toLocaleDateString("en-US", { month: "long", day: "numeric" })
+    : inFull(time);
 
 const titleFor = ({ payout, isFund, deadline }: Settlement) => {
   const when = inWords(deadline);
@@ -263,27 +263,44 @@ const checkedCondition = (said: string, source: string) => {
   return oneLine(said, 300).replace(/[\s.]+$/, "");
 };
 
-const planFor = ({ name, proofNeeded }: Settlement, condition: string, claim: URL | undefined): Plan => {
+const statementsFor = (condition: string, evidence: Evidence[]) => {
+  const days = [...new Set(evidence.map(({ at }) => inFull(at)))];
+  const mails = evidence.length === 1 ? "an email" : `${evidence.length} emails`;
+  return [
+    condition,
+    `I got ${mails} about this, on ${days.join(" and on ")}`,
+    "The name, email and postal address that I saved in DeClawter are mine",
+  ].join(". ");
+};
+
+const planFor = (
+  { name, proofNeeded, caseUrl }: Settlement,
+  statements: string,
+  claim: URL | undefined,
+): Plan => {
   if (!claim) {
     return {
       title: `Claim it yourself: ${name}`,
       steps: ["DeClawter found no safe link to the claim form. It gives you the page about this settlement"],
       openings: [],
       details: [],
+      start: caseUrl,
     };
   }
   return {
     title: `File a claim: ${name}`,
     steps: [
       `Fill in the claim form on ${claim.host} with your name, email and postal address`,
-      "Answer only what your mail shows and what you confirm. Hand every other question to you",
+      `State only this in the claim: ${statements}`,
+      "Hand every question that this does not answer to you",
       "Choose the payout without proof when there is a choice. Upload no file",
       ...(proofNeeded ? ["This claim may ask for proof. Then you get the page and add it yourself"] : []),
       "Send the claim. This can't be undone",
     ],
     openings: [{ type: "use-site", site: claim.host }],
     details: shared,
-    confirm: `${condition}, and everything in this claim is true.`,
+    start: claim.href,
+    confirm: statements,
   };
 };
 
@@ -343,9 +360,8 @@ const judgeCoverage = async (
         why: oneLine(answer.why, 300),
         evidence,
         caseUrl,
-        ...(claim ? { claimUrl: claim.href } : {}),
       },
-      plan: planFor(settlement, condition, claim),
+      plan: planFor(settlement, statementsFor(condition, evidence), claim),
       seenAt: newest.at,
     },
   };
@@ -406,11 +422,11 @@ const claimGoal = (work: Work, { company, facts }: Finding, confirmed: string) =
   );
   return [
     `File the person's claim in the class action settlement "${company}".`,
-    `The person confirmed this sentence: "${confirmed}"`,
+    `The person confirmed these statements: "${confirmed}"`,
     "The evidence:",
     ...evidence,
     "Rules:",
-    "- Fill in only what the evidence and the confirmed sentence show, and the personal words you may type.",
+    "- Fill in only what the evidence and the confirmed statements show, and the personal words you may type.",
     "- Never guess an answer.",
     "- Never claim more than the evidence shows: no other product, number, amount, date or place.",
     "- Never upload a file.",
@@ -439,9 +455,8 @@ const confirmReceived = async (work: Work, result: Result, link: string): Promis
 };
 
 const remove = async (work: Work, finding: Finding, test?: TestPlaces): Promise<Result> => {
-  const { caseUrl, claimUrl, deadline } = finding.facts;
-  const { openings, confirm } = work.job.plan;
-  if (Number(deadline) < Date.now()) {
+  const { openings, confirm, start } = work.job.plan;
+  if (Number(finding.facts.deadline) < Date.now()) {
     return { status: "failed", summary: "The deadline for this claim has passed" };
   }
   if (openings.length === 0) {
@@ -449,12 +464,14 @@ const remove = async (work: Work, finding: Finding, test?: TestPlaces): Promise<
       status: "needs-person",
       summary: "DeClawter found no safe link to the claim form",
       steps: [
-        { reason: `Read the page about ${finding.company} and claim it yourself`, link: String(caseUrl) },
+        {
+          reason: `Read the page about ${finding.company} and claim it yourself`,
+          ...(start ? { link: start } : {}),
+        },
       ],
     };
   }
-  const start = String(claimUrl);
-  if (!confirm || !isOnApprovedSite(start, openings, test)) {
+  if (!start || !confirm || !isOnApprovedSite(start, openings, test)) {
     return { status: "failed", summary: "The claim form changed. Look at the plan again before you approve" };
   }
   const result = await work.browse({ goal: claimGoal(work, finding, confirm), start });

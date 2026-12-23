@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { planHash } from "../core/plan.ts";
 import { openState, type State } from "../core/state.ts";
 import type { Details, Plan } from "../core/types.ts";
-import { createViews } from "./views.ts";
+import { createViews, viewPlan } from "./views.ts";
 
 const start = Date.UTC(2026, 11, 1);
 const plan: Plan = {
@@ -152,6 +152,35 @@ test("a job shows its proof, its picture and how much was allowed and blocked", 
   );
   assert.deepEqual(views().activity(jobId).at(-1), { ...entry, at: start + 1, verdict: "allowed" });
   assert.deepEqual(views().activity("another job"), []);
+});
+
+test("a plan shows the whole address of its request and the link where the work starts", () => {
+  const request = { type: "one-request", site: "mail.example.com", path: "/out", body: "" } as const;
+  const start = "https://www.example.com/leave?u=1";
+  const shown = (query: string) => viewPlan({ ...plan, openings: [{ ...request, query }], start });
+  assert.deepEqual(shown("email=me%40example.com").opens, [
+    {
+      type: "one-request",
+      site: "mail.example.com",
+      address: "https://mail.example.com/out?email=me%40example.com",
+    },
+  ]);
+  assert.equal(shown("").opens[0]?.address, "https://mail.example.com/out");
+  assert.equal(shown("").start, start);
+});
+
+test("a finding shows its newest job", () => {
+  const { findingId, jobId } = runOne();
+  state.finish(jobId, { status: "failed", summary: "It broke" });
+  const second = state.approve(findingId, planHash(plan), true);
+  assert.equal(views().findings()[0]?.job?.id, second.id);
+});
+
+test("a job says when part of its record is missing", () => {
+  const { jobId } = runOne();
+  assert.equal(views().jobs()[0]?.partRecord, undefined);
+  state.finish(jobId, { status: "done", summary: "Out", proof: { partRecord: true } });
+  assert.equal(views().jobs()[0]?.partRecord, true);
 });
 
 test("a step names its company, and a link that is not web or mail is left out", () => {

@@ -1,0 +1,466 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+import { Window } from "happy-dom";
+import type { ControlUiView } from "openclaw/plugin-sdk/control-ui";
+import { Check } from "typebox/value";
+import type { Kind } from "../../core/types.ts";
+import {
+  contract,
+  type FindingView,
+  type JobView,
+  type Overview,
+  type PlanView,
+  type SearchView,
+  type StepView,
+} from "../contract.ts";
+import { mountPage } from "./page.ts";
+
+type Sent = { action: string; payload: Record<string, unknown> };
+type World = { overview: Overview; findings: FindingView[]; steps: StepView[]; jobs: JobView[] };
+type Answer = (payload: never) => unknown;
+
+const day = 24 * 60 * 60_000;
+const planOf = (title: string, more: Partial<PlanView> = {}): PlanView => ({
+  hash: Buffer.from(title).toString("hex").padEnd(64, "0").slice(0, 64),
+  title,
+  steps: [`${title}, step one`],
+  opens: [{ type: "use-site", site: "shop.example.com" }],
+  details: ["email"],
+  ...more,
+});
+const finding = (id: string, more: Partial<FindingView> = {}): FindingView => ({
+  id,
+  kind: "inbox",
+  company: `Company ${id}`,
+  title: `Title of ${id}`,
+  facts: {},
+  plan: planOf(`Plan ${id}`),
+  seenAt: 0,
+  status: "open",
+  cameBack: false,
+  ...more,
+});
+const job = (id: string, status: JobView["status"], more: Partial<JobView> = {}): JobView => ({
+  id,
+  kind: "inbox",
+  title: `Job ${id}`,
+  status,
+  summary: "",
+  createdAt: Date.now(),
+  ...(status === "waiting" || status === "running" ? {} : { endedAt: Date.now() }),
+  proven: true,
+  closed: true,
+  hasPicture: false,
+  allowed: 0,
+  blocked: 0,
+  ...more,
+});
+const search = (kind: Kind, more: Partial<SearchView> = {}): SearchView => ({
+  kind,
+  title: `Search ${kind}`,
+  plan: planOf(`Search for ${kind}`, { opens: [{ type: "gmail-read" }], details: [] }),
+  approved: true,
+  ...more,
+});
+
+let window: Window;
+let stop = new AbortController();
+beforeEach(() => {
+  window = new Window({ url: "https://openclaw.example.com/" });
+  stop = new AbortController();
+  Object.assign(globalThis, {
+    document: window.document,
+    HTMLElement: window.HTMLElement,
+    ShadowRoot: window.ShadowRoot,
+    FormData: window.FormData,
+    CSS: window.CSS,
+    matchMedia: () => ({ matches: true }),
+  });
+});
+afterEach(async () => {
+  stop.abort();
+  await window.happyDOM.close();
+});
+
+const settle = async () => {
+  for (let turn = 0; turn < 20; turn++) await new Promise(setImmediate);
+};
+
+const open = async (start: Partial<World> = {}, answers: Record<string, Answer> = {}) => {
+  const world: World = {
+    overview: { knownDetails: ["email"], searches: [search("inbox")] },
+    findings: [],
+    steps: [],
+    jobs: [],
+    ...start,
+  };
+  const sent: Sent[] = [];
+  const toasts: { message: string; severity?: string | undefined }[] = [];
+  const events = new Set<(payload: unknown) => void>();
+  const all = (items: unknown[]) => ({ items, version: "1" });
+  const usual: Record<string, Answer> = {
+    overview: () => world.overview,
+    findings: () => all(world.findings),
+    steps: () => all(world.steps),
+    jobs: () => all(world.jobs),
+    approve: () => ({ refused: [] }),
+  };
+  const request = async (
+    _method: string,
+    { actionId, payload }: { actionId: keyof typeof contract.operations; payload: Sent["payload"] },
+  ) => {
+    const { kind, input, output } = contract.operations[actionId];
+    assert.ok(Check(input, payload), `${actionId} does not take ${JSON.stringify(payload).slice(0, 300)}`);
+    if (kind === "action") sent.push({ action: actionId, payload });
+    try {
+      const result = structuredClone(
+        (await (answers[actionId] ?? usual[actionId])?.(payload as never)) ?? {},
+      );
+      assert.ok(Check(output, result), `${actionId} does not answer like that`);
+      return { ok: true, result };
+    } catch (problem) {
+      return { ok: false, error: (problem as Error).message };
+    }
+  };
+  const dialogs: HTMLElement[] = [];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const host = {
+    pluginId: contract.pluginId,
+    signal: stop.signal,
+    connection: { connected: true },
+    request,
+    onEvent: (_name: string, tell: (payload: unknown) => void) => {
+      events.add(tell);
+      return () => events.delete(tell);
+    },
+    subscribe: () => () => {},
+    components: {
+      mountDialog: (_place: HTMLElement, { content }: { content: HTMLElement }) => {
+        document.body.append(content);
+        dialogs.push(content);
+        return {
+          update: () => {},
+          dispose: () => {
+            content.remove();
+            dialogs.splice(dialogs.indexOf(content), 1);
+          },
+        };
+      },
+    },
+    ui: { showToast: (toast: (typeof toasts)[number]) => toasts.push(toast) },
+  };
+  const context = { host, signal: stop.signal, presented: true, props: {} };
+  mountPage(container, context as unknown as Parameters<ControlUiView>[1]);
+  await settle();
+  const within = (place: HTMLElement) => ({
+    text: () => (place.lastElementChild?.textContent ?? "").replace(/\s+/g, " "),
+    find: <Element extends HTMLElement>(selector: string) => {
+      const element = place.querySelector<Element>(selector);
+      assert.ok(element, `there is no ${selector}`);
+      return element;
+    },
+    button: (label: string) => {
+      const found = [...place.querySelectorAll("button")].find(
+        (button) => (button.getAttribute("aria-label") ?? button.textContent) === label,
+      );
+      assert.ok(found, `there is no button "${label}"`);
+      return found;
+    },
+  });
+  const page = within(container);
+  const row = (id: string) => page.find(`#declawter-item-${id}`);
+  return {
+    world,
+    sent,
+    toasts,
+    page,
+    row,
+    has: (selector: string) => container.querySelector(selector) !== null,
+    words: () => container.children[1]?.textContent ?? "",
+    dialog: () => {
+      assert.equal(dialogs.length, 1);
+      return within(dialogs[0] as HTMLElement);
+    },
+    dialogs,
+    choose: async (id: string) => {
+      page.find<HTMLInputElement>(`#declawter-row-${id}`).click();
+      await settle();
+    },
+    change: async () => {
+      for (const tell of events) tell({});
+      await settle();
+    },
+  };
+};
+const press = async (button: HTMLElement) => {
+  button.click();
+  await settle();
+};
+const submit = async (form: HTMLElement) => {
+  form.dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
+  await settle();
+};
+const claim = (id: string) =>
+  finding(id, { kind: "settlement", plan: planOf(`Claim ${id}`, { confirm: `I bought ${id}` }) });
+
+test("the dialog shows each step, place, start, detail and statement of what was chosen", async () => {
+  const start = "https://shop.example.com/leave?u=1";
+  const { choose, page, dialog } = await open({
+    findings: [
+      finding("a", { plan: planOf("Plan a", { start }) }),
+      finding("b"),
+      finding("c", { kind: "settlement", plan: planOf("Claim c", { confirm: "I bought c" }) }),
+    ],
+  });
+  await choose("a");
+  await choose("c");
+  await press(page.button("Do these 2"));
+  const text = dialog().text();
+  for (const part of [
+    "Plan a, step one",
+    "Claim c, step one",
+    "Opensshop.example.com, to read it and fill in forms",
+    `Starts at${start}`,
+    "SendsYour email, only to shop.example.com",
+    "LoginNo saved login",
+    "This is true: I bought c",
+  ])
+    assert.ok(text.includes(part), `${part} is missing in ${text}`);
+  assert.doesNotMatch(text, /Plan b/);
+});
+
+test("the dialog shows the whole address of a one-click request and what it can hold", async () => {
+  const address = "https://mail.example.com/out?email=me%40example.com";
+  const opens: PlanView["opens"] = [
+    { type: "one-request", site: "mail.example.com", address },
+    { type: "gmail-trash", messages: 2 },
+  ];
+  const { choose, page, dialog } = await open({
+    findings: [finding("a", { plan: planOf("Plan a", { opens, details: [] }) })],
+  });
+  await choose("a");
+  await press(page.button("Get rid of this one"));
+  const text = dialog().text();
+  assert.ok(text.includes(address));
+  assert.ok(text.includes("SendsThe sender's own link, which can hold your email address"));
+  assert.doesNotMatch(text, /none of your details/i);
+});
+
+test("the yes sends the hash of each chosen plan, and a claim only with its tick", async () => {
+  const [a, b, c, d] = [finding("a"), finding("b"), claim("c"), claim("d")];
+  const { choose, page, dialog, sent, dialogs } = await open({ findings: [a, b, c, d] });
+  for (const id of ["a", "c", "d"]) await choose(id);
+  await press(page.button("Do these 3"));
+  assert.match(dialog().text(), /2 stay on the list until you tick their boxes/);
+  dialog().find<HTMLInputElement>(".declawter-confirm input").click();
+  await settle();
+  await press(dialog().button("Yes, do 2"));
+  assert.deepEqual(sent, [
+    {
+      action: "approve",
+      payload: {
+        items: [
+          { id: "c", hash: c.plan.hash, confirmed: true },
+          { id: "a", hash: a.plan.hash, confirmed: false },
+        ],
+      },
+    },
+  ]);
+  assert.equal(dialogs.length, 0);
+});
+
+test("the yes does nothing while no statement is ticked", async () => {
+  const { choose, page, dialog, sent } = await open({ findings: [claim("c")] });
+  await choose("c");
+  await press(page.button("File this claim"));
+  const yes = dialog().button("Yes, file it");
+  assert.equal(yes.disabled, true);
+  await press(yes);
+  assert.deepEqual(sent, []);
+});
+
+test("a plan that opens nothing is not called a claim or a removal", async () => {
+  const plan = planOf("Claim it yourself", { opens: [], details: [] });
+  const { choose, page, dialog } = await open({ findings: [finding("a", { kind: "settlement", plan })] });
+  await choose("a");
+  await press(page.button("Show me what to do"));
+  assert.doesNotMatch(dialog().text(), /file (a|this|it)|get rid/i);
+  assert.equal(dialog().button("Yes, show me what to do").disabled, false);
+});
+
+const crowd = (size: number) => Array.from({ length: size }, (_, index) => finding(`s${index}`));
+
+test("refusals show their number, open their section and leave the reason in the row", async () => {
+  const findings = crowd(298);
+  const refused = ["s290", "s297"];
+  const { page, dialog, toasts, has, row, sent, words } = await open(
+    { findings },
+    {
+      approve: ({ items }: { items: { id: string }[] }) => ({
+        refused: items
+          .filter(({ id }) => refused.includes(id))
+          .map(({ id }) => ({ id, reason: "The plan changed. Look at it again before you approve" })),
+      }),
+    },
+  );
+  assert.ok(words().includes("Show 286 more"));
+  page.find<HTMLInputElement>(".declawter-all input").click();
+  await settle();
+  await press(page.button("Get rid of these 298"));
+  assert.equal(has("#declawter-item-s290"), false);
+  await press(dialog().button("Yes, get rid of 298"));
+  assert.deepEqual(
+    sent.map(({ payload }) => (payload.items as unknown[]).length),
+    [200, 98],
+  );
+  assert.deepEqual(
+    toasts.map(({ message }) => message),
+    ["2 things not started. The reason is in the row."],
+  );
+  for (const id of refused) assert.match(row(id).textContent ?? "", /Not started\. The plan changed/);
+});
+
+test("a refusal goes away once the finding has a newer job, so its real reason shows", async () => {
+  const { choose, page, dialog, row, world, change, toasts } = await open(
+    { findings: [finding("a", { job: job("old", "failed") })] },
+    { approve: () => ({ refused: [{ id: "a", reason: "This is already under way" }] }) },
+  );
+  await choose("a");
+  await press(page.button("Get rid of this one"));
+  await press(dialog().button("Yes, do this"));
+  assert.match(row("a").textContent ?? "", /Not started\. This is already under way/);
+  assert.equal(toasts.length, 1);
+  world.findings = [finding("a", { job: job("new", "failed", { summary: "The page did not load" }) })];
+  await change();
+  assert.match(row("a").textContent ?? "", /This did not work\. The page did not load/);
+  assert.doesNotMatch(row("a").textContent ?? "", /Not started/);
+});
+
+test("one action runs once, also after a double click", async () => {
+  let finish = () => {};
+  const { page, sent } = await open(
+    { findings: [finding("a")] },
+    { dismiss: () => new Promise<void>((settled) => (finish = settled)) },
+  );
+  const keep = page.button("Keep Company a");
+  keep.click();
+  keep.click();
+  await settle();
+  assert.deepEqual(sent, [{ action: "dismiss", payload: { id: "a" } }]);
+  finish();
+  await settle();
+});
+
+test("an older answer never replaces a newer list", async () => {
+  const waiting: ((findings: FindingView[]) => void)[] = [];
+  const { change, words } = await open(
+    {},
+    {
+      findings: () => new Promise((answer) => waiting.push((items) => answer({ items, version: "1" }))),
+    },
+  );
+  await change();
+  assert.equal(waiting.length, 2);
+  waiting[1]?.([finding("new")]);
+  await settle();
+  waiting[0]?.([finding("old")]);
+  await settle();
+  assert.match(words(), /Company new/);
+  assert.doesNotMatch(words(), /Company old/);
+});
+
+const formOf = (dialogOrPage: { find: (selector: string) => HTMLElement }) => dialogOrPage.find("form");
+const fields = (form: HTMLElement, name: string) => [
+  ...form.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`),
+];
+
+test("the first visit sends only the filled details and the ticked searches", async () => {
+  const searches = [search("inbox", { approved: false }), search("broker", { approved: false })];
+  const { page, sent, words } = await open({ overview: { knownDetails: [], searches } });
+  assert.doesNotMatch(words(), /Leave a field empty/);
+  const form = formOf(page);
+  const [city] = fields(form, "city");
+  assert.ok(city);
+  city.value = " Millbrook ";
+  fields(form, "search")[0]?.click();
+  await submit(form);
+  assert.deepEqual(sent, [
+    { action: "save-details", payload: { details: { city: ["Millbrook"] } } },
+    {
+      action: "approve-search",
+      payload: { kind: "inbox", hash: searches[0]?.plan.hash, confirmed: false },
+    },
+  ]);
+});
+
+test("a second email alone goes to its own place, and the page says that an empty field changes nothing", async () => {
+  const { page, dialog, sent, dialogs } = await open();
+  await press(page.button("Your details"));
+  assert.match(dialog().text(), /Leave a field empty to keep what is saved/);
+  const form = formOf(dialog());
+  const [, second] = fields(form, "email");
+  assert.ok(second);
+  second.value = "two@example.com";
+  await submit(form);
+  assert.deepEqual(sent, [
+    { action: "save-details", payload: { details: { email: ["", "two@example.com"] } } },
+  ]);
+  assert.equal(dialogs.length, 0);
+});
+
+test("a class action past its deadline is off the list, and only finished jobs count as gone", async () => {
+  const due = (id: string, deadline: number) => finding(id, { kind: "settlement", facts: { deadline } });
+  const { has, words } = await open({
+    findings: [
+      due("open", Date.now()),
+      due("closed", Date.now() - 2 * day),
+      finding("done", { status: "gone", job: job("one", "done") }),
+      finding("over", { status: "gone" }),
+      finding("over too", { status: "gone", job: job("two", "failed") }),
+    ],
+  });
+  assert.deepEqual([has("#declawter-item-open"), has("#declawter-item-closed")], [true, false]);
+  assert.match(words(), /1 thing to get rid of/);
+  assert.match(words(), /1 gone so far/);
+});
+
+test("a job with a gap in its record never claims that it sent nothing", async () => {
+  const { page, words, change, world } = await open({
+    findings: [finding("a")],
+    jobs: [job("one", "done", { partRecord: true })],
+  });
+  await press(page.button("What it did"));
+  assert.match(words(), /Part of the record is missing/);
+  assert.doesNotMatch(words(), /nothing/i);
+  assert.doesNotMatch(words(), /prover|sandbox/i);
+  world.jobs = [job("one", "done")];
+  await change();
+  assert.match(words(), /It sent nothing that is on record/);
+  assert.doesNotMatch(words(), /is missing/);
+});
+
+test("a letter shows up also when an older list arrives before the one that holds it", async () => {
+  const picture = "A".repeat(40);
+  Object.assign(globalThis, {
+    createImageBitmap: async () => ({ width: 10, height: 10, close: () => {} }),
+  });
+  Object.assign(window.HTMLCanvasElement.prototype, {
+    getContext: () => ({ fillRect: () => {}, drawImage: () => {} }),
+    toDataURL: () => `data:image/jpeg;base64,${picture}`,
+  });
+  const { page, words, world, change, row } = await open(
+    { overview: { knownDetails: [], searches: [search("postal")] }, findings: [finding("a")] },
+    { "read-letter": () => ({ id: "letter" }) },
+  );
+  const input = page.find<HTMLInputElement>("input[type=file]");
+  const file = new window.File(["x"], "letter.jpg", { type: "image/jpeg" });
+  Object.defineProperty(input, "files", { value: [file] });
+  input.dispatchEvent(new window.Event("change") as unknown as Event);
+  await settle();
+  assert.match(words(), /Reading your letter/);
+  world.findings = [finding("a"), finding("letter", { kind: "postal" })];
+  await change();
+  assert.doesNotMatch(words(), /Reading your letter/);
+  assert.match(row("letter").textContent ?? "", /Title of letter.*If you say yes/);
+});

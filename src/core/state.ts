@@ -37,6 +37,8 @@ create table if not exists job (
   approval_id text not null references approval (id),
   kind text not null,
   finding_id text references finding (id),
+  company text not null,
+  facts text not null check (json_valid(facts)),
   plan text not null check (json_valid(plan)),
   status text not null default 'waiting'
     check (status in ('waiting', 'running', 'needs-person', 'done', 'failed')),
@@ -141,18 +143,25 @@ export const openState = (file: string, now: () => number = Date.now) => {
     if (!row) throw new Error("This job does not exist");
     return toJob(row);
   };
-  const addJob = (approvalId: string, kind: Kind, subject: string | null, plan: Plan) => {
+  const addJob = (approvalId: string, kind: Kind, plan: Plan, subject?: Finding) => {
     const id = randomUUID();
     run(
-      "insert into job (id, approval_id, kind, finding_id, plan, created_at) values (?, ?, ?, ?, ?, ?)",
+      "insert into job (id, approval_id, kind, finding_id, company, facts, plan, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       approvalId,
       kind,
-      subject,
+      subject?.id ?? null,
+      subject?.company ?? "",
+      JSON.stringify(subject?.facts ?? {}),
       JSON.stringify(plan),
       now(),
     );
     return job(id);
+  };
+  const approvedFinding = ({ id, findingId: subject, plan }: Job): Finding | undefined => {
+    if (!subject) return undefined;
+    const row = one("select company, facts from job where id = ?", id);
+    return { ...finding(subject), company: String(row?.company), facts: parse(row?.facts), plan };
   };
 
   const record = (kind: Kind, found: Found[], over: string[] = []) =>
@@ -182,6 +191,14 @@ export const openState = (file: string, now: () => number = Date.now) => {
           findingId(kind, key),
         );
       }
+      run(
+        `update finding set status = 'gone', came_back = 0, quiet_until = ? where kind = ? and status = 'open'
+         and json_extract(facts, '$.deadline') < ?
+         and not exists (select 1 from job where finding_id = finding.id and status in ('waiting','running'))`,
+        now(),
+        kind,
+        now(),
+      );
     });
 
   const approve = (id: string, hash: string, confirmed = false) =>
@@ -207,7 +224,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
         now(),
         now() + approvalLasts,
       );
-      return addJob(approvalId, subject.kind, id, subject.plan);
+      return addJob(approvalId, subject.kind, subject.plan, subject);
     });
 
   const approveScan = (kind: Kind, plan: Plan, hash: string, confirmed = false) =>
@@ -257,7 +274,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
         "select id from job where kind = ? and finding_id is null and status in ('waiting','running')",
         kind,
       );
-      return active ? job(String(active.id)) : addJob(String(approval.id), kind, null, plan);
+      return active ? job(String(active.id)) : addJob(String(approval.id), kind, plan);
     });
 
   const claim = (most: number): Job | undefined =>
@@ -362,6 +379,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
   return {
     record,
     finding,
+    approvedFinding,
     findings: () => all("select * from finding order by seen_at desc, id").map(toFinding),
     approve,
     approveScan,
