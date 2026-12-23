@@ -3,7 +3,7 @@ import { chmodSync, closeSync, openSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { findingId, planHash } from "./plan.ts";
-import type { Activity, Finding, Found, Job, JobStatus, Kind, Opening, Plan, Step } from "./types.ts";
+import type { Activity, Finding, Found, Job, JobStatus, Kind, Known, Opening, Plan, Step } from "./types.ts";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -434,6 +434,12 @@ export const openState = (file: string, now: () => number = Date.now) => {
       );
       return row && toJob(row);
     },
+    known: (kind: Kind) =>
+      all(
+        `select *, exists (select 1 from job where finding_id = finding.id and status != 'failed') as is_tried
+         from finding where kind = ? order by seen_at desc, id`,
+        kind,
+      ).map((row): Known => ({ ...toFinding(row), isTried: row.is_tried === 1 })),
     lastDone: (kind: Kind, key: string) => {
       const row = one(
         "select * from job where finding_id = ? and status = 'done' order by ended_at desc, rowid desc limit 1",

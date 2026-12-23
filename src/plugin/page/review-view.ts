@@ -6,7 +6,7 @@ import { reachWords } from "./words.ts";
 
 export type Review = {
   title: string;
-  items: { id: string; company: string; plan: PlanView }[];
+  items: { id: string; company: string; plan: PlanView; question?: string }[];
   confirmed: ReadonlySet<string>;
   known: DetailName[];
   problem: string;
@@ -42,13 +42,14 @@ export const reviewView = (review: Review) => {
     h(
       "ul",
       { class: name("rows"), tabIndex: 0, "aria-label": "What will happen" },
-      items.map(({ id, company, plan }) =>
+      items.map(({ id, company, plan, question }) =>
         h(
           "li",
           { key: id, class: name("review-item", plan.confirm && !confirmed.has(id) && "review-left") },
           h("h3", { class: name("company"), dir: "auto" }, company),
           h("p", { class: name("plan-title"), dir: "auto" }, plan.title),
           planBlock(plan, known),
+          question && h("p", { class: name("ask"), dir: "auto" }, question),
           plan.confirm &&
             h(
               "label",

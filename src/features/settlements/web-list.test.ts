@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
+import { planHash } from "../../core/plan.ts";
+import { openState, type Result, type State } from "../../core/state.ts";
 import {
   bought,
   caseListUrl,
@@ -11,10 +13,8 @@ import {
   listUrl,
   type Options,
   only,
-  plan,
   scan,
 } from "../../testing/settlements.ts";
-import { jobWith } from "../../testing/work.ts";
 
 beforeEach(() => {
   mock.timers.reset();
@@ -146,9 +146,13 @@ test("strange text, a link from elsewhere, a made-up date and a link shortener g
   ]) {
     assert.deepEqual(await companies([], [{ name: "Desk Settlement" }, { ...bad, url }]), ["Desk"]);
   }
-  const { found, over } = await read([bad]);
+  const { found } = await read([bad]);
   assert.equal(found.length, 2);
-  assert.ok(!over.includes("bad-settlement.com"));
+  const { note } = await read([
+    { ...bad, url: "https://bit.ly/claim" },
+    { ...bad, name: "Poor Settlement", url: null },
+  ]);
+  assert.match(note, /Settlements without a clear date, link or question: 2$/);
   assert.doesNotMatch(JSON.stringify(found), /Ignore|as claimed/);
 });
 
@@ -201,22 +205,69 @@ test("a settlement on three lists with three titles appears once and names them 
     "www.classaction.org",
     "www.claimdepot.com",
   ]);
-  assert.equal(claim?.key, "pragerusettlement.com");
+  assert.equal(claim?.key, "pragerusettlement.com/claim");
 });
 
-test("a settlement that was claimed stays away, whichever list shows it", async () => {
-  const start = `${official}claim`;
-  const done = { "pragerusettlement.com": jobWith({ ...plan, start }) };
-  assert.deepEqual(await companies(...three({ done })), []);
-  const root = { "pragerusettlement.com": jobWith({ ...plan, start: official }) };
-  assert.deepEqual(await companies(...three({ done: root, unread: [claimListUrl, caseListUrl] })), []);
-  for (const unread of [[listUrl], [claimListUrl], [listUrl, claimListUrl]]) {
-    assert.deepEqual(await companies(...three({ done, unread })), []);
+const claim = (state: State, name: string, status: Result["status"]) => {
+  const one = state.findings().find(({ company }) => company.startsWith(name));
+  if (!one) throw new Error(`${name} is not on the list`);
+  state.approve(one.id, planHash(one.plan), true);
+  const job = state.claim(1);
+  if (!job) throw new Error("No job started");
+  state.finish(job.id, {
+    status,
+    summary: "",
+    ...(status === "done" ? {} : { steps: [{ reason: "Look" }] }),
+  });
+  return one.id;
+};
+
+test("a settlement that was claimed, or may have been, stays away, whichever list shows it", async () => {
+  for (const status of ["done", "needs-person"] as const) {
+    const state = openState(":memory:");
+    await read(...three({ state }));
+    claim(state, "Prager", status);
+    for (const unread of [
+      [],
+      [listUrl],
+      [claimListUrl],
+      [listUrl, claimListUrl],
+      [claimListUrl, caseListUrl],
+    ]) {
+      assert.deepEqual(await companies(...three({ state, unread })), [], `${status} ${unread}`);
+    }
+    const own = state.findings().filter(({ company }) => company.startsWith("Prager"));
+    assert.equal(only(own).status, status === "done" ? "gone" : "open");
   }
 });
 
+const portal = "https://claims.portal-example.com";
+const acme = { name: "Acme Lamp Settlement", url: `${portal}/lamp` };
+const bolt = { name: "Bolt Bank Data Breach Settlement", url: `${portal}/bolt` };
+
+test("a neighbour on the same claim site changes nothing for a settlement", async () => {
+  const state = openState(":memory:");
+  await read([acme], [], { state });
+  claim(state, "Acme", "needs-person");
+  assert.deepEqual(await companies([acme, bolt], [], { state }), ["Bolt Bank Data Breach"]);
+  const second = openState(":memory:");
+  await read([acme], [], { state: second });
+  const id = second.findings().find(({ company }) => company === "Acme Lamp")?.id ?? "";
+  second.dismiss(id);
+  assert.deepEqual(await companies([acme, bolt], [], { state: second }), ["Bolt Bank Data Breach"]);
+  const names = second.findings().map(({ company }) => company);
+  assert.deepEqual(names.toSorted(), ["Acme Lamp", "Bolt Bank Data Breach", "Lamp"]);
+});
+
+test("a claim at the front page of a claim site hides no later settlement there", async () => {
+  const state = openState(":memory:");
+  await read([{ ...acme, url: `${portal}/` }], [], { state });
+  claim(state, "Acme", "done");
+  const later = { ...bolt, deadline: "4/30/27" };
+  assert.deepEqual(await companies([later], [], { state }), ["Bolt Bank Data Breach"]);
+});
+
 test("two settlements of one company stay two, also on one claim site", async () => {
-  const portal = "https://claims.portal-example.com";
   const two = [
     { name: "Acme Lamp Settlement", deadline: "3/30/27", url: `${portal}/lamp` },
     { name: "Acme Data Breach Settlement", deadline: "4/30/27", url: `${portal}/data` },

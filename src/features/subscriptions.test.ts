@@ -1158,6 +1158,14 @@ test("mail beyond the limit is named in a note", async () => {
   assert.equal((await scan(mails.slice(1), () => [])).note, undefined);
 });
 
+test("a payment whose price is not proven is counted in the note", async () => {
+  const { found, note } = await scan([mail("example.com")], () => [{ price: "$12.99" }]);
+  assert.deepEqual(found, []);
+  assert.equal(note, "Payments without a clear name or price, not listed: 1");
+  assert.equal((await scan([mail("example.com")], () => [{ kind: "other" }])).note, undefined);
+  assert.equal((await scan([mail("example.com")], () => [{}])).note, undefined);
+});
+
 test("Claude gets less of each message when a sender has many", async () => {
   await all(
     [

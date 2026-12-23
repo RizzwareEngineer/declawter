@@ -1,6 +1,6 @@
 import type { Page, Search } from "../core/feature.ts";
 import { createJudge } from "../core/judge.ts";
-import type { Found, Job } from "../core/types.ts";
+import type { State } from "../core/state.ts";
 import { createSettlements } from "../features/settlements.ts";
 import { testWork } from "./work.ts";
 
@@ -170,7 +170,7 @@ export type Options = {
   entries?: string[];
   pages?: Record<string, Page>;
   unread?: string[];
-  done?: Record<string, Job>;
+  state?: State;
   listed?: (answer: Answer) => object;
   coverage?: (data: CaseData) => object;
 };
@@ -188,14 +188,14 @@ export const scan = async ({
   entries = [krave],
   pages = {},
   unread = [],
-  done = {},
+  state,
   listed = () => ({}),
   coverage = () => ({}),
 }: Options = {}) => {
   const asked: CaseData[] = [];
   const batches: ListData[] = [];
   const visited: string[] = [];
-  const { work } = testWork({ plan, done });
+  const { work } = testWork({ plan, known: state?.known("settlement") ?? [] });
   const known: Record<string, Page> = {
     [listUrl]: listOf([...ended, ...entries]),
     [kraveUrl]: kravePage,
@@ -221,6 +221,7 @@ export const scan = async ({
   });
   work.judge = (question) => judge(question, work.signal);
   const { found, over = [], note = "" } = (await search.find(work)) as Search;
+  state?.record("settlement", found, over);
   return {
     found,
     over,
@@ -232,7 +233,7 @@ export const scan = async ({
   };
 };
 
-export const only = (found: Found[]) => {
+export const only = <Item>(found: Item[]) => {
   const [first] = found;
   if (!first || found.length !== 1) throw new Error(`There are ${found.length} findings, not one`);
   return first;

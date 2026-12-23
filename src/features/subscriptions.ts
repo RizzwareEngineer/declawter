@@ -50,6 +50,17 @@ const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promis
   const listed = joined.filter(isListed);
   const kept = new Set(listed.map(({ key }) => key));
   const time = now();
+  const unclear = answers.flatMap(({ sender, services }) =>
+    services.filter(
+      (said) => said.kind === "paid" && check(sender, said, services, saved, test).length === 0,
+    ),
+  ).length;
+  const notes = [
+    ...(more
+      ? [`Only the newest ${mostMessages} of these emails were read, so an older subscription can be missing`]
+      : []),
+    ...(unclear > 0 ? [`Payments without a clear name or price, not listed: ${unclear}`] : []),
+  ];
   return {
     found: listed.map((subscription) => toFound(work, subscription, time)),
     over: [
@@ -59,11 +70,7 @@ const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promis
         ...answers.flatMap(({ sender, services }) => keysOfOthers(sender, services)),
       ]),
     ].filter((key) => !kept.has(key)),
-    ...(more
-      ? {
-          note: `Only the newest ${mostMessages} of these emails were read, so an older subscription can be missing`,
-        }
-      : {}),
+    ...(notes.length > 0 ? { note: notes.join(". ") } : {}),
   };
 };
 

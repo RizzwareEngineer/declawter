@@ -27,6 +27,8 @@ const neverClaimSites = [
   ...["openclassactions.com", "classaction.org", "claimdepot.com"],
   ...["bit.ly", "bitly.com", "buff.ly", "cutt.ly", "goo.gl", "is.gd", "lnkd.in", "ow.ly", "rb.gy"],
   ...["rebrand.ly", "s.id", "short.io", "shorturl.at", "t.co", "t.ly", "tiny.cc", "tinyurl.com", "v.gd"],
+  ...["amzn.to", "dub.sh", "linktr.ee", "t.me", "trib.al", "wa.me"],
+  ...["docs.google.com", "forms.gle", "jotform.com", "sites.google.com"],
   ...["facebook.com", "instagram.com", "linkedin.com", "pinterest.com", "reddit.com", "threads.net"],
   ...["tiktok.com", "twitter.com", "x.com", "youtube.com", "youtu.be"],
 ];
@@ -48,7 +50,7 @@ export type Candidate = {
   rule?: Rule;
   isUnchecked?: boolean;
 };
-export type Listed = { candidates: Candidate[]; isPartial?: boolean };
+export type Listed = { candidates: Candidate[]; refused: string[]; isPartial?: boolean };
 
 export const oneLine = (text: string, longest = Number.POSITIVE_INFINITY) =>
   text.replace(/\s+/g, " ").trim().slice(0, longest);
@@ -89,6 +91,7 @@ export const plainName = (title: string) =>
   );
 
 const numbersIn = (text: string): string[] => text.match(/\d+/g) ?? [];
+const isOneSentence = (text: string) => !/[\p{Cc}\p{Cf}]|\p{Ll}{4}[.!?]\s/u.test(text);
 const holds = (all: string[], some: string[]) => some.every((number) => all.includes(number));
 
 export const checkedRule = ({ question, statement, reach }: Rule, source: string): Rule | undefined => {
@@ -96,6 +99,7 @@ export const checkedRule = ({ question, statement, reach }: Rule, source: string
   const said = oneLine(statement).replace(/[\s.]+$/, "");
   if (!/^(?:Did|Do|Have|Had|Were|Was|Are|Is) you[^{}<>"]{5,400}\?$/.test(asked)) return undefined;
   if (!/^I [^{}<>"]{5,400}$/.test(said)) return undefined;
+  if (!isOneSentence(asked) || !isOneSentence(said)) return undefined;
   const [inQuestion, inStatement] = [numbersIn(asked), numbersIn(said)];
   const isSame = holds(inQuestion, inStatement) && holds(inStatement, inQuestion);
   return isSame && holds(numbersIn(source), inStatement)

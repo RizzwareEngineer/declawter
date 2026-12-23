@@ -6,9 +6,10 @@ import { createChat } from "./chat.ts";
 const sessionKey = "agent:main:declawter";
 type Notice = { generation: string; notice: { text: string }; idempotencyKey: string };
 
-const setUp = ({ chat = "", refuseFirst = false } = {}) => {
+const setUp = ({ chat = "", refuseFirst = false, hangFirst = false, status = "posted" } = {}) => {
   let sessionId = chat;
   let refuse = refuseFirst;
+  let hang = hangFirst;
   const made: unknown[] = [];
   const posted: Notice[] = [];
   const errors: string[] = [];
@@ -34,13 +35,17 @@ const setUp = ({ chat = "", refuseFirst = false } = {}) => {
             refuse = false;
             throw new Error("The chat is locked");
           }
+          if (hang) {
+            hang = false;
+            return new Promise(() => {});
+          }
           if (notice.generation === sessionId) posted.push(notice);
-          return { status: "posted", delivered: false };
+          return { status, delivered: false };
         },
       },
     },
   } as unknown as OpenClawPluginApi;
-  return { ...createChat(api), made, posted, errors };
+  return { ...createChat(api, 50), made, posted, errors };
 };
 
 test("two searches that end together share one new chat, and each says what is new", async () => {
@@ -73,4 +78,20 @@ test("a message that can't be posted is logged and does not stop the next one", 
     posted.map(({ idempotencyKey }) => idempotencyKey),
     ["declawter:2"],
   );
+});
+
+test("a message that never ends does not hold back the next one", async () => {
+  const { tellFound, posted, errors } = setUp({ hangFirst: true });
+  await Promise.all([tellFound("1", "Subscriptions", 1), tellFound("2", "Marketing mail", 1)]);
+  assert.deepEqual(errors, ["Error: The chat took too long"]);
+  assert.deepEqual(
+    posted.map(({ idempotencyKey }) => idempotencyKey),
+    ["declawter:2"],
+  );
+});
+
+test("an answer that is not posted is logged", async () => {
+  const { tellFound, errors } = setUp({ status: "stale" });
+  await tellFound("1", "Subscriptions", 1);
+  assert.match(errors[0] ?? "", /The chat message was not posted.*stale/);
 });

@@ -196,7 +196,7 @@ export const listView = (parts: Parts) => {
           { class: name("lead") },
           choosable.length === 0 && steps.length === 0 && searches.some(({ approved }) => approved)
             ? "DeClawter looks again every day and tells you here."
-            : "Tick what should go. Nothing happens before your yes.",
+            : "Choose what DeClawter does for you. Nothing happens before your yes.",
         ),
       ),
     ),
@@ -224,7 +224,7 @@ export const listView = (parts: Parts) => {
       ),
     sectionsOf(searches, listed).map((section) => sectionView(section, parts)),
     drawer(
-      "Kept",
+      "Set aside",
       findings.filter(({ status }) => status === "dismissed"),
       parts,
       ({ title }) => title,

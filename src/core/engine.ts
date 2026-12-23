@@ -149,6 +149,7 @@ export const createEngine = (parts: EngineParts) => {
       signal,
       detail: (name) => approvedDetail(name, job.plan, parts.details()),
       lastDone: (key) => state.lastDone(job.kind, key),
+      known: () => state.known(job.kind),
       run: (argv, options) => {
         signal.throwIfAborted();
         return inside(sandbox, argv, { ...options, env: mailPlace });

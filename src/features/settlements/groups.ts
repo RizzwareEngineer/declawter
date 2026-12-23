@@ -1,8 +1,9 @@
-import type { Work } from "../../core/feature.ts";
 import { ownDomain } from "../../core/sites.ts";
+import type { Known } from "../../core/types.ts";
 import { type Candidate, money } from "./candidate.ts";
 
-export type Group = Candidate[];
+export type Trace = { source: string; key?: string; title: string; deadline: number; link?: string };
+export type Group = { known?: Known; traces: Trace[]; members: Candidate[] };
 
 const hostOf = ({ host }: URL) => host.replace(/^www\./, "");
 
@@ -11,55 +12,88 @@ const pathOf = ({ pathname, searchParams }: URL) => {
   return `${pathname.replace(/\/+$/, "")}${query.length > 0 ? `?${query.join("&")}` : ""}`;
 };
 
-const addressOf = (url: URL) => `${hostOf(url)}${pathOf(url)}`;
-
-const isSameAddress = (one: URL, two: URL) =>
-  hostOf(one) === hostOf(two) && (pathOf(one) === pathOf(two) || !pathOf(one) || !pathOf(two));
-
 const ordinary = new Set(
   "a an and class action of for in lawsuit on settlement settlements the to".split(" "),
 );
-const wordsOf = ({ fullName }: Candidate) => {
-  const [title = ""] = fullName.split(" — ");
+const common = new Set(
+  "advertising antitrust breach consumer data false fees incident overcharge privacy recall security video".split(
+    " ",
+  ),
+);
+const wordsOf = ({ title }: Trace) => {
+  const [name = ""] = title.split(" — ");
   const words =
-    title
+    name
       .replace(money, "")
       .toLowerCase()
       .match(/[\p{L}\p{N}]+/gu) ?? [];
-  return new Set(words.filter((word) => !ordinary.has(word)));
+  return words.filter((word) => !ordinary.has(word));
+};
+const ownWordsOf = (trace: Trace) => wordsOf(trace).filter((word) => !common.has(word));
+
+const isSameName = (one: Trace, two: Trace) => {
+  const [short, long] = [one, two].toSorted((a, b) => wordsOf(a).length - wordsOf(b).length);
+  if (!short || !long || ownWordsOf(short).length === 0) return false;
+  return wordsOf(short).every((word) => wordsOf(long).includes(word));
 };
 
-const isSameName = (one: Candidate, two: Candidate) => {
-  const [first, second] = [wordsOf(one), wordsOf(two)].toSorted((a, b) => a.size - b.size);
-  return !!first?.size && [...first].every((word) => second?.has(word));
-};
+const sharesWord = (one: Trace, two: Trace) =>
+  ownWordsOf(one).some((word) =>
+    ownWordsOf(two).some(
+      (other) =>
+        word === other ||
+        (Math.min(word.length, other.length) > 3 && (word.startsWith(other) || other.startsWith(word))),
+    ),
+  );
 
-const isSame = (one: Candidate, two: Candidate) => {
+const isSame = (one: Trace, two: Trace) => {
   if (one.key && one.key === two.key) return true;
-  const sameDay = one.deadline === two.deadline;
-  if (!one.claim || !two.claim) return sameDay && isSameName(one, two);
-  if (hostOf(one.claim) === hostOf(two.claim)) return sameDay || isSameAddress(one.claim, two.claim);
-  const domain = ownDomain(one.claim.host);
-  return !!domain && domain === ownDomain(two.claim.host) && sameDay && isSameName(one, two);
-};
-
-export const groupSame = (candidates: Candidate[]): Group[] => {
-  const groups: Group[] = [];
-  for (const candidate of candidates) {
-    const group = groups.find((members) => members.some((member) => isSame(member, candidate)));
-    if (group) group.push(candidate);
-    else groups.push([candidate]);
+  const isSameDay = one.deadline === two.deadline;
+  const [first, second] = [URL.parse(one.link ?? ""), URL.parse(two.link ?? "")];
+  if (!first || !second) return isSameDay && isSameName(one, two);
+  if (hostOf(first) !== hostOf(second)) {
+    const domain = ownDomain(first.host);
+    return !!domain && domain === ownDomain(second.host) && isSameDay && isSameName(one, two);
   }
-  return groups;
+  const [path, other] = [pathOf(first), pathOf(second)];
+  if (path && other) return path === other || (isSameDay && sharesWord(one, two));
+  return isSameDay || sharesWord(one, two);
 };
 
-export const askable = (group: Group) => {
-  const ready = group.filter(({ rule }) => rule);
+export const traceOf = ({ source, key, fullName: title, deadline, claim }: Candidate): Trace => ({
+  source,
+  title,
+  deadline,
+  ...(key ? { key } : {}),
+  ...(claim ? { link: claim.href } : {}),
+});
+
+export const tracesOf = ({ facts }: Known) => (facts.listed ?? []) as Trace[];
+
+export const holdsSame = (traces: Trace[], candidate: Candidate) =>
+  traces.some((trace) => isSame(trace, traceOf(candidate)));
+
+export const groupSame = (candidates: Candidate[], known: Known[]): Group[] => {
+  const groups: Group[] = known.map((one) => ({ known: one, traces: tracesOf(one), members: [] }));
+  for (const candidate of candidates) {
+    const group = groups.find(({ traces }) => holdsSame(traces, candidate));
+    if (group) {
+      group.members.push(candidate);
+      group.traces = [...group.traces, traceOf(candidate)];
+    } else {
+      groups.push({ traces: [traceOf(candidate)], members: [candidate] });
+    }
+  }
+  return groups.filter(({ members }) => members.length > 0);
+};
+
+export const askable = ({ members }: Group) => {
+  const ready = members.filter(({ rule }) => rule);
   return ready.find(({ claim }) => claim) ?? ready[0];
 };
 
 export const inOrder = (groups: Group[]) => {
-  const first = (group: Group) => askable(group) ?? group[0];
+  const first = (group: Group) => askable(group) ?? group.members[0];
   return groups.toSorted((a, b) => {
     const [one, two] = [first(a), first(b)];
     return (
@@ -70,27 +104,15 @@ export const inOrder = (groups: Group[]) => {
   });
 };
 
-export const keysOf = (group: Group) =>
-  group.flatMap(({ key, claim }) => [
-    ...(key ? [key] : []),
-    ...(claim ? [hostOf(claim), addressOf(claim)] : []),
-  ]);
+export const keyOf = ({ facts }: Known) => String(facts.key);
 
-export const isClaimed = (work: Work, group: Group) =>
-  group.some(({ key, claim }) => {
-    if (key && work.lastDone(key)) return true;
-    if (!claim) return false;
-    if (work.lastDone(addressOf(claim))) return true;
-    const before = work.lastDone(hostOf(claim));
-    const start = URL.parse(before?.plan.start ?? "");
-    return !!before && (!start || isSameAddress(start, claim));
-  });
-
-export const keyFor = (work: Work, { key = "", claim }: Candidate, groups: Group[]) => {
-  if (!claim) return key;
-  const host = hostOf(claim);
-  const neighbours = groups.filter((group) =>
-    group.some((each) => each.claim && hostOf(each.claim) === host),
-  );
-  return neighbours.length > 1 || work.lastDone(host) ? addressOf(claim) : host;
+export const keyFor = (
+  { known, traces }: Group,
+  { key, claim, deadline, name }: Candidate,
+  used: Set<string>,
+) => {
+  if (known) return keyOf(known);
+  const address = claim && `${hostOf(claim)}${pathOf(claim)}`;
+  const keys = [address, key, ...traces.map((trace) => trace.key)].filter((one) => one !== undefined);
+  return keys.find((one) => !used.has(one)) ?? `${keys[0]} ${name} ${deadline}`;
 };

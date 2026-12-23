@@ -508,7 +508,7 @@ test("the page counts no trial as money that is spent or saved, and its row says
 test("a class action asks its question, and its no is a no to the question", async () => {
   const question = "Did you buy a filter?";
   const facts = { question, sources: ["one.example.org", "two.example.org"] };
-  const { row, page, words, sent } = await open({
+  const { row, page, words, sent, toasts } = await open({
     findings: ["a", "b"].map((id) => finding(id, { kind: "settlement", facts })),
   });
   assert.match(row("a").textContent ?? "", /Company aDid you buy a filter\?Title of aNot me/);
@@ -517,6 +517,18 @@ test("a class action asks its question, and its no is a no to the question", asy
   assert.match(page.find("#declawter-more-a").textContent ?? "", /one\.example\.org, two\.example\.org/);
   await press(page.button("Company a does not fit me"));
   assert.deepEqual(sent, [{ action: "dismiss", payload: { id: "a" } }]);
+  assert.equal(toasts[0]?.message, "Company a is off the list. Find it under Set aside.");
+});
+
+test("the dialog repeats the question right before the statement that answers it", async () => {
+  const plan = planOf("Claim a", { confirm: "I bought a filter" });
+  const facts = { question: "Did you buy a filter?" };
+  const { page, choose, dialog } = await open({
+    findings: [finding("a", { kind: "settlement", plan, facts })],
+  });
+  await choose("a");
+  await press(page.button("File this claim"));
+  assert.match(dialog().text(), /Did you buy a filter\?\s*This is true: I bought a filter/);
 });
 
 test("an open row shows the subjects and the complaint, and its buttons act on that row", async () => {

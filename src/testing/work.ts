@@ -3,7 +3,7 @@ import { Parse } from "typebox/value";
 import { approvedDetail } from "../core/browser.ts";
 import type { Page, Work } from "../core/feature.ts";
 import type { Result } from "../core/state.ts";
-import type { Details, Finding, Found, Job, Plan } from "../core/types.ts";
+import type { Details, Finding, Found, Job, Known, Plan } from "../core/types.ts";
 import { shell, succeed } from "../openshell/shell.ts";
 
 const mailTool = fileURLToPath(new URL("../../sandbox/mail.mjs", import.meta.url));
@@ -16,6 +16,7 @@ type Answers = {
   lastPage?: string;
   details?: Details;
   done?: Record<string, Job>;
+  known?: Known[];
   browse?: Result;
   run?: (argv: string[]) => string;
 };
@@ -49,6 +50,7 @@ export const testWork = ({
   lastPage,
   details = {},
   done = {},
+  known = [],
   browse,
   run,
 }: Answers) => {
@@ -59,6 +61,7 @@ export const testWork = ({
     signal: new AbortController().signal,
     detail: (name) => approvedDetail(name, plan, details),
     lastDone: (key) => done[key],
+    known: () => known,
     run: (argv, options) => {
       if (argv[1] !== "/opt/declawter/mail.mjs") {
         commands.push(argv);

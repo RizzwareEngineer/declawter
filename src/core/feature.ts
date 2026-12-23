@@ -1,6 +1,6 @@
 import type { Static, TSchema } from "typebox";
 import type { Result } from "./state.ts";
-import type { DetailName, Finding, Found, Job, Kind, Plan } from "./types.ts";
+import type { DetailName, Finding, Found, Job, Kind, Known, Plan } from "./types.ts";
 
 export type Report = {
   outcome: "done" | "needs-person" | "needs-site" | "failed";
@@ -19,6 +19,7 @@ export type Work = {
   signal: AbortSignal;
   detail: (name: DetailName) => string;
   lastDone: (key: string) => Job | undefined;
+  known: () => Known[];
   run: (argv: string[], options?: { input?: string; timeoutMs?: number }) => Promise<string>;
   read: (url: string) => Promise<Page>;
   lastPage: () => Promise<Page>;

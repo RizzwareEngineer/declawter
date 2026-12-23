@@ -71,12 +71,13 @@ export const readDirectory = async ({ text }: Page): Promise<Listed> => {
   const start = lines.findIndex((line) => line.trim() === listHeading);
   const rest = start < 0 ? [] : lines.slice(start + 1);
   const end = rest.findIndex((line) => line.startsWith("## "));
+  const listed = rest.slice(0, end < 0 ? undefined : end).filter((line) => line.trim().startsWith("- ["));
   const entries: Candidate[] = [];
-  for (const entry of rest.slice(0, end < 0 ? undefined : end).flatMap(readEntry)) {
+  for (const entry of listed.flatMap(readEntry)) {
     if (!entries.some(({ key, fullName }) => key === entry.key || fullName === entry.fullName)) {
       entries.push(entry);
     }
   }
   if (entries.length < directory.fewest) throw tooFew(entries.length, directory.site);
-  return { candidates: entries };
+  return { candidates: entries, refused: listed.filter((line) => readEntry(line).length === 0) };
 };

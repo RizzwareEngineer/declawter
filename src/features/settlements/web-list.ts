@@ -105,10 +105,10 @@ const checkedEntry = (
   answer: Entry,
   { from, to, isLast }: Batch,
   { list, lines, links, test }: { list: List; lines: string[]; links: Link[]; test: TestPlaces | undefined },
-): Candidate[] => {
+): Candidate[] | undefined => {
   const { first, last, proof } = answer;
+  if (last === to - 1 && !isLast) return undefined;
   if (first < from || last < first || last >= to || last - first >= longestEntry) return [];
-  if (last === to - 1 && !isLast) return [];
   const text = lines.slice(first, last + 1).join(" ");
   const fullName = oneLine(answer.name);
   const name = plainName(fullName);
@@ -154,12 +154,20 @@ export const readWebList = async (
       }),
     ),
   );
-  const candidates = answers.flatMap((answer, index) => {
+  const read = answers.flatMap((answer, index) => {
     const batch = batches[index];
     if (answer.status === "rejected" || !batch) return [];
-    return answer.value.entries.flatMap((entry) => checkedEntry(entry, batch, { list, lines, links, test }));
+    return answer.value.entries.map((entry) => ({
+      name: oneLine(entry.name),
+      checked: checkedEntry(entry, batch, { list, lines, links, test }),
+    }));
   });
+  const candidates = read.flatMap(({ checked }) => checked ?? []);
+  const accepted = new Set(candidates.map(({ fullName }) => fullName));
+  const refused = read.flatMap(({ name, checked }) =>
+    checked?.length === 0 && !accepted.has(name) ? name : [],
+  );
   if (candidates.length === 0) throw tooFew(0, list.site);
   const isPartial = all.length > batches.length || answers.some(({ status }) => status === "rejected");
-  return { candidates, isPartial };
+  return { candidates, refused: [...new Set(refused)], isPartial };
 };

@@ -6,7 +6,7 @@ import type { Overview } from "../contract.ts";
 import { changesIn, spokenFor } from "./changes.ts";
 import { browserContract, type Contract } from "./client.ts";
 import { nav, notice } from "./frame-view.ts";
-import { arrange, isFirstVisit, onList, removed, standing, stateOf } from "./list.ts";
+import { arrange, isFirstVisit, onList, readFacts, removed, standing, stateOf } from "./list.ts";
 import { listView } from "./list-view.ts";
 import { allOf, type Everything } from "./load.ts";
 import { crossOff } from "./motion.ts";
@@ -281,7 +281,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
     goTo: (id) => focusOn(byId(id)),
     review: (findings) => {
       const items = findings
-        .map(({ id, company, plan }) => ({ id, company, plan }))
+        .map(({ id, company, plan, facts }) => ({ id, company, plan, question: readFacts(facts).question }))
         .sort((a, b) => Number(b.plan.confirm !== undefined) - Number(a.plan.confirm !== undefined));
       const { title, yes } = askWords(findings);
       const jobs = new Map(findings.map(({ id, job }) => [id, job?.id]));
@@ -325,7 +325,7 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
         act.choose([id], false);
         set({ refusals: without(screen.refusals, [id]) });
         tell(
-          `${kind === "settlement" ? `${company} is off the list` : `You keep ${company}`}. It stands under Kept.`,
+          `${kind === "settlement" ? `${company} is off the list` : `You keep ${company}`}. Find it under Set aside.`,
         );
         focusOn(next instanceof HTMLElement ? next : root.querySelector<HTMLElement>("h1"), false);
       }),

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as after } from "node:timers/promises";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { app } from "../app.ts";
 
@@ -6,7 +7,9 @@ const agentId = "main";
 const sessionKey = `agent:${agentId}:${app.id}`;
 const listAddress = `/plugin?plugin=${app.id}&id=list`;
 
-export const createChat = (api: OpenClawPluginApi) => {
+const longestPost = 60_000;
+
+export const createChat = (api: OpenClawPluginApi, limit = longestPost) => {
   const { agent, system } = api.runtime;
 
   const openChat = async () => {
@@ -36,7 +39,14 @@ export const createChat = (api: OpenClawPluginApi) => {
       if (posted.status !== "posted")
         throw new Error(`The chat message was not posted: ${JSON.stringify(posted)}`);
     };
-    last = last.then(post).catch((problem) => api.logger.error(String(problem)));
+    const postInTime = async () => {
+      const done = new AbortController();
+      const late = after(limit, undefined, { signal: done.signal, ref: false }).then(() => {
+        throw new Error("The chat took too long");
+      });
+      await Promise.race([post(), late]).finally(() => done.abort());
+    };
+    last = last.then(postInTime).catch((problem) => api.logger.error(String(problem)));
     return last;
   };
 

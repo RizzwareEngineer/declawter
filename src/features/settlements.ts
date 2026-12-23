@@ -1,10 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { Type } from "typebox";
 import { messageOf } from "../core/common.ts";
 import type { Feature, Search, Work } from "../core/feature.ts";
 import { judgeLastPage } from "../core/last-page.ts";
 import { isOnApprovedSite } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
-import type { Finding, Found, Plan } from "../core/types.ts";
+import type { Finding, Found, Known, Plan } from "../core/types.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 import {
   type Candidate,
@@ -13,11 +14,21 @@ import {
   directory,
   type Listed,
   listSites,
+  oneLine,
   type Rule,
   shared,
 } from "./settlements/candidate.ts";
 import { readDirectory } from "./settlements/directory.ts";
-import { askable, type Group, groupSame, inOrder, isClaimed, keyFor, keysOf } from "./settlements/groups.ts";
+import {
+  askable,
+  type Group,
+  groupSame,
+  holdsSame,
+  inOrder,
+  keyFor,
+  keyOf,
+  tracesOf,
+} from "./settlements/groups.ts";
 import { judgeCase } from "./settlements/rule.ts";
 import { readWebList } from "./settlements/web-list.ts";
 
@@ -61,6 +72,7 @@ const planFor = ({ name, proofNeeded, caseUrl, claim }: Candidate, statements: s
       ...(proofNeeded !== false
         ? ["This claim may ask for proof. Then you get the page and add it yourself"]
         : []),
+      "Sign it in your name when the form asks for it. A false claim can be a crime",
       "Send the claim. This can't be undone",
     ],
     openings: [{ type: "use-site", site: claim.host }],
@@ -80,7 +92,11 @@ const foundFrom = (candidate: Candidate, rule: Rule, key: string, group: Group):
     proofNeeded: candidate.proofNeeded !== false,
     question: rule.question,
     reach: rule.reach,
-    sources: listSites.filter((site) => group.some(({ source }) => source === site)),
+    sources: listSites.filter((site) => group.members.some(({ source }) => source === site)),
+    key,
+    listed: group.traces.filter(
+      (trace, index, all) => all.findIndex((other) => isDeepStrictEqual(other, trace)) === index,
+    ),
     caseUrl: candidate.caseUrl,
   },
   plan: planFor(candidate, statementsFor(rule)),
@@ -96,9 +112,11 @@ const readLists = async (work: Work, test?: TestPlaces) => {
     })),
   ];
   const readings: Promise<Listed | Error>[] = [];
+  const texts = new Map<string, string>();
   for (const { site, page, parse } of lists) {
     work.signal.throwIfAborted();
     const read = await work.read(page).catch((problem) => new Error(`${site}: ${messageOf(problem)}`));
+    if (!(read instanceof Error)) texts.set(site, oneLine(read.text));
     readings.push(
       read instanceof Error
         ? Promise.resolve(read)
@@ -111,6 +129,8 @@ const readLists = async (work: Work, test?: TestPlaces) => {
   if (problems.length === lists.length) throw new Error(problems.map(messageOf).join(". "));
   return {
     candidates: answers.flatMap((answer) => (answer instanceof Error ? [] : answer.candidates)),
+    refused: answers.flatMap((answer) => (answer instanceof Error ? [] : answer.refused)).length,
+    texts,
     notes: answers.flatMap((answer, index) => {
       const site = lists[index]?.site;
       if (answer instanceof Error) return [`The list on ${site} could not be read`];
@@ -119,13 +139,15 @@ const readLists = async (work: Work, test?: TestPlaces) => {
   };
 };
 
-const isOpen = (work: Work, group: Group) =>
-  group.every(({ isClaimable }) => isClaimable) && !isClaimed(work, group);
+const isOpen = ({ known, members }: Group) =>
+  !known?.isTried && known?.status !== "dismissed" && members.every(({ isClaimable }) => isClaimable);
 
 const checkCases = async (work: Work, groups: Group[], test?: TestPlaces): Promise<Candidate[]> => {
   const stopAt = Date.now() + longestReading;
   const answers: Promise<Candidate>[] = [];
-  const cases = groups.flatMap((group) => group.find(({ rule }) => !rule) ?? []).slice(0, mostCasePages);
+  const cases = groups
+    .flatMap(({ members }) => members.find(({ rule }) => !rule) ?? [])
+    .slice(0, mostCasePages);
   for (const candidate of cases) {
     work.signal.throwIfAborted();
     const unchecked = { ...candidate, isUnchecked: true };
@@ -136,41 +158,55 @@ const checkCases = async (work: Work, groups: Group[], test?: TestPlaces): Promi
   }
   const checked = await Promise.all(answers);
   work.signal.throwIfAborted();
-  return groups.flat().map((candidate) => checked[cases.indexOf(candidate)] ?? candidate);
+  return groups
+    .flatMap(({ members }) => members)
+    .map((candidate) => checked[cases.indexOf(candidate)] ?? candidate);
 };
 
+const isStillListed = (known: Known, texts: Map<string, string>) =>
+  tracesOf(known).some(({ source, title }) => texts.get(source)?.includes(title) ?? true);
+
 const find = async (work: Work, test?: TestPlaces): Promise<Search> => {
-  const { candidates, notes } = await readLists(work, test);
-  const isOver = ({ deadline }: Candidate) => deadline < Date.now();
-  const listed = groupSame(candidates.filter((candidate) => !isOver(candidate)));
-  const [open, closed] = [true, false].map((wanted) =>
-    listed.filter((group) => isOpen(work, group) === wanted),
-  );
-  const checked = await checkCases(work, inOrder(open ?? []), test);
-  const groups = groupSame([...checked, ...(closed ?? []).flat()]);
-  const claimable = groups.filter((group) => isOpen(work, group));
+  const { candidates, refused, texts, notes } = await readLists(work, test);
+  const known = work.known();
+  const current = candidates.filter(({ deadline }) => deadline >= Date.now());
+  const ended = candidates.filter(({ deadline }) => deadline < Date.now());
+  const listed = groupSame(current, known);
+  const checked = await checkCases(work, inOrder(listed.filter(isOpen)), test);
+  const closed = listed.filter((group) => !isOpen(group)).flatMap(({ members }) => members);
+  const groups = groupSame([...checked, ...closed], known);
+  const claimable = groups.filter(isOpen);
   const ready = inOrder(claimable.filter(askable));
   const waiting = claimable.filter((group) => !askable(group));
-  const unchecked = waiting.filter((group) => group.some(({ isUnchecked }) => isUnchecked));
+  const unchecked = waiting.filter(({ members }) => members.some(({ isUnchecked }) => isUnchecked));
+  const used = new Set(known.map(keyOf));
   const found = ready.slice(0, mostListed).flatMap((group) => {
     const first = askable(group);
-    return first?.rule ? [foundFrom(first, first.rule, keyFor(work, first, groups), group)] : [];
+    if (!first?.rule) return [];
+    const key = keyFor(group, first, used);
+    used.add(key);
+    return [foundFrom(first, first.rule, key, group)];
   });
   if (found.length === 0 && unchecked.length > 0) {
     throw new Error("DeClawter could not check any of the settlements that may fit you");
   }
   const more = ready.length - found.length + waiting.length - unchecked.length;
-  const kept = new Set([...found.map(({ key }) => key), ...unchecked.flatMap(keysOf)]);
+  const kept = new Set([
+    ...found.map(({ key }) => key),
+    ...unchecked.flatMap((group) => (group.known ? [keyOf(group.known)] : [])),
+  ]);
+  const isOver = (one: Known) =>
+    [...checked, ...closed, ...ended].some((candidate) => holdsSame(tracesOf(one), candidate)) ||
+    !isStillListed(one, texts);
   const note = [
     ...notes,
     ...(unchecked.length > 0 ? [`Settlements that could not be checked: ${unchecked.length}`] : []),
+    ...(refused > 0 ? [`Settlements without a clear date, link or question: ${refused}`] : []),
     ...(more > 0 ? [`Open settlements that are not on this list: ${more}`] : []),
   ].join(". ");
   return {
     found,
-    over: [...new Set(keysOf([...candidates.filter(isOver), ...groups.flat()]))].filter(
-      (key) => !kept.has(key),
-    ),
+    over: known.filter((one) => !one.isTried && !kept.has(keyOf(one)) && isOver(one)).map(keyOf),
     ...(note ? { note } : {}),
   };
 };
