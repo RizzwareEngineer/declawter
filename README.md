@@ -6,12 +6,13 @@ You press approve once. An agent then does the clicking, and only what truly nee
 
 ## What it finds
 
-| Search             | Where it looks                                      | What an approval does                                                                                                       |
-| ------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Marketing mail     | The last 60 days of your Gmail                      | Unsubscribes, and moves that sender's mail to the trash                                                                     |
-| Subscriptions      | Receipts in your Gmail                              | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation                              |
-| Junk mail on paper | A photo that you add, and the official opt-out list | Asks the sender to stop, or gives you the official page                                                                     |
-| Data brokers       | A fixed list; it looks nobody up                    | Asks PeopleConnect to remove you from four sites at once, and gives you the removal page of nine sites that refuse programs |
+| Search             | Where it looks                                                         | What an approval does                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Marketing mail     | The last 60 days of your Gmail                                         | Unsubscribes, and moves that sender's mail to the trash                                                                     |
+| Subscriptions      | Receipts in your Gmail                                                 | Cancels on the seller's site, or drafts a complaint when you were charged after a cancellation                              |
+| Class actions      | Three years of your Gmail, and the public list on openclassactions.com | Fills in the claim after you confirm the sentence that makes you eligible                                                   |
+| Junk mail on paper | A photo that you add, and the official opt-out list                    | Asks the sender to stop, or gives you the official page                                                                     |
+| Data brokers       | A fixed list; it looks nobody up                                       | Asks PeopleConnect to remove you from four sites at once, and gives you the removal page of nine sites that refuse programs |
 
 The searches run once a day after you approve them.
 
@@ -53,7 +54,7 @@ openclaw gateway run
 
 Setup builds the plugin and the sandbox image, starts the guard as a service of your user, adds the plugin to OpenClaw, and opens the Google sign-in. The Google tokens go to OpenShell and to nowhere else. Open the OpenClaw page and choose DeClawter.
 
-Without `--google`, everything except the two mail searches works.
+Without `--google`, everything except the three searches that read mail works.
 
 ### Sign in with 1Password
 

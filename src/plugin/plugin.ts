@@ -9,6 +9,7 @@ import { openState } from "../core/state.ts";
 import { createBrokers } from "../features/brokers.ts";
 import { createInbox } from "../features/inbox.ts";
 import { createPostal } from "../features/postal.ts";
+import { createSettlements } from "../features/settlements.ts";
 import { createSubscriptions } from "../features/subscriptions.ts";
 import { readDetails } from "../guard/details.ts";
 import { createLogins } from "../logins/onepassword.ts";
@@ -52,6 +53,7 @@ export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test
       const features = [
         createInbox(test),
         createSubscriptions({ logins: savedLogins, ...(test ? { test } : {}) }),
+        createSettlements(test),
         createBrokers(test),
         postal,
       ];

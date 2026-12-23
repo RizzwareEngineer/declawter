@@ -95,3 +95,11 @@ test("a long page is cut and says so", () => {
   assert.equal(shorten("a".repeat(24_000)).length, 24_000);
   assert.match(shorten("a".repeat(24_001)), /The page goes on/);
 });
+
+test("a short state name leaves the word that looks like it", () => {
+  assert.equal(
+    cover("Portland, OR 97201, or in Salem", { state: ["or"] }),
+    "Portland, {{state}} 97201, or in Salem",
+  );
+  assert.equal(cover("oregon and Oregon", { state: ["Oregon"] }), "{{state}} and {{state}}");
+});

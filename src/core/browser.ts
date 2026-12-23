@@ -74,13 +74,20 @@ const partsToCover = (fullName: string) => {
     });
 };
 
+const shortState = ({ name, value }: { name: DetailName; value: string }) =>
+  name === "state" && value.length === 2;
+
 export const cover = (page: string, details: Details) => {
   const known = [
     ...detailNames.flatMap((name) => (details[name] ?? []).map((value) => ({ name, value }))),
     ...(details["full name"] ?? []).flatMap(partsToCover),
   ].sort((a, b) => b.value.length - a.value.length);
   if (known.length === 0) return page;
-  const values = known.map(({ value }) => `(${escaped(value)})`).join("|");
+  const values = known
+    .map((each) =>
+      shortState(each) ? `((?-i:${escaped(each.value.toUpperCase())}))` : `(${escaped(each.value)})`,
+    )
+    .join("|");
   return page.replace(
     new RegExp(`(?<![\\p{L}\\p{N}])(?:${values})(?![\\p{L}\\p{N}])`, "giu"),
     (_all, ...found) => `{{${known[found.findIndex((value) => value !== undefined)]?.name}}}`,
