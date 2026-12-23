@@ -102,7 +102,7 @@ export type Overview = Static<typeof Overview>;
 
 const from = Type.Integer({ minimum: 0 });
 const pageOf = <Item extends TSchema>(item: Item) =>
-  Type.Object({ items: Type.Array(item), next: maybe(Type.Integer()) });
+  Type.Object({ items: Type.Array(item), version: Type.String(), next: maybe(Type.Integer()) });
 
 const refusals = Type.Object({ refused: Type.Array(Type.Object({ id, reason: Type.String() })) });
 
@@ -117,7 +117,8 @@ export const contract = defineFeatureContract({
     },
     findings: {
       kind: "query",
-      description: "The list, in pages. Ask again from `next` until an answer has none",
+      description:
+        "The list, in pages. Ask again from `next` until an answer has none, and from 0 when `version` changed on the way",
       input: Type.Object({ from }),
       output: pageOf(FindingView),
     },

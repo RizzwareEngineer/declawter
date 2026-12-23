@@ -2,7 +2,6 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { defineFeaturePlugin } from "openclaw/plugin-sdk/feature-plugin";
 import { app } from "../app.ts";
-import { coverAll } from "../core/browser.ts";
 import { createEngine, sessionPrefix } from "../core/engine.ts";
 import { createJudge } from "../core/judge.ts";
 import { findingId } from "../core/plan.ts";
@@ -16,7 +15,7 @@ import type { TestPlaces } from "../openshell/policy.ts";
 import { shell } from "../openshell/shell.ts";
 import { createModel } from "./agent.ts";
 import { contract } from "./contract.ts";
-import { createPictures, saveDetails } from "./files.ts";
+import { createPictures, photoFrom, saveDetails } from "./files.ts";
 import { pageFrom, partOf } from "./limits.ts";
 import { createViews } from "./views.ts";
 
@@ -158,10 +157,10 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
         },
         "read-letter": async ({ type, parts }) => {
           const { state, changed } = now();
+          const photo = photoFrom(type, parts);
           const found = await postal.fromPicture({
-            describe: () => model.readPicture(parts.join(""), type),
-            judge: (question) =>
-              judge({ ...question, data: coverAll(question.data, details()) }, AbortSignal.timeout(180_000)),
+            describe: () => model.readPicture(photo, type),
+            judge: (question) => judge(question, AbortSignal.timeout(180_000)),
             at: Date.now(),
             details: details(),
           });

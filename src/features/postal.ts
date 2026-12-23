@@ -1,4 +1,5 @@
 import { type Static, Type } from "typebox";
+import { coverAll } from "../core/browser.ts";
 import type { Feature, Work } from "../core/feature.ts";
 import { nameFrom } from "../core/names.ts";
 import { canOpen } from "../core/sites.ts";
@@ -172,7 +173,7 @@ const fromPicture = async (
 ): Promise<Found> => {
   const text = await readable(describe);
   refuseNeeded(neededMail.test(text.replace(/\s*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")));
-  const letter = await judge({ instructions, data: { text }, schema: Letter });
+  const letter = await judge({ instructions, data: coverAll({ text }, details), schema: Letter });
   const { kind, recipient } = letter;
   refuseNeeded(!Object.hasOwn(junk, kind));
   if ([recipient.name, recipient.address].some((value) => wordsOf(value).length === 0)) {

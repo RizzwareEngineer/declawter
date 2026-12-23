@@ -24,8 +24,21 @@ const longest = 5 * 60_000;
 const ask = async (work: Work, request: object) =>
   JSON.parse(await work.run(mailTool, { input: JSON.stringify(request), timeoutMs: longest })) as unknown;
 
-export const readMail = async (work: Work, request: { search: string; most: number; body?: boolean }) =>
-  Parse(Found, await ask(work, request));
+const longestSubject = 200;
+const longestName = 100;
+const longestHeader = 20_000;
+
+const shorten = (headers: Message["headers"]) =>
+  Object.fromEntries(
+    Object.entries(headers)
+      .filter(([name, value]) => name === "subject" || value.length <= longestHeader)
+      .map(([name, value]) => [name, name === "subject" ? value.slice(0, longestSubject) : value]),
+  );
+
+export const readMail = async (work: Work, request: { search: string; most: number; body?: boolean }) => {
+  const { messages, more } = Parse(Found, await ask(work, request));
+  return { messages: messages.map((message) => ({ ...message, headers: shorten(message.headers) })), more };
+};
 
 export const trashMail = async (work: Work, ids: string[]) => {
   const { messages } = Parse(Trashed, await ask(work, { trash: ids }));
@@ -37,5 +50,5 @@ export const senderOf = (message: Message) => {
   const from = message.headers.from ?? "";
   const [, name = "", inside] = /^\s*"?([^"<]*)"?\s*<([^<>]+)>/.exec(from) ?? [];
   const address = (inside ?? from).trim().toLowerCase();
-  return { name: name.trim() || address, address };
+  return { name: name.trim().slice(0, longestName) || address, address };
 };

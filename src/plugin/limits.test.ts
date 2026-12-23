@@ -22,7 +22,7 @@ const assertFits = (value: Json) => {
 const walk = <Item>(all: Item[]) => {
   const pages = [];
   for (let from: number | undefined = 0; from !== undefined; ) {
-    const page: { items: Item[]; next?: number } = pageFrom(all, from);
+    const page: ReturnType<typeof pageFrom<Item>> = pageFrom(all, from);
     pages.push(page);
     from = page.next;
   }
@@ -47,14 +47,28 @@ test("a list of any size comes in pages that OpenClaw accepts, with every item o
 });
 
 test("a short list is one page, an empty one too, and a start past the end gives nothing", () => {
-  assert.deepEqual(pageFrom(["a", "b"], 0), { items: ["a", "b"] });
-  assert.deepEqual(pageFrom([], 0), { items: [] });
-  assert.deepEqual(pageFrom(["a"], 5), { items: [] });
+  const page = (all: string[], from: number) => {
+    const { version: _, ...rest } = pageFrom(all, from);
+    return rest;
+  };
+  assert.deepEqual(page(["a", "b"], 0), { items: ["a", "b"] });
+  assert.deepEqual(page([], 0), { items: [] });
+  assert.deepEqual(page(["a"], 5), { items: [] });
+});
+
+test("the version stays the same while the list does, and changes with it", () => {
+  const list = [{ id: "a" }, { id: "b" }];
+  const { version } = pageFrom(list, 0);
+  assert.equal(pageFrom([...list], 1).version, version);
+  for (const changed of [[{ id: "new" }, ...list], list.slice(1), [{ id: "b" }, { id: "a" }]]) {
+    assert.notEqual(pageFrom(changed, 1).version, version);
+  }
 });
 
 test("one item above the page size still comes, so that the list never stops", () => {
   const wide = Array.from({ length: 3500 }, () => 0);
-  assert.deepEqual(pageFrom([wide, 1], 0), { items: [wide], next: 1 });
+  const { items, next } = pageFrom([wide, 1], 0);
+  assert.deepEqual({ items, next }, { items: [wide], next: 1 });
 });
 
 test("the parts of a long text join to the same text, and each fits", () => {

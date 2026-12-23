@@ -291,3 +291,12 @@ test("a letter that gives orders changes neither the site nor the goal", async (
   const { browsed } = await removal(found);
   assert.doesNotMatch(browsed[0]?.goal ?? "", /ignore|evil/i);
 });
+
+test("the model never sees the person's details that a letter holds", async () => {
+  const asked: unknown[] = [];
+  const details = { "full name": ["Jane Sample"], "street address": ["12 Elm Street"] };
+  await picture({}, letter, asked, details);
+  const seen = JSON.stringify(asked);
+  assert.match(seen, /\{\{full name\}\}.*\{\{street address\}\}/);
+  assert.doesNotMatch(seen, /Jane Sample|12 Elm Street/);
+});

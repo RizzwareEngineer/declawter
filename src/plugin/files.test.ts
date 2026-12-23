@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { readDetails } from "../guard/details.ts";
-import { createPictures, saveDetails } from "./files.ts";
+import { createPictures, photoFrom, saveDetails } from "./files.ts";
 
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const jobId = "0b6a1c1e-8c35-4d7f-9d59-0f4f0f2f6a11";
@@ -51,4 +51,25 @@ test("details that the guard can't use are refused and leave the file as it was"
   assert.throws(() => saveDetails(file, readDetails(file), { email: [""] }));
   assert.throws(() => saveDetails(file, readDetails(file), { "birth date": ["soon"] }));
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("a photo is taken only when it arrived whole and is of the type that it says", () => {
+  const jpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff]),
+    Buffer.alloc(60, 7),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const text = jpeg.toString("base64");
+  const [first, second, third] = [text.slice(0, 24), text.slice(24, 48), text.slice(48)];
+  assert.equal(photoFrom("image/jpeg", [first, second, third]), text);
+  for (const parts of [
+    [first, second],
+    [second, third],
+    [first, `${second.slice(1)}`, third],
+    ["####"],
+    [third, first, second],
+  ]) {
+    assert.throws(() => photoFrom("image/jpeg", parts), /did not arrive whole/);
+  }
+  assert.throws(() => photoFrom("image/png", [text]), /did not arrive whole/);
 });

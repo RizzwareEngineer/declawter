@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testWork } from "../testing/work.ts";
 import { startWorld, type TestMail } from "../testing/world.ts";
-import { readMail, trashMail } from "./mail.ts";
+import { readMail, senderOf, trashMail } from "./mail.ts";
 
 const id = (number: number) => `aaaa0000000000${10 + number}`;
 const mail = (number: number, more: Partial<TestMail> = {}): TestMail => ({
@@ -77,4 +77,17 @@ test("a mail that is built to be slow to read is read at once", { timeout: 15_00
     "<style></style".repeat(size / 14),
   );
   assert.ok(Date.now() - started < 5000);
+});
+
+test("a stranger's mail can't make a finding too large: long subjects, names and headers are cut", async () => {
+  const [name, subject] = ["N".repeat(70_000), "s".repeat(70_000)];
+  const headers = { From: `${name} <deals@example.com>`, Subject: subject, "List-Unsubscribe": subject };
+  const { result } = await withMail([mail(1, { headers })], (work) =>
+    readMail(work, { search: "", most: 10 }),
+  );
+  const [message] = result.messages;
+  assert.ok(message);
+  assert.equal(message.headers.subject, "s".repeat(200));
+  assert.equal(message.headers["list-unsubscribe"], undefined);
+  assert.ok(senderOf(message).name.length <= 100);
 });

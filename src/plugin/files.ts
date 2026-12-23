@@ -4,6 +4,23 @@ import type { Details } from "../core/types.ts";
 import { prepare } from "../guard/rules.ts";
 
 const pngStart = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const pngEnd = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const edges = {
+  "image/png": [pngStart, pngEnd],
+  "image/jpeg": [Buffer.from([0xff, 0xd8, 0xff]), Buffer.from([0xff, 0xd9])],
+} as const;
+
+export const photoFrom = (type: keyof typeof edges, parts: string[]) => {
+  const photo = parts.join("");
+  const bytes = Buffer.from(photo, "base64");
+  const [start, end] = edges[type];
+  const isWhole =
+    bytes.toString("base64") === photo &&
+    bytes.subarray(0, start.length).equals(start) &&
+    bytes.subarray(-end.length).equals(end);
+  if (!isWhole) throw new Error("The photo did not arrive whole. Try again");
+  return photo;
+};
 
 export const createPictures = (folder: string) => {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
