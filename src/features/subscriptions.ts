@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { Feature, Search, Work } from "../core/feature.ts";
-import { type Message, readMail, senderOf } from "../core/mail.ts";
+import { type Message, readMail, senderOf, signersOf } from "../core/mail.ts";
 import { nameFrom } from "../core/names.ts";
 import { canOpen, isOnApprovedSite, isWithin } from "../core/sites.ts";
 import type { Result } from "../core/state.ts";
@@ -80,25 +80,17 @@ const isShared = (domain: string) => sharedNames.has(domain.split(".")[0] ?? "")
 const domainOf = (address: string) => ownDomain(address.split("@").at(-1) ?? "");
 const fixedPageFor = (address: string) => fixedPages.find(({ sender }) => sender.test(address));
 
-const signers = (message: Message) => {
-  const plain = (message.headers["authentication-results"] ?? "").replace(/\([^()]*\)/g, "");
-  const [server, ...results] = plain.split(";");
-  if (server?.trim() !== "mx.google.com" || /["()]/.test(plain)) return [];
-  return results.flatMap((result) => {
-    const [, host] = /^\s*dkim=pass\s+header\.[id]=(?:[^\s@]*@)?([a-z0-9.-]+)(?:\s|$)/i.exec(result) ?? [];
-    return host ? [ownDomain(host.toLowerCase())] : [];
-  });
-};
+const signers = (message: Message) => signersOf(message).map(ownDomain);
 
 const plainName = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const isLongEnough = (word: string) => (word.match(/\p{L}/gu) ?? []).length >= 3;
 
 const isNamedAfter = (name: string, domain = "") => {
   const [label = ""] = domain.split(".");
-  const words = name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const starts = words.map((_word, last) => words.slice(0, last + 1).join(""));
-  return isLongEnough(label) && starts.includes(plainName(label));
+  return isLongEnough(label) && plainName(label) === plainName(name);
 };
+const isSurelyFrom = (name: string, domain = "") =>
+  isNamedAfter(name, domain) && domain === `${plainName(name)}.com`;
 
 const passedOn = /^\s*(?:re|fwd?|aw|wg|tr|rv|sv|antw)\s*(?:\[\d+\])?\s*:/i;
 const passedOnText = /^[-_ ]*(?:begin forwarded message|forwarded message|original message)\b/im;
@@ -111,6 +103,7 @@ const groupBySender = (messages: Message[]): Sender[] => {
   const groups = new Map<string, Sender>();
   for (const message of messages.toSorted((a, b) => b.at - a.at)) {
     const { name, address } = senderOf(message);
+    if (!address) continue;
     const domain = domainOf(address);
     const key = fixedPageFor(address)?.domain ?? (domain && !isShared(domain) ? domain : address);
     const group = groups.get(key) ?? { key, name, address, domain, messages: [] };
@@ -130,26 +123,42 @@ const symbols: Record<string, string> = {
   AU$: "AUD",
   A$: "AUD",
   NZ$: "NZD",
+  HK$: "HKD",
+  S$: "SGD",
+  R$: "BRL",
   "€": "EUR",
   "£": "GBP",
+  "¥": "JPY",
+  円: "JPY",
+  "₹": "INR",
+  Rs: "INR",
+  "Rs.": "INR",
 };
-const code = "USD|EUR|GBP|CAD|AUD|NZD|CHF|JPY|INR|SEK|NOK|DKK|PLN|BRL|MXN";
-const number = String.raw`(?:[1-9]\d{0,2}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d+(?:[.,]\d{1,2})?)(?!\d|[.,]\d)`;
+const code = "USD|EUR|GBP|CAD|AUD|NZD|HKD|SGD|CHF|JPY|INR|SEK|NOK|DKK|PLN|BRL|MXN";
+const signBefore = String.raw`(?:US|CA|C|AU|A|NZ|HK|S|R)?\$|[€£¥₹]|Rs\.?|kr\.?`;
+const signAfter = `${code}|[€£¥₹円]|kr`;
+const grouped = String.raw`[1-9]\d{0,2}(?:(?:[.,]\d{3})+|(?:['’]\d{3})+|(?:,\d{2})+,\d{3})(?:[.,]\d{2})?`;
+const loneCents = String.raw`(?: ?\.| ,)? ?\d{2}(?!\d|[/.-])`;
+const number = String.raw`(?:${grouped}|\d+(?:[.,]\d{1,2}|(?!\d|${loneCents}| \d{3}(?!\d))))(?!\d|[.,'’·]\d)`;
 const pricePattern = new RegExp(
-  String.raw`(?<![\p{L}\d$€£.,]|[-−] ?)(?:(${code}) ?)?((?:US|CA|C|AU|A|NZ)?\$|€|£)? ?(?<!\d (?=\d{3}(?!\d)))(${number})(?: ?(${code}|€|£)(?![\p{L}\d]| ?\d))?`,
+  String.raw`(?<![\p{L}\d$€£¥₹.,]|\d['’]|[-−] ?)(?:(${code}) ?)?(${signBefore})? ?(?<!\d (?=\d{3}(?!\d)))(${number})(?: ?(${signAfter})(?![\p{L}\d]| ?\d)|(?!\p{L}))`,
   "gu",
 );
 
 const amountOf = (text: string) => {
   const [, whole = "", cents = "0"] = /^(.*?)(?:[.,](\d{1,2}))?$/.exec(text) ?? [];
-  return Number(`${whole.replace(/[.,]/g, "")}.${cents}`);
+  return Number(`${whole.replace(/[.,'’]/g, "")}.${cents}`);
 };
 
+const priceFrom = (all: string, [before, symbol, digits = "", after]: (string | undefined)[]) => {
+  const sign = after ?? symbol;
+  const currency = before ?? (sign && (symbols[sign] ?? sign.replace(".", "")));
+  return currency ? { text: all.trim(), amount: amountOf(digits), currency } : undefined;
+};
 const pricesIn = (text: string): Price[] =>
-  [...text.matchAll(pricePattern)].flatMap(([all, before, symbol, digits = "", after]) => {
-    const currency = before ?? (after && (symbols[after] ?? after)) ?? symbols[symbol ?? ""];
-    const amount = amountOf(digits);
-    return currency && amount > 0 ? [{ text: all.trim(), amount, currency }] : [];
+  [...text.matchAll(pricePattern)].flatMap(([all, ...groups]) => {
+    const price = priceFrom(all, groups);
+    return price && price.amount > 0 ? [price] : [];
   });
 
 const wordsOf = (message: Message) => `${message.headers.subject ?? ""}\n${message.text ?? ""}`;
@@ -158,45 +167,478 @@ const isSame = (a: Price | undefined, b: Price | undefined) =>
   a?.amount === b?.amount && a?.currency === b?.currency;
 const shows = (text: string, price: Price) => pricesIn(text).some((found) => isSame(found, price));
 
-const provenPrice = (messages: Message[], said: string | null) => {
-  const [price, ...more] = pricesIn(said ?? "");
-  if (!price || more.length > 0) return undefined;
-  return messages.flatMap((message) => pricesIn(wordsOf(message))).find((found) => isSame(found, price));
-};
-
-const provenRise = (messages: Message[], said: string | null, price: Price) => {
-  const newest = messages.find((message) => shows(wordsOf(message), price))?.at ?? 0;
-  const older = messages.filter((message) => message.at < newest && !shows(wordsOf(message), price));
-  const before = provenPrice(older, said);
-  return before && before.currency === price.currency && before.amount < price.amount ? before : undefined;
-};
-
-const undone =
-  /\b(?:refund(?:ed|s|ing)?|credited|reversed|chargeback|fail(?:ed|ure|s)|declined|unsuccessful|(?:could not|couldn['’]t|unable to|not able to) (?:\w+ ){0,3}(?:charge|bill|process|collect|take|renew))\b/i;
-const coming =
-  /\b(?:upcoming|renews|about to|due (?:on|by|date)|(?:payment|is) due|will (?:\w+ ){0,2}(?:charged?|billed?|renew(?:ed)?)|next (?:payment|charge|bill(?:ing)?|invoice|renewal))\b/i;
-
-const happened =
-  /\b(?:receipt|paid|thank(?:s| you) for your (?:payment|purchase|order)|payment (?:received|confirmation)|(?:was|were|been|have|we|successfully) charged|charged on)\b/i;
-
-const tellsOfCharge = (message: Message, price: Price) => {
-  const words = wordsOf(message);
-  if (!coming.test(words)) return shows(words, price);
-  const rest = words
-    .split(/\n|(?<=[.!?])\s+(?=\p{Lu})/u)
-    .filter((sentence) => !coming.test(sentence))
-    .join("\n");
-  return happened.test(rest) && shows(rest, price);
-};
-
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const month = String.raw`\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?`;
-const dayNumber = String.raw`(?<!\d)(\d{1,2})(?:st|nd|rd|th)?(?!\d)`;
+const dayNumber = String.raw`(?<!\d|\d[.,])(\d{1,2})(?:st|nd|rd|th)?(?!\d)`;
 const year = String.raw`(?:,? (\d{4})(?!\d))?`;
 const monthFirst = new RegExp(`${month} ${dayNumber}${year}`, "gi");
 const dayFirst = new RegExp(String.raw`${dayNumber}\.? ${month}${year}`, "gi");
 const digitsOnly = /(?<![\d/.])(\d{1,2})([/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/g;
 const yearFirst = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
+
+const anyOf = (...words: string[]) => new RegExp(`(?:${words.join("|")})`, "iu");
+const whole = (...words: string[]) => anyOf(String.raw`\b(?:${words.join("|")})\b`);
+
+const notPayment = String.raw`(?! (?:plans?|memberships?|subscriptions?|versions?|features?|tiers?|accounts?|monthly|annually|yearly|weekly|every|each|per)\b)`;
+const taken = "(?:charged|billed|debited|deducted|collected)";
+const strong = anyOf(
+  String.raw`\byou(?:'ve| have)?(?: \w+)? paid\b`,
+  String.raw`\bwe(?:'ve| have)?(?: \w+)? ${taken}\b`,
+  String.raw`\b(?:was|were|been)(?: \w+)? (?:${taken}|paid)\b`,
+  String.raw`¤(?: [A-Z]{3})?(?: was| has been)? (?:${taken}|paid)\b${notPayment}`,
+  String.raw`^\W*(?:successfully )?(?:${taken}|paid)\b${notPayment}`,
+  String.raw`\bpaid (?:on |in full|with |via |◷)`,
+  String.raw`\b(?:amount|total|date) (?:paid|charged)\b`,
+  String.raw`\bpayment\b(?: (?:of|for|to|from|by|with) .{0,60}?)?(?: was| has been| is)? (?:successfully )?(?:received|successful|succeeded|confirmed|completed?|processed|accepted|approved|went through)\b`,
+  String.raw`\b(?:received|got) your (?!payment request)(?:\w+ )?payment\b`,
+  String.raw`\byou(?:'ve| have)? sent (?:an? )?(?:automatic )?(?:payment|¤)`,
+);
+const weak = anyOf(
+  String.raw`\bconfirms your (?:\w+ )?payment\b`,
+  String.raw`(?<!\b(?:on|upon|of) )\breceipt\b`,
+  String.raw`\bthank(?:s| you)(?: \w+){0,2} for (?:your|the) (?:\w+ )?(?:payment|purchase|order)\b`,
+  String.raw`\byou(?:'ve| have)? (?:\w+ )?(?:purchased|bought|ordered)\b`,
+  String.raw`\b(?:payment|order|purchase) (?:confirmation|(?:is |has been )?confirmed)\b`,
+  String.raw`\binvoice (?:\S+ )?(?:is )?paid\b`,
+);
+const paidCell = anyOf(
+  String.raw`\bpaid\b${notPayment}`,
+  String.raw`\bstatus:? (?:completed?|successful|succeeded)\b`,
+);
+
+const undone = whole(
+  "refund(?:ed|ing)?",
+  String.raw`reimburs\w+`,
+  "credited",
+  "revers(?:ed|al)",
+  "chargeback",
+  "void(?:ed)?",
+  "we(?:'ve| have)? returned",
+  "returned (?:¤|the|your|this)",
+  "fail(?:ed|ure|s)",
+  "declined",
+  "rejected",
+  "unsuccessful",
+  String.raw`(?:not|\w+n't) (?!be\b)(?:\w+ ){0,2}(?:go through|gone through|successful|${taken}|paid|processed|completed?|captured|taken|received)`,
+  String.raw`(?:could not|couldn't|unable to|not able to|cannot|can't) (?:\w+ ){0,3}(?:charge|bill|process|collect|take|renew)`,
+  "(?:problem|issue|trouble) with (?:your|the|this) (?:payment|card|charge|order)",
+  "payment (?:error|problem)",
+  "cancell?ed (?:payment|charge|order)",
+  "(?:payment|charge|order) (?:was |is |has been )?cancell?ed",
+  "cancell?ed (?:your|the|this) (?:payment|charge|order)",
+  "(?:no|nothing) (?:charge |payment )?(?:was|has been)",
+  "paid nothing",
+  "disputed",
+  "bounced",
+  "blocked",
+  "insufficient funds",
+  "(?:way|sent|sending) back",
+  "back to (?:you|your card)",
+  "(?:gave|given|giving|sent|sending|paid|paying) (?:it|this|that|you|the money|your money) back",
+  "returning (?:¤|the|your|this)",
+);
+const onlyPossible = whole(
+  "can(?!'t|not)",
+  "may",
+  "might",
+  "if",
+  "whether",
+  "would",
+  "unless",
+  "polic(?:y|ies)",
+  "eligible",
+  "guarantee",
+  "no refunds?",
+  "need",
+  "how to",
+  "want",
+  "to (?:request|ask|get|receive)",
+  "(?:request|ask for|get) (?:a|an|your)",
+);
+const unsettled = whole(
+  "pending",
+  "unpaid",
+  "overdue",
+  "being processed",
+  "in progress",
+  "authori[sz]ed(?! (?:by|a payment))",
+  "authori[sz]ation (?:hold|only)",
+  "uncaptured",
+  "draft",
+  "on hold",
+  "quot(?:es?|ation)",
+  "estimate",
+  "estimated (?:total|price|cost|charge)",
+  "pro ?-?forma",
+  "gift(?:ed|s)?",
+  "proposal",
+  "upcoming",
+  "scheduled",
+  "to pay",
+  "pay (?:now|by|before|here|online)",
+  "payable",
+  "to be paid",
+  "please (?:send|pay|transfer|confirm|complete)",
+  "awaiting",
+  "under review",
+  "payment request",
+  "on delivery",
+  "pay (?:in|at|on) (?:store|the|pick-?up|arrival)",
+  "(?:sample|example) (?:receipt|invoice|payment)",
+  "outstanding",
+  "due",
+);
+const coming = anyOf(
+  String.raw`'ll\b`,
+  String.raw`\b(?:will|shall|going to|about to|set to|soon|next|renews|tomorrow|later|planned|to be)\b`,
+);
+const denied = anyOf(
+  String.raw`n't\b`,
+  String.raw`\b(?:not|never|cannot|nothing|if|unless|would|may|might|in advance|by mistake|in error|tried|trying|attempt\w*|requested)\b`,
+  String.raw`\bno\b(?!\.| ?[\d#:])`,
+  String.raw`\b(?:is|are|be|being|gets?|getting)(?: \w+)? ${taken}\b`,
+  String.raw`\b(?:be|being|gets?|getting) paid\b`,
+  String.raw`\byou(?:'ve| have)?(?: been| were| got| are) paid\b`,
+  String.raw`\bpaid (?:to )?you\b`,
+  String.raw`\byou(?:'ve| have)? (?:received|earned)\b`,
+  String.raw`\b(?:payout|deposit\w*)\b`,
+);
+const advertWords = whole(
+  "welcome",
+  "trial",
+  "offers?",
+  "deals?",
+  String.raw`promo\w*`,
+  "coupon",
+  "voucher",
+  "upgrade",
+  "switch",
+  "only",
+  "start(?:s|ing)?",
+  "price (?:change|increase|after)",
+  "(?:new|old|current|regular|list) price",
+  "costs?",
+  "get",
+  "join",
+  "subscribe",
+  "try",
+  "save",
+  "instead",
+  "normally",
+  "worth",
+  "miss you",
+  "come back",
+  "complete your",
+  "confirm",
+  "checkout",
+  "cart",
+  "waiting",
+  "then",
+  "after",
+  "when",
+  "once",
+  "until",
+  "now",
+  "can",
+  "could",
+);
+const isAdvert = (words: string) => advertWords.test(words) || /\bfrom ¤|¤[^¤]{0,20} from ◷/i.test(words);
+const spoken = whole(
+  "you|we|our|us|it|is|are|was|were|be|been|has|have|had|do|does|did|can|could|will|would|should|must",
+  "get|costs?|pays?|buy|try|upgrade|switch|choose|starts?|enjoy|join|add|see|save|goes|go|changes?|increases?|needs?",
+);
+const doubted = whole(
+  "renews?",
+  "renewal",
+  "reminder",
+  "bill",
+  "paused",
+  "started",
+  "subscription is confirmed",
+  "updated?",
+  "ready",
+  "autopay",
+  "action (?:needed|required)",
+  "first (?:payment|charge)",
+  "paid (?:plans?|memberships?|subscriptions?)",
+);
+const harmless = whole("next", "future", "renews?", "renewal", "no (?:payment|amount|balance)");
+const total = whole("total", "amount", "paid", "charged", "payment");
+const paidAmount = whole("paid", "charged");
+const putOff =
+  /\b(?:this|the) (?:payment|charge|amount|total)\b.{0,20} will (?!appear|show)|(?:\bwill|'ll)\b.{0,20} charged?\b.{0,40} (?:when|once|as soon as|after)\b/i;
+const besidePrice =
+  /\b(?:tax(?:es)?|vat|gst|hst|(?<!(?:member|subscription|monthly|annual|yearly) |membership )fees?|shipping|tip|discount|off|sav(?:ed?|ings)|credit|balance|remaining|instead of|rather than|down from|up from|normally|usually|worth|limit|points|cash ?back)\b/i;
+const withTax =
+  /\b(?:incl(?:uding|udes|uded)?|inc|with)\.? (?:vat|tax(?:es)?|gst)\b|\b(?:vat|tax|gst) incl(?:uded|\.)?/gi;
+const paysNothing = [
+  /\b(?:total|pay|paid|charged|amount|price|payments?|today)\b[^¤∅]{0,30}∅/i,
+  /∅(?: was| has been)? (?:charged|paid)\b/i,
+];
+const besideNothing = whole(
+  "due|tax|vat|gst|sav(?:ed?|ings)|discount|refund(?:ed)?|balance|remaining|fees?|shipping|outstanding|credit",
+);
+const unpaidCell = /\bpaid:? (?:no|not|false|none|never|0(?![.,]?\d)|[-–—✗✘❌×])(?!\w)/i;
+const paidHeading = /^paid\??:?$/i;
+const noCell = /^(?:no|false|none|not yet|[✗✘❌×])$/i;
+
+type Piece = { words: string; prices: Price[] };
+type Part = { isTable: boolean; pieces: Piece[] };
+type Lent = Price[] | "all" | "bare";
+type Proof = { proven: boolean; charged: Price[] };
+
+const longestRow = 100;
+const longestJoined = 300;
+const nearby = 3;
+
+const markFacts = (text: string) => {
+  const prices: Price[] = [];
+  const dated = [monthFirst, dayFirst, digitsOnly, yearFirst].reduce(
+    (rest, form) => rest.replace(form, "◷"),
+    text
+      .replace(/[¤∅◷]/g, " ")
+      .replace(/https?:\/\/\S+|[^\s@<>]{1,64}@[^\s@<>]+/gi, " ")
+      .replace(/[^\S\n]+/g, " ")
+      .replace(/^ ?(?:hi|hello|hey|dear)(?: [^\s,!]+){0,3}[,!]/gim, " "),
+  );
+  const words = dated.replace(pricePattern, (all, ...groups) => {
+    const price = priceFrom(all, groups);
+    if (!price) return all;
+    if (price.amount === 0) return "∅";
+    prices.push(price);
+    return "¤";
+  });
+  return { words: words.replaceAll("’", "'"), prices };
+};
+
+const continues = (before: string, line: string) => {
+  if (before.length > longestJoined || /[.!?]$/.test(before)) return false;
+  if (
+    /^\p{Ll}/u.test(line) ||
+    /(?:,|\b(?:the|an?|for|of|on|to|and|your|is|in|by|with|from|at))$/i.test(before)
+  )
+    return true;
+  if (/^[¤∅]/.test(line)) return !/[¤∅]/.test(before) && !(coming.test(before) && before.includes("◷"));
+  if (line.startsWith("◷")) return !/[¤∅◷]/.test(before);
+  if (/^(?:yes|no|not yet)$/i.test(line)) return paidHeading.test(before);
+  return before.length >= 60 && !/[¤∅◷\d:]$/.test(before);
+};
+
+const joinLines = (lines: string[]) => {
+  const joined: string[] = [];
+  for (const line of lines.map((one) => one.trim()).filter(Boolean)) {
+    const before = joined.at(-1);
+    if (before !== undefined && continues(before, line)) joined[joined.length - 1] = `${before} ${line}`;
+    else joined.push(line);
+  }
+  return joined;
+};
+
+const partsOf = (text: string): Part[] => {
+  const { words, prices } = markFacts(text);
+  const parts: Part[] = [];
+  let next = 0;
+  for (const line of joinLines(words.split("\n"))) {
+    for (const sentence of line.split(
+      /(?<=[.!?])(?<!\b(?:[Ii]ncl?|[Nn][or]|vs|Mrs?|Ms|Dr|St)\.) +(?=["'(]?[\p{Lu}\d¤∅◷])/u,
+    )) {
+      const count = sentence.split("¤").length - 1;
+      const piece = { words: sentence, prices: prices.slice(next, next + count) };
+      next += count;
+      const isSaid =
+        /[.!?]$/.test(sentence) && spoken.test(sentence) && !/\btotal (?:is|was) ¤/i.test(sentence);
+      const isRow = sentence.length <= longestRow && !isSaid;
+      const last = parts.at(-1);
+      if (isRow && last?.isTable) last.pieces.push(piece);
+      else parts.push({ isTable: isRow, pieces: [piece] });
+    }
+  }
+  return parts;
+};
+
+const clausesOf = (words: string) =>
+  words.split(/[,;()–—|]| - |\b(?:and|but|while|because|which|so)\b/i).map((clause) => clause.trim());
+
+const isUndone = (words: string) =>
+  !words.endsWith("?") &&
+  clausesOf(words).some(
+    (clause) => undone.test(clause) && !onlyPossible.test(clause) && !/^refund$/i.test(clause),
+  );
+const isUnsettled = (words: string) =>
+  (unsettled.test(words) && !harmless.test(words) && !words.includes("∅")) || /\bpaid by ◷/i.test(words);
+const isComing = (words: string) => /'ll\b|\b(?:will|shall|going to|about to|set to|soon)\b/i.test(words);
+const isAgainst = (words: string) => unsettled.test(words) || coming.test(words) || denied.test(words);
+
+const mainPrices = (words: string, prices: Price[]) => {
+  const gaps = words.replace(withTax, "").split("¤");
+  return prices.filter((_price, index) => {
+    const before = (gaps[index] ?? "").trim().split(" ").slice(-3).join(" ");
+    const after = (gaps[index + 1] ?? "").trim().split(" ").slice(0, 2).join(" ");
+    const isFormer = /\bwas$/i.test(before) && !total.test(before);
+    return (
+      !isFormer && !besidePrice.test(before) && !(index === prices.length - 1 && besidePrice.test(after))
+    );
+  });
+};
+
+const proofIn = ({ words, prices }: Piece): Proof => {
+  const nothing = { proven: false, charged: [] };
+  if (words.endsWith("?") || isUndone(words)) return nothing;
+  const charged: Price[] = [];
+  let next = 0;
+  let isPaid = false;
+  let isSpoiled = false;
+  let proven = false;
+  for (const clause of clausesOf(words)) {
+    const count = clause.split("¤").length - 1;
+    const own = prices.slice(next, next + count);
+    next += count;
+    const isOffer = isAdvert(clause);
+    const hasSubject = /\b(?:you|we|was|were|been)\b/i.test(clause);
+    if (isAgainst(clause)) {
+      isSpoiled = true;
+      isPaid = false;
+    } else if (strong.test(clause) && (!isSpoiled || hasSubject)) {
+      isSpoiled = false;
+      isPaid = true;
+    } else if (weak.test(clause) && !isOffer && !isSpoiled) isPaid = true;
+    else if (isOffer) isPaid = false;
+    else if (count > 0)
+      isPaid &&=
+        charged.length === 0 ? !spoken.test(clause) : /^(?:(?:in |a )?total(?: of)? )?¤/i.test(clause);
+    proven ||= isPaid;
+    if (isPaid) charged.push(...mainPrices(clause, own));
+  }
+  return { proven, charged };
+};
+
+const among = (prices: Price[], price: Price) => prices.some((one) => isSame(one, price));
+
+const chargesInTable = (pieces: Piece[], lent?: Lent): Proof => {
+  const proofs = pieces.map(proofIn);
+  const isDated = pieces.some(({ words }) => /\b(?:amount|date) paid\b|\bpaid (?:on )?◷/i.test(words));
+  const isOpen = (words: string) =>
+    isUnsettled(words) && !(isDated && /\bdue\b/i.test(words) && !words.includes("¤"));
+  const hasHeading = pieces.some(({ words }) => paidHeading.test(words));
+  const isVoid = pieces.some(
+    ({ words }) =>
+      isUndone(words) || isOpen(words) || unpaidCell.test(words) || (hasHeading && noCell.test(words)),
+  );
+  if (isVoid) return { proven: false, charged: [] };
+  const proven =
+    proofs.some((proof) => proof.proven) ||
+    pieces.some(({ words }) => paidCell.test(words) && !isAgainst(words));
+  const own = proofs.flatMap(({ charged }) => charged);
+  if (!proven && !lent) return { proven, charged: own };
+  const isUnclear = !proven && lent === "bare";
+  const rows = pieces.map(({ words, prices }) => ({
+    words,
+    prices:
+      isAgainst(words) || isAdvert(words) || (isUnclear && !/¤(?:\/\w+)?\.?$/.test(words))
+        ? []
+        : mainPrices(words, prices),
+  }));
+  const paid = rows.some(({ words, prices }) => prices.length > 0 && paidAmount.test(words));
+  const isTotal = ({ words, prices }: Piece) => prices.length > 0 && (paid ? paidAmount : total).test(words);
+  const totals = rows.filter(isTotal).flatMap(({ prices }) => prices);
+  const lastTotal = rows.findLastIndex(isTotal);
+  const isBelow = (price: Price) =>
+    totals.some(({ amount, currency }) => currency === price.currency && price.amount <= amount);
+  const items = rows.flatMap(({ prices }, index) => (index < lastTotal ? prices.filter(isBelow) : []));
+  const all = pieces.flatMap(({ words, prices }) => mainPrices(words, prices));
+  const [first] = all;
+  const single =
+    first && all.every((price) => isSame(price, first)) ? rows.flatMap(({ prices }) => prices) : [];
+  const found = totals.length > 0 ? [...totals, ...items] : single;
+  const allowed = proven || !Array.isArray(lent) ? found : found.filter((price) => among(lent, price));
+  return { proven, charged: [...own, ...allowed] };
+};
+
+const readCharges = (message: Message): Price[] => {
+  const subject = markFacts(message.headers.subject ?? "");
+  const parts = partsOf(message.text ?? "");
+  const pieces = [subject, ...parts.flatMap((part) => part.pieces)];
+  const isFree = pieces.some(
+    ({ words }) => paysNothing.some((form) => form.test(words)) && !besideNothing.test(words),
+  );
+  if (isFree || isUndone(subject.words) || unsettled.test(subject.words) || coming.test(subject.words))
+    return [];
+  const isLost = parts.map((part) => part.pieces.some(({ words }) => isUndone(words)));
+  const isWaiting = parts.map((part) =>
+    part.pieces.some(({ words }) => isUnsettled(words) || putOff.test(words)),
+  );
+  const isDoubtful = parts.map(
+    (part, index) =>
+      isLost[index] ||
+      isWaiting[index] ||
+      part.pieces.some(({ words }) => isComing(words) || isAdvert(words)),
+  );
+  const proofs = parts.map(({ isTable, pieces: own }) => {
+    if (isTable) return chargesInTable(own);
+    const [sentence] = own;
+    return sentence ? proofIn(sentence) : { proven: false, charged: [] };
+  });
+  const firstDoubt = parts.findIndex(
+    (part, index) =>
+      isDoubtful[index] || !part.isTable || part.pieces.some(({ words }) => doubted.test(words)),
+  );
+  const subjectProof = proofIn(subject);
+  const lentTo = (index: number): Lent | undefined => {
+    for (let above = index - 1; above >= Math.max(0, index - nearby); above--) {
+      const proof = proofs[above];
+      if (proof?.proven)
+        return parts[above]?.pieces.some(({ prices }) => prices.length > 0) ? proof.charged : "all";
+      if (isDoubtful[above]) return undefined;
+      if (parts[above]?.isTable) break;
+    }
+    return subjectProof.proven && (firstDoubt < 0 || firstDoubt > index) ? "bare" : undefined;
+  };
+  const undonePrices = pieces.flatMap(({ words, prices }) => (isUndone(words) ? prices : []));
+  const charged = parts.flatMap(({ isTable, pieces: own }, index) => {
+    const around = [isLost.slice(Math.max(0, index - 2), index), isLost.slice(index + 1, index + 1 + nearby)];
+    if (around.flat().includes(true) || isWaiting.slice(index + 1, index + 1 + nearby).includes(true))
+      return [];
+    return isTable ? chargesInTable(own, lentTo(index)).charged : (proofs[index]?.charged ?? []);
+  });
+  const isRefuted = [...isLost, ...isWaiting].includes(true);
+  return [...(isRefuted ? [] : subjectProof.charged), ...charged].filter(
+    (price) => !among(undonePrices, price),
+  );
+};
+
+const knownCharges = new WeakMap<Message, Price[]>();
+const chargesOf = (message: Message) => {
+  const charges = knownCharges.get(message) ?? readCharges(message);
+  knownCharges.set(message, charges);
+  return charges;
+};
+const tellsOfCharge = (message: Message, price: Price) => among(chargesOf(message), price);
+
+const provenPrice = (messages: Message[], said: string | null, isTrial: boolean) => {
+  const [price, ...more] = pricesIn(said ?? "");
+  if (!price || more.length > 0) return {};
+  const same = (prices: Price[]) => prices.find((found) => isSame(found, price));
+  const charged = same(messages.flatMap(chargesOf));
+  if (charged) return { price: charged };
+  const stated = same(messages.flatMap((message) => pricesIn(wordsOf(message))));
+  const newest = messages.find((message) => chargesOf(message).length > 0);
+  if (!stated || isTrial || !newest || shows(wordsOf(newest), price)) return { price: stated };
+  const [paid, ...others] = chargesOf(newest);
+  return others.every((other) => isSame(other, paid))
+    ? { price: paid, isOtherPlan: true }
+    : { price: stated };
+};
+
+const provenRise = (messages: Message[], said: string | null, price: Price) => {
+  const [before, ...more] = pricesIn(said ?? "");
+  const newest = messages.find((message) => tellsOfCharge(message, price))?.at ?? 0;
+  if (!before || more.length > 0 || before.currency !== price.currency || before.amount >= price.amount)
+    return undefined;
+  return messages
+    .filter((message) => message.at < newest && !tellsOfCharge(message, price))
+    .flatMap(chargesOf)
+    .find((found) => isSame(found, before));
+};
 
 type Range = { back: number; ahead: number };
 const chargeRange: Range = { back: 20, ahead: 0 };
@@ -366,15 +808,12 @@ type Subscription = {
 
 const check = (sender: Sender, said: Service, logins: Login[], test?: TestPlaces): Subscription[] => {
   const messages = sender.messages.filter((_message, index) => said.messages.includes(index));
-  const price = provenPrice(messages, said.price);
+  const { price, isOtherPlan } = provenPrice(messages, said.price, said.kind === "trial");
   const name = nameFor(said.name, sender, messages);
   if (said.kind === "other" || messages.length === 0 || !name || (said.kind === "paid" && !price)) return [];
   const charges = messages.filter(
     (message) =>
-      price &&
-      tellsOfCharge(message, price) &&
-      message !== sender.messages[said.cancelledIn ?? -1] &&
-      !undone.test(wordsOf(message)),
+      price && tellsOfCharge(message, price) && message !== sender.messages[said.cancelledIn ?? -1],
   );
   const cancelled = said.cancelledIn === null ? undefined : sender.messages[said.cancelledIn];
   return [
@@ -387,7 +826,7 @@ const check = (sender: Sender, said: Service, logins: Login[], test?: TestPlaces
       isTrial: said.kind === "trial",
       messages,
       place: placeFor(sender, messages, logins, test),
-      period: said.period,
+      period: isOtherPlan ? "other" : said.period,
       price,
       priceBefore: price && provenRise(messages, said.priceBefore, price),
       lastCharge: provenDay(charges, said.lastCharge, chargeRange, true),
@@ -472,14 +911,15 @@ const titleFor = (
     .join(", ");
 };
 
-const planFor = ({ name, sender, isNamedAfterSender, place: { opening, login } }: Subscription): Plan => {
-  const isKnown = isNamedAfterSender || fixedPageFor(sender.address) !== undefined;
+const planFor = ({ name, sender, place: { opening, link, login } }: Subscription): Plan => {
+  const isKnown = isSurelyFrom(name, sender.domain) || fixedPageFor(sender.address) !== undefined;
   if (!opening) {
     return {
       title: `Get help to cancel ${name} yourself`,
       steps: [`DeClawter can't tell for sure which site is the right one, so you cancel ${name} yourself`],
       openings: [],
       details: [],
+      ...(link ? { start: link } : {}),
     };
   }
   const { site } = opening;
@@ -494,6 +934,7 @@ const planFor = ({ name, sender, isNamedAfterSender, place: { opening, login } }
     ],
     openings: [opening],
     details: ["email"],
+    ...(link ? { start: link } : {}),
     ...(login ? { login } : {}),
     ...(isKnown ? {} : { confirm: `I know that ${sender.domain} sends the mail for ${name}` }),
   };
@@ -529,7 +970,7 @@ const known = (facts: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
 
 const toFound = (work: Work, subscription: Subscription, now: number): Found => {
-  const { key, name, messages, place, period, price, priceBefore, lastCharge, trialEnds } = subscription;
+  const { key, name, messages, period, price, priceBefore, lastCharge, trialEnds } = subscription;
   const cancelled = cancellationOf(work, subscription);
   const again = cancelled !== undefined && lastCharge !== undefined && lastCharge > cancelled.at;
   const thisYear = new Date(now).getFullYear();
@@ -550,20 +991,23 @@ const toFound = (work: Work, subscription: Subscription, now: number): Found => 
       yearly: price && times && Math.round(price.amount * times * 100) / 100,
       proof: messages.slice(0, 3).map(({ headers, at }) => ({ subject: headers.subject ?? "", at })),
       complaint: again ? complaintFor(subscription, lastCharge, cancelled) : undefined,
-      link: place.link,
     }),
     plan: planFor(subscription),
     seenAt: lastCharge ?? Math.min(...messages.map(({ at }) => at)),
   };
 };
 
+const stillAsks = (message: Message, price: Price) =>
+  !isUndone(markFacts(message.headers.subject ?? "").words) &&
+  partsOf(wordsOf(message)).some(
+    ({ pieces }) =>
+      pieces.some(({ prices }) => among(prices, price)) && !pieces.some(({ words }) => isUndone(words)),
+  );
+
 const isOver = ({ cancelledAt, lastCharge, messages, price }: Subscription) =>
   cancelledAt !== undefined &&
   (lastCharge ?? 0) <= cancelledAt &&
-  !messages.some(
-    (message) =>
-      price && message.at > cancelledAt && shows(wordsOf(message), price) && !undone.test(wordsOf(message)),
-  );
+  !messages.some((message) => price && message.at > cancelledAt && stillAsks(message, price));
 
 const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promise<Search> => {
   const { messages, more } = await readMail(work, { search, most: mostMessages, body: true });
@@ -641,10 +1085,9 @@ const checkLastPage = async (work: Work, company: string, result: Result): Promi
   return { ...result, status: "failed", summary: problem[shows] };
 };
 
-const remove = async (work: Work, { company, facts }: Finding, test?: TestPlaces): Promise<Result> => {
-  const { openings, login } = work.job.plan;
+const remove = async (work: Work, { company }: Finding, test?: TestPlaces): Promise<Result> => {
+  const { openings, login, start: link } = work.job.plan;
   const [site] = openings.flatMap((opening) => (opening.type === "use-site" ? [opening.site] : []));
-  const link = typeof facts.link === "string" ? facts.link : undefined;
   if (!site || !link) {
     return {
       status: "needs-person",

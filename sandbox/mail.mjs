@@ -90,7 +90,7 @@ const textOf = (payload) => {
     .filter((part) => part?.mimeType === "text/html")
     .map(decode)
     .join("\n");
-  const body = plain.trim().length > 40 ? plain : strip(html);
+  const body = plain.trim().length > 40 || !html ? plain : strip(html);
   return body
     .replace(/\u034f|[\u00ad\u200b-\u200f\u2060\ufeff]/g, "")
     .replace(/[^\S\n]+/g, " ")

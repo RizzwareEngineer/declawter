@@ -87,6 +87,8 @@ const scan = async (
   }
 };
 
+const cancelledOn = (endedAt: number): Job => ({ ...jobWith(plan), status: "done", endedAt });
+
 const only = (found: Found[]) => {
   assert.equal(found.length, 1);
   return found[0] as Found;
@@ -106,7 +108,6 @@ test("a receipt becomes a finding with typed facts and one plan on the service's
       lastCharge: morning(2026, 12, 3),
       yearly: 179.88,
       proof: [{ subject: "Your Lamps Plus receipt", at: noon(2026, 12, 3) }],
-      link: "https://example.com/",
     },
     plan: {
       title: "Cancel Lamps Plus on example.com",
@@ -117,6 +118,7 @@ test("a receipt becomes a finding with typed facts and one plan on the service's
       ],
       openings: [{ type: "use-site", site: "example.com" }],
       details: ["email"],
+      start: "https://example.com/",
       confirm: "I know that example.com sends the mail for Lamps Plus",
     },
     seenAt: morning(2026, 12, 3),
@@ -210,6 +212,22 @@ test("prices are read with their currency and shown as the mail writes them", as
     ["£7", 7, "GBP"],
     ["CA$5.50", 5.5, "CAD"],
     ["$5.50 AUD", 5.5, "AUD"],
+    ["CHF 1'200.00", 1200, "CHF"],
+    ["CHF 1’200", 1200, "CHF"],
+    ["¥1,500", 1500, "JPY"],
+    ["1500円", 1500, "JPY"],
+    ["JPY 980", 980, "JPY"],
+    ["₹1,499.00", 1499, "INR"],
+    ["₹1,00,000", 100_000, "INR"],
+    ["Rs. 499", 499, "INR"],
+    ["Rs 499.50", 499.5, "INR"],
+    ["R$ 29,90", 29.9, "BRL"],
+    ["99 kr", 99, "kr"],
+    ["kr 1.299,00", 1299, "kr"],
+    ["99,00 kr", 99, "kr"],
+    ["99 SEK", 99, "SEK"],
+    ["HK$88.00", 88, "HKD"],
+    ["S$12.98", 12.98, "SGD"],
   ];
   await all(forms, async ([text, price, currency]) => {
     const body = `Thank you for your payment for Lamps Plus.\nTotal: ${text}\nSee you next month`;
@@ -228,6 +246,29 @@ test("a refund and a price that can be read in two ways prove nothing", async ()
     ] as const,
     async ([line, price]) => {
       const body = `This is a message about your plan Lamps Plus.\n${line}`;
+      assert.deepEqual((await scan([mail("example.com", { body })], () => [{ price }])).found, [], line);
+    },
+  );
+});
+
+test("an amount that can't be read is never shown as another number", async () => {
+  await all(
+    [
+      ["CHF 1'200'00", "CHF 1"],
+      ["CHF 1'20", "CHF 1"],
+      ["$1 299.00", "$1"],
+      ["$14 99", "$14"],
+      ["$ 14 . 99", "$ 14"],
+      ["$14. 99", "$14"],
+      ["£7·99", "£7"],
+      ["$1.2k", "$1.2"],
+      ["$5M", "$5"],
+      ["$1,2,3", "$1"],
+      ["HK$88.00", "$88.00"],
+      ["CN¥88", "¥88"],
+    ] as const,
+    async ([line, price]) => {
+      const body = `Thank you for your payment for Lamps Plus.\nTotal: ${line}\nSee you next month`;
       assert.deepEqual((await scan([mail("example.com", { body })], () => [{ price }])).found, [], line);
     },
   );
@@ -427,6 +468,565 @@ test("only a message about a payment that happened proves a charge", async () =>
   assert.equal(only(found).title, "$14.99 a month");
 });
 
+const eachAlone = async (
+  mails: Partial<TestMail>[],
+  answer: Partial<Answer> = {},
+  done: (key: string) => Record<string, Job> = () => ({}),
+) => {
+  const sent = mails.map((more, index) => mail(`shop${index}.com`, more));
+  const keys = sent.map((_, index) => `shop${index}.com lampsplus`);
+  const { found } = await scan(sent, () => [answer], { done: Object.assign({}, ...keys.map(done)) });
+  return sent.map((_, index) => found.find(({ key }) => key.startsWith(`shop${index}.com `)));
+};
+
+const receipts: Partial<TestMail>[] = [
+  { body: "You paid $14.99 on December 3, 2026 and your next payment is on January 3, 2027." },
+  { body: "Lamps Plus receipt\nTotal: $14.99\nPaid December 3\nPurchases can be refunded within 14 days" },
+  {
+    body: "Thank you for your payment. Lamps Plus, monthly plan: $14.99. Purchases can be refunded within 14 days.",
+  },
+  {
+    subject: "Your receipt from Lamps Plus #2041-7733",
+    body: "Lamps Plus\nReceipt from Lamps Plus\n$14.99\nPaid December 3, 2026\nDownload invoice\nDownload receipt\nReceipt number\n2041-7733\nInvoice number\nLP-0009\nPayment method\nVisa - 4242\nReceipt #2041-7733\nDec 3, 2026 - Jan 3, 2027\nLamps Plus monthly\nQty 1\n$14.99\nTotal\n$14.99\nAmount paid\n$14.99\nQuestions? Contact us at help@example.com.\nPowered by Stripe",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Receipt from Lamps Plus\nAmount paid $14.99\nDate paid Dec 3, 2026\nPayment method Visa 4242\nSummary\nLamps Plus x 1 $14.99\nIf you have any questions, visit our support site.",
+  },
+  {
+    subject: "Your receipt from Apple.",
+    body: "Receipt\nAPPLE ACCOUNT\nperson@example.com\nDATE\nDec 3, 2026\nORDER ID\nMK2LX\nBILLED TO\nVisa .... 4242\nApp Store\nLamps Plus\nPremium (Monthly)\nRenews Jan 3, 2027\n$14.99\nReport a Problem\nSubtotal\n$14.99\nTax\n$1.20\nTOTAL\n$16.19\nIf you have any questions about your bill, visit support. Learn how to manage your subscriptions.",
+  },
+  {
+    subject: "Your Google Play Order Receipt from Dec 3, 2026",
+    body: "Google Play\nThank you\nYou've purchased a subscription from Lamps Plus on Google Play.\nOrder number: GPA.3300-1111\nOrder date: Dec 3, 2026 9:12:44 AM GMT+1\nYour account: person@example.com\nItem Price\nLamps Plus Premium (Lamps Plus) $14.99/month\nTotal: $14.99/month\nPayment method:\nVisa-4242\nBy subscribing, you authorize us to charge you the subscription cost automatically each month until canceled. You can cancel at any time.",
+  },
+  {
+    subject: "Receipt for Your Payment to Lamps Plus",
+    body: "Hello, Alex Example\nYou paid $14.99 USD to Lamps Plus\nIt may take a few moments for this transaction to appear in your account.\nTransaction ID\n8XY11\nTransaction date\nDec 3, 2026 09:12:44 PST\nMerchant\nLamps Plus\nDescription\nUnit price\nQty\nAmount\nLamps Plus monthly\n$14.99 USD\n1\n$14.99 USD\nSubtotal\n$14.99 USD\nTotal\n$14.99 USD\nPayment\n$14.99 USD",
+  },
+  {
+    subject: "You sent an automatic payment to Lamps Plus",
+    body: "You sent an automatic payment of $14.99 USD to Lamps Plus.\nIf you did not authorize this payment, tell us.",
+  },
+  {
+    subject: "Your Amazon.com order of Lamps Plus",
+    body: "Hello Alex,\nThank you for your order.\nOrder #112-0000\nPlaced on December 3, 2026\nLamps Plus membership\nItem subtotal: $14.99\nTax: $0.00\nOrder total: $14.99\nTo learn more about ordering, go to Ordering.",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Thanks for your order, Alex!\nYour order total\n$14.99\nVisa ending in 4242",
+  },
+  {
+    subject: "Your Lamps Plus invoice",
+    body: "Lamps Plus\nThank you for your purchase!\nYour order\nProduct Price\nLamps Plus (monthly) US$14.99\nSubtotal US$12.49\nVAT US$2.50\nAmount paid US$14.99\nPayment method Visa ending in 4242\nNext payment January 3, 2027 for US$14.99\nPaddle.com is the merchant of record for this order.",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Lamps Plus monthly\nTotal $14.99\nPaid December 3\nPayment method Visa 4242",
+  },
+  { subject: "Your receipt", body: "Lamps Plus monthly\nTotal $14.99\nPayment method Visa 4242" },
+  { subject: "Your payment to Lamps Plus was successful", body: "Hi Alex,\nLamps Plus monthly plan\n$14.99" },
+  { subject: "Payment received", body: "Lamps Plus, monthly plan.\nAmount: $14.99\nThank you!" },
+  {
+    subject: "Lamps Plus",
+    body: "Hi Alex,\nWe've successfully charged $14.99 to your card ending in 4242 for Lamps Plus.\nYour subscription renews automatically on January 3, 2027.",
+  },
+  { subject: "Lamps Plus", body: "Your free trial of Lamps Plus has ended and we charged your card $14.99." },
+  {
+    subject: "Lamps Plus",
+    body: "Your trial of Lamps Plus ended on December 3. You have been charged $14.99. From now on you will be charged each month.",
+  },
+  { subject: "Lamps Plus", body: "Your payment of $14.99 for Lamps Plus was successful." },
+  { subject: "Lamps Plus", body: "We have received your payment of $14.99 for Lamps Plus. Thank you." },
+  { subject: "Lamps Plus", body: "$14.99 was charged to your Visa card for Lamps Plus on 12/03/2026." },
+  {
+    subject: "Lamps Plus",
+    body: "Your receipt\nLamps Plus $14.99\nLamps Cloud $5.00\nTotal $19.99\nPaid with Visa 4242",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Date\nPlan\nPaid\nDecember 3, 2026\nLamps Plus\nYes\nTotal\n$14.99\nStatus\nPaid",
+  },
+  { subject: "Invoice LP-9 paid", body: "Lamps Plus\nTotal $14.99\nAmount paid $14.99\nAmount due $0.00" },
+  {
+    subject: "Your order is confirmed",
+    html: "<h1>Thank you for your purchase</h1><table><tr><td><p>Lamps Plus</p></td><td><p>$14.99</p></td></tr><tr><td><p>Total</p></td><td><p>$14.99</p></td></tr></table><p>You can ask for a refund within 14 days.</p>",
+  },
+  { subject: "Lamps Plus", body: "You were charged $14.99 (you saved $5.00) for Lamps Plus." },
+  { subject: "Lamps Plus", body: "You paid $14.99 for Lamps Plus. Upgrade to the family plan for $24.99." },
+  { subject: "Lamps Plus", body: "Lamps Plus\nTotal (incl. VAT): $14.99\nPaid on December 3, 2026" },
+  {
+    subject: "Lamps Plus",
+    body: "Hi Will,\nThis is a receipt for your Lamps Plus subscription. No payment is due.\nAmount: $14.99\nDate: December 3, 2026",
+  },
+  {
+    subject: "Your Lamps Plus receipt",
+    body: "Hi Alex,\n\nThis email confirms your payment of $14.99 for Lamps Plus on December 3, 2026.\nThe Lamps team",
+  },
+  {
+    subject: "Payment confirmation",
+    body: "We received your payment.\nAmount\n$14.99\nCard\nVisa ending 4242\nIf you have questions, reply to this email.",
+  },
+  {
+    subject: "[Lamps Plus] Payment Receipt",
+    body: "We received payment for your Lamps Plus subscription. Thanks for your business!\nQuestions? Visit https://example.com/contact.\n------------------------------------\nLAMPS RECEIPT - PERSONAL SUBSCRIPTION\nPlan: Pro\nAmount: USD $14.99\nCharged to: Visa (4*** **** **** 4242)\nTransaction ID: CH_11\nDate: 03 Dec 2026 09:11AM PST\nFor service through: 2027-01-02\n------------------------------------",
+  },
+  {
+    subject: "Your Lamps Plus Receipt",
+    body: "Lamps Plus Premium\nMonthly subscription\n$14.99\nTotal charged\n$14.99\nPayment date\nDec 3, 2026\nYou can cancel any time in your account settings.",
+  },
+  {
+    subject: "Thanks for your payment",
+    body: "Hi Alex\nThanks for being a member. We have charged your card $14.99.\nYour next billing date is January 3, 2027.",
+  },
+  {
+    subject: "Your Lamps Plus subscription has been renewed",
+    body: "Your subscription was renewed on December 3, 2026. Your card was charged $14.99.\nIt will renew again on January 3, 2027 for $14.99.",
+  },
+  {
+    subject: "Lamps Plus invoice",
+    body: "INVOICE\nInvoice number LP-1\nIssue date Dec 3, 2026\nDue date Dec 3, 2026\nLamps Plus\n$14.99 paid on December 3, 2026\nDescription Qty Unit price Amount\nLamps Plus 1 $14.99 $14.99\nTotal $14.99\nAmount due $0.00",
+  },
+  {
+    subject: "Order confirmation",
+    body: "Hi Alex, thank you for your purchase! Your order total was $14.99.\nLamps Plus",
+  },
+  {
+    subject: "Your Amazon Prime membership",
+    body: "Thank you for being a member of Lamps Plus. Your membership fee of $14.99 was charged to your Visa on December 3, 2026.",
+  },
+  {
+    subject: "Receipt",
+    body: "Merchant: Lamps Plus\nSubtotal: $13.49 | Tax: $1.50 | Total: $14.99\nPaid via PayPal",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Payment successful\nYou've paid $14.99 to Lamps Plus.\nNeed a refund? Contact support.",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Your receipt from Lamps Plus.\nTotal paid: $14.99. All sales are final and no refunds are given.",
+  },
+  {
+    subject: "We've received your payment",
+    body: "Hello Alex, thanks for your payment for Lamps Plus.\nPayment amount: $14.99\nPayment date: December 3, 2026\nPayment method: Mastercard 4242",
+  },
+  { subject: "Your purchase from Lamps Plus", body: "Purchase confirmed\nLamps Plus\n$14.99\nPaid Dec 3" },
+  {
+    subject: "Lamps Plus",
+    body: "Thank you for your payment. Your plan: Lamps Plus. Total: $14.99. If your payment failed before, you can ignore that mail.",
+  },
+  {
+    subject: "Your Lamps Plus receipt",
+    body: "Here's your receipt for Lamps Plus.\nPlan\nMonthly\nBilling period\nDec 3 - Jan 3\nAmount billed\n$14.99",
+  },
+  {
+    subject: "Your Lamps Plus bill is paid",
+    body: "Hi Alex,\nThanks, we got your payment of $14.99 on December 3, 2026.\nLamps Plus",
+  },
+  {
+    subject: "Lamps Plus receipt for December",
+    body: "Billed to: Alex\nLamps Plus Standard plan\nService period 12/3/26 - 1/2/27\n$14.99\nTotal\n$14.99",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Payment complete\nMerchant\nLamps Plus\nAmount\n$14.99 USD\nFunding source\nVisa 4242",
+  },
+  {
+    subject: "Your subscription payment",
+    body: "Your monthly payment to Lamps Plus was processed on December 3, 2026. Amount: $14.99.",
+  },
+  {
+    subject: "Tax invoice",
+    body: "Tax Invoice / Receipt\nLamps Plus Pty\nLamps Plus monthly x1\n$13.63\nGST\n$1.36\nTotal incl. GST\n$14.99\nPayment received - thank you",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Dear Alex Example,\nYour card ending in 4242 has been charged $14.99 for your monthly Lamps Plus membership. To cancel, visit your account before January 3, 2027.",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Order summary\nLamps Plus\n$14.99\nOrder total\n$14.99\nPaid with\nVisa 4242",
+  },
+  {
+    subject: "You've been billed",
+    body: "We billed your Visa $14.99 for Lamps Plus. The next bill comes on January 3, 2027.",
+  },
+  {
+    subject: "Lamps Plus Payment Received",
+    body: "This is a confirmation that we have received your payment. Payment details\nAmount: $14.99\nPlan: Lamps Plus\nNext charge: $14.99 on January 3, 2027",
+  },
+  {
+    subject: "Receipt #1-22",
+    body: "Lamps Plus Inc.\nReceipt #1-22\nLamps Plus Pro (per seat)\n1 x $14.99\nSubtotal $14.99\nTotal $14.99\nAmount charged $14.99\nManage subscription",
+  },
+  {
+    subject: "Your receipt from Lamps Plus",
+    body: "Lamps Plus\n$14.99\nPaid 3 December 2026\nAmount paid\n$14.99\nDate paid\n3 December 2026\nPayment method\nApple Pay (Visa 4242)\nInvoice history | Billing settings\nSomething wrong with the email? View it in your browser.",
+  },
+  {
+    subject: "Your Lamps Plus Membership Fee Charge",
+    body: "Hello Alex Example,\nThanks for being a Lamps Plus member. On December 3, 2026 your card was charged $14.99 for your monthly membership. If you want to end your membership, visit Your Account.",
+  },
+  {
+    subject: "You have authorised a payment to Lamps Plus",
+    body: "You paid $14.99 USD to Lamps Plus.\nView your payment details",
+  },
+  {
+    subject: "Your Lamps Plus payment receipt",
+    body: "Order ID: LP-1\nDate: 12/03/2026\nLamps Plus Premium: $14.99\nTotal: $14.99\nCard: Visa ****4242",
+  },
+  {
+    subject: "Lamps Plus: payment successful",
+    body: "Your subscription continues.\nAmount: $14.99\nNext payment: January 3, 2027",
+  },
+  {
+    subject: "Thank you for your purchase",
+    body: "Lamps Plus Yearly\n1 × $14.99\nSubtotal\n$14.99\nTaxes\n$0.00\nTotal\n$14.99 USD",
+  },
+  {
+    subject: "Receipt for your subscription",
+    body: "Hey Alex!\nWe just charged your card for Lamps Plus. Here are the details:\nTotal: $14.99\nCard: 4242\nSee you around.",
+  },
+  {
+    subject: "Lamps Plus",
+    body: "Your bank statement will show LAMPS.\nYou have successfully paid $14.99 for one month of Lamps Plus.",
+  },
+  {
+    subject: "Invoice paid",
+    body: "We've received your payment of $14.99 for invoice LP-1. Your next invoice will be issued on January 3, 2027. Lamps Plus",
+  },
+];
+
+const withoutCharge = [
+  "You paid $14.99 for Lamps Plus. We have many lamps. You can see them all. We are here to help. It is easy to reach us. A refund of $14.99 was issued.",
+  "Here is your quote for Lamps Plus.\nTotal $14.99",
+  "Quote for Lamps Plus: $14.99 a month. Valid until January 3.",
+  "Your estimate\nLamps Plus $14.99\nTotal $14.99",
+  "Someone sent you a gift membership of Lamps Plus, worth $14.99.",
+  "Dana paid $14.99 for your gift membership of Lamps Plus.",
+  "Your Lamps Plus gift card\nAmount $14.99",
+  "Get Lamps Plus for only $14.99 a month.",
+  "Special offer\nLamps Plus $14.99 a month\nStart today",
+  "We miss you. Lamps Plus for $14.99 a month",
+  "Welcome to Lamps Plus. Your plan costs $14.99 a month.",
+  "Welcome to Lamps Plus!\nMonthly plan $14.99",
+  "The price of Lamps Plus changes to $14.99 a month.",
+  "Price change\nOld price $9.99\nNew price $14.99\nLamps Plus",
+  "Your payment of $14.99 is scheduled for January 3. Lamps Plus",
+  "Scheduled payment\nLamps Plus\nTotal $14.99\nDate January 3, 2027",
+  "You'll be charged $14.99 for Lamps Plus on January 3.",
+  "We'll charge $14.99 for Lamps Plus on January 3.",
+  "We’ll charge your card $14.99 for Lamps Plus.",
+  "Lamps Plus is set to renew for $14.99.",
+  "We are going to bill $14.99 for Lamps Plus.",
+  "We're about to charge you $14.99 for Lamps Plus.",
+  "Your card will be billed and $14.99 charged for Lamps Plus.",
+  "Your Visa card is charged $14.99 for Lamps Plus every month.",
+  "Amount due $14.99. Pay by January 3. Lamps Plus",
+  "Lamps Plus invoice\nAmount due\n$14.99\nPay by January 3",
+  "Lamps Plus\nTotal $14.99\nDue on receipt",
+  "Lamps Plus\nTotal $14.99\nPayable upon receipt",
+  "Lamps Plus\nTotal $14.99\nPay now",
+  "Your payment of $14.99 for Lamps Plus didn't go through.",
+  "Your payment of $14.99 for Lamps Plus was not successful.",
+  "Your bank rejected the payment of $14.99 for Lamps Plus.",
+  "There was a problem with your payment of $14.99 for Lamps Plus.",
+  "Thank you for your order of Lamps Plus.\nTotal $14.99\nYour payment was declined.",
+  "Lamps Plus\nTotal $14.99\nPayment failed",
+  "Lamps Plus\nTotal\n$14.99\nStatus\nFailed",
+  "We returned $14.99 to your card for Lamps Plus.",
+  "We reimbursed $14.99 for Lamps Plus.",
+  "Your payment of $14.99 for Lamps Plus was voided.",
+  "You paid $14.99 for Lamps Plus. We have refunded this payment.",
+  "You paid $14.99 for Lamps Plus.\nRefund issued December 3, 2026",
+  "Lamps Plus receipt\nTotal $14.99\nRefunded $14.99",
+  "You have not been charged. Lamps Plus is $14.99 a month.",
+  "You have not been charged $14.99 for Lamps Plus.",
+  "You haven't been charged for Lamps Plus.\nTotal $14.99",
+  "Lamps Plus receipt\nTotal $14.99\nYou have not been charged",
+  "Amount paid $0.00\nPrice after the trial $14.99\nLamps Plus",
+  "Lamps Plus receipt\nLamps Plus $14.99\nDiscount -$14.99\nTotal $0.00",
+  "Thank you for your payment for Lamps Plus.\nSubtotal $14.99\nTotal: $0",
+  "Thank you for your order of Lamps Plus.\nPrice $14.99\nTotal\n0,00 €",
+  "You paid $0.00 today for Lamps Plus. After the trial you pay $14.99 a month.",
+  "Your payment of $14.99 for Lamps Plus is being processed.",
+  "Lamps Plus\nTotal $14.99\nYour payment is being processed",
+  "Lamps Plus\nTotal $14.99\nAuthorised, not captured",
+  "Lamps Plus\nAuthorized $14.99\nStatus pending",
+  "Lamps Plus\nTotal $14.99\nPaid\nNo",
+  "Lamps Plus\nTotal $14.99\nPaid: not yet",
+  "Invoice\nPlan\nPaid\nAmount\nLamps Plus\nNo\n$14.99",
+  "Lamps Plus\nTotal $14.99\nUnpaid",
+  "You paid $9.99 for Lamps Plus. Upgrade to the family plan for $14.99.",
+  "You paid $9.99 for Lamps Plus and can upgrade to the family plan for $14.99.",
+  "You paid $9.99 for Lamps Plus, then $14.99 a month.",
+  "You paid $9.99 for Lamps Plus. Family plan: $14.99 a month.",
+  "Lamps Plus receipt\nTotal $9.99\nPaid December 3\nFamily plan $14.99\nUpgrade now",
+  "You paid $9.99 for Lamps Plus instead of $14.99.",
+  "Lamps Plus receipt\nPaid $9.99\nNext payment January 3, 2027\n$14.99",
+  "Lamps Plus receipt\nPaid $9.99\nNext payment\n$14.99",
+  "Your payment for\nLamps Plus of $14.99 is\nscheduled for\nJanuary 3.",
+  "Your payment method on file, Visa 4242, will be charged\n$14.99 on January 3 for Lamps Plus",
+  "We were not able to charge your card for the\nLamps Plus plan, $14.99.",
+  "If your payment of $14.99 was successful, Lamps Plus starts today.",
+  "Have you paid $14.99 for Lamps Plus?",
+  "You received a payment of $14.99 from Lamps Plus.",
+  "You have been paid $14.99 by Lamps Plus.",
+  "Complete your order of Lamps Plus.\nYour order total\n$14.99",
+  "Thanks in advance for your payment of $14.99 for Lamps Plus.",
+  "You'll get a receipt after we charge $14.99 for Lamps Plus.",
+  "We tried to charge $14.99 for Lamps Plus.",
+  "Lamps Plus\nTotal $14.99\nThis payment will be taken on January 3.",
+  "Your Lamps Plus subscription will renew soon.\nPlan Lamps Plus\nTotal $14.99",
+  "Lamps Plus\nTotal $14.99\nPaid $5.00\nBalance due $9.99",
+  "Pro forma invoice\nLamps Plus\nTotal $14.99",
+  "Your trial of Lamps Plus is free. Total due today $0.00. Then $14.99 a month.",
+  "Your trial has started. You were charged $0.00.\nLamps Plus\nAfter trial $14.99",
+  "Trial receipt\nLamps Plus Monthly\nToday\n$0.00\nFrom January 3, 2027\n$14.99",
+  "Your card was declined for the $14.99 payment to Lamps Plus.",
+  "We were unable to process your payment.\nLamps Plus\nAmount $14.99",
+  "Payment unsuccessful\nLamps Plus\nAmount: $14.99\nPlease update your card.",
+  "Action needed: update your payment method\nLamps Plus\n$14.99",
+  "Your payment of $14.99 to Lamps Plus has been cancelled.",
+  "Your payment of $14.99 to Lamps Plus was reversed.",
+  "Lamps Plus canceled your payment of $14.99.",
+  "We've issued a refund of $14.99 for Lamps Plus.",
+  "Your refund of $14.99 will arrive within 5 days. Lamps Plus",
+  "A credit of $14.99 was applied to your Lamps Plus account.",
+  "Money back: $14.99 is on its way to your card for Lamps Plus.",
+  "Reminder: your Lamps Plus subscription renews on January 3, 2027.\nAmount\n$14.99",
+  "Your Lamps Plus renewal\nPlan Pro\nPrice $14.99\nRenewal date January 3, 2027\nCard Visa 4242",
+  "Your annual plan renews soon. The card ending 4242 will be charged.\nTotal $14.99\nLamps Plus",
+  "Beginning January 3, your Lamps Plus price will be $14.99.",
+  "We're updating our prices. You paid $9.99 until now, and from January you pay $14.99 for Lamps Plus.",
+  "Your current price is $9.99. Your new price is $14.99. Lamps Plus",
+  "Paid plans start at $14.99 a month. Lamps Plus",
+  "Lamps Plus Paid plan: $14.99 a month",
+  "Lamps Plus Pro\n$14.99 billed monthly\nLamps Plus Max\n$24.99 billed monthly",
+  "Only $14.99, billed annually. Lamps Plus",
+  "Buy Lamps Plus today and pay $14.99.",
+  "Thank you for your interest in Lamps Plus. Plans: Basic $14.99, Pro $24.99.",
+  "Thank you for trying Lamps Plus. Keep it for $14.99 a month.",
+  "Invoice LP-1\nLamps Plus\nTotal $14.99\nDue date January 3, 2027",
+  "Your invoice is ready\nLamps Plus\nTotal $14.99\nView invoice",
+  "New invoice from Lamps Plus\n$14.99\nDue December 3, 2026",
+  "Please pay $14.99 for Lamps Plus.",
+  "Lamps Plus sent you a payment request of $14.99.",
+  "You requested a payment of $14.99 from Lamps Plus.",
+  "Your order of Lamps Plus is waiting for payment.\nTotal $14.99",
+  "We received your order of Lamps Plus.\nTotal $14.99\nWe will charge your card when it ships.",
+  "Thank you for your order of Lamps Plus.\nTotal $14.99\nYour card will be charged when it ships.",
+  "A temporary authorization of $14.99 was placed on your card for Lamps Plus.",
+  "Your bill for Lamps Plus is $14.99.",
+  "Your bill is ready.\nLamps Plus\nAmount $14.99\nAutopay on January 3",
+  "Save $14.99 when you renew Lamps Plus.",
+  "You saved $14.99 with Lamps Plus this month.",
+  "You were charged $9.99, which is $14.99 less than others pay for Lamps Plus.",
+  "Your friend was charged $9.99. Lamps Plus normally costs $14.99.",
+  "The merchant tried to charge $14.99 for Lamps Plus, but your card is locked.",
+  "We stopped a charge of $14.99 from Lamps Plus.",
+  "Was $14.99 charged to your card by Lamps Plus by mistake? Tell us.",
+  "No charge was made. Lamps Plus $14.99",
+  "Lamps Plus $14.99\nNothing was charged today",
+  "Lamps Plus $14.99\nNo payment was taken",
+  "Lamps Plus: a payment of $14.99 has expired.",
+  "Payment status: declined\nLamps Plus $14.99",
+  "Dispute opened\nYou disputed the charge of $14.99 from Lamps Plus.",
+  "Your Lamps Plus subscription is paused. You paid nothing this month. Usual price $14.99.",
+  "Payment method updated\nVisa 4242\nLamps Plus plan\n$14.99 a month",
+  "You cancelled Lamps Plus. Your plan was $14.99 a month.",
+  "Your subscription is confirmed\nLamps Plus\n$14.99 a month\nFirst payment January 3, 2027",
+  "Subscription started\nLamps Plus\nTotal $14.99\nFirst charge on January 3, 2027",
+  "You will be charged on January 3, 2027.\nLamps Plus\nTotal $14.99",
+  "Lamps Plus\nTotal $14.99\nBilling starts January 3, 2027",
+  "Lamps Plus\nTotal $14.99\nWill be paid with Visa 4242",
+  "Lamps Plus\nTotal $14.99\nTo be paid by December 3",
+  "Lamps Plus\nPaid by December 3 or it stops\nTotal $14.99",
+  "Here is what others paid: $14.99 for Lamps Plus.",
+  "Example receipt\nLamps Plus\nTotal $14.99\nPaid December 3",
+  "Your cart\nLamps Plus $14.99\nTotal $14.99\nCheckout",
+  "Lamps Plus wants to charge you $14.99. Approve it in your bank app.",
+  "Your free month of Lamps Plus ends on January 3. Your plan continues at $14.99 a month.",
+  "Heads up: $14.99 leaves your account on January 3 for Lamps Plus.",
+  "Your Lamps Plus payment bounced.\nAmount $14.99",
+  "Insufficient funds\nLamps Plus\nAmount $14.99",
+  "Your card has expired.\nLamps Plus\nTotal $14.99",
+  "Payment method declined\nPlan\nLamps Plus\n$14.99",
+  "We've cancelled your order.\nLamps Plus\nTotal $14.99",
+  "Order cancelled\nLamps Plus\nOrder total $14.99",
+  "Your money is on its way: we sent back $14.99 for Lamps Plus.",
+  "We are returning your payment of $14.99 for Lamps Plus.",
+  "We took nothing from your card. Lamps Plus $14.99",
+  "Thank you for your order.\nLamps Plus\nTotal $14.99\nPay in store",
+  "Thank you for your order.\nLamps Plus\nTotal $14.99\nPayment: cash on delivery",
+  "Thank you for your order.\nLamps Plus\nTotal $14.99\nPayment status: awaiting payment",
+  "Invoice LP-1 is open.\nLamps Plus\nTotal $14.99",
+  "Please find attached your invoice of $14.99 for Lamps Plus.",
+  "Thanks for your payment. Next month you pay $14.99 for Lamps Plus.",
+  "Thanks for your payment.\nNext month\n$14.99\nLamps Plus",
+  "We received your payment of $9.99.\nLamps Plus Max\n$14.99 a month\nSwitch now",
+  "We received your payment of $9.99. New: Lamps Plus Max for $14.99.",
+  "You paid $9.99 for Lamps Plus. Others who bought it also like Lamps Max, $14.99.",
+  "Total charged: $0. Regular price: $14.99. Lamps Plus",
+  "100% off\nLamps Plus\n$14.99\nYou pay\n$0.00",
+  "Free with your phone plan: Lamps Plus, normally $14.99 a month. Nothing to pay.",
+  "Your renewal of Lamps Plus did not succeed. Amount: $14.99.",
+  "Your Lamps Plus membership lapsed because we never received $14.99.",
+  "Your payment for Lamps Plus is late.\nTotal $14.99",
+  "The $14.99 you paid for Lamps Plus is on its way back to you.",
+  "We'll email a receipt once your payment for Lamps Plus clears.\nTotal $14.99",
+  "Dana has paid for your Lamps Plus subscription.\nTotal $14.99",
+  "You sent an invoice for $14.99 to Lamps Plus.",
+  "Lamps Plus received your payment request for $14.99.",
+  "Ihre Zahlung von $14.99 an Lamps Plus ist fehlgeschlagen.",
+  "Lamps Plus\nTotal $14.99\nStatus: not paid",
+  "Your payment of $14.99 for Lamps Plus is under review.",
+  "Your payment of $14.99 for Lamps Plus was blocked.",
+  "Your payment of $14.99 for Lamps Plus needs your approval.",
+  "Your bank said no to the payment of $14.99 for Lamps Plus.",
+  "The payment of $14.99 for Lamps Plus has not been completed.",
+  "Lamps Plus: please confirm the payment of $14.99.",
+  "Confirm your purchase\nLamps Plus\nTotal $14.99\nConfirm",
+  "You are one step away.\nLamps Plus\nTotal $14.99",
+  "You left something behind.\nLamps Plus\n$14.99",
+  "Someone gave you Lamps Plus.\nValue $14.99",
+  "Your payment of $14.99 for Lamps Plus goes out on January 3.",
+  "We plan to charge $14.99 for Lamps Plus.",
+  "Your subscription is now $14.99 a month. Lamps Plus",
+  "Thanks for your payment of $9.99. As of January, Lamps Plus is $14.99.",
+  "You paid $9.99. The full price of Lamps Plus is $14.99.",
+  "Thank you for your payment.\nLast month $9.99\nThis month $14.99 will be billed\nLamps Plus",
+  "Thank you for your donation pledge of $14.99 to Lamps Plus.",
+  "Thank you for your order of Lamps Plus.\nTotal $14.99\nBank transfer: please send the money within 7 days.",
+  "Lamps Plus credited $14.99 to your account.",
+  "You were charged $14.99 by mistake for Lamps Plus and we gave it back.",
+  "The charge of $14.99 for Lamps Plus was dropped.",
+  "The charge of $14.99 for Lamps Plus was removed.",
+  "Your payment of $14.99 for Lamps Plus was undone.",
+  "Chargeback received\nLamps Plus\nTotal $14.99",
+  "Lamps Plus\nTotal $14.99\nPayment outstanding",
+  "Lamps Plus\nTotal $14.99\nPaid 0 of 1",
+  "Lamps Plus\nTotal $14.99\nPaid $0.00",
+  "Lamps Plus statement\nCharges $14.99\nPayments $0.00\nBalance $14.99",
+  "Limit of $14.99 set for Lamps Plus.",
+  "Lamps Plus members have paid $14.99 since 2020.",
+  "Your payment for Lamps Plus was received, but $14.99 is still missing.",
+  "We received $9.99 of $14.99 for Lamps Plus.",
+  "Your order total for Lamps Plus is $14.99. Place your order now.",
+];
+
+test("a receipt in the form that shops use proves its charge", async () => {
+  const found = await eachAlone(receipts);
+  assert.deepEqual(
+    receipts.filter((_, index) => !found[index]?.title.endsWith("a month, last charged December 3")),
+    [],
+  );
+});
+
+test("a mail about a payment that did not happen never says that anything was charged", async () => {
+  const mails = ["Your Lamps Plus receipt", "News about Lamps Plus"].flatMap((subject) =>
+    withoutCharge.map((body) => ({ subject, body })),
+  );
+  const found = await eachAlone(mails, {}, (key) => ({ [key]: cancelledOn(noon(2026, 11, 20)) }));
+  const wrong = found.flatMap((one, index) =>
+    one && (one.facts.lastCharge || one.facts.complaint || /charged/i.test(one.title)) ? [mails[index]] : [],
+  );
+  assert.deepEqual(wrong, []);
+});
+
+test("a subject that undoes the payment or puts it in the future proves no charge", async () => {
+  const subjects = [
+    "Your payment failed",
+    "Refund for your payment to Lamps Plus",
+    "Your upcoming payment",
+    "Your payment is scheduled",
+    "Your quote",
+  ];
+  const mails = subjects.map((subject) => ({ subject, body: "Lamps Plus\nTotal $14.99\nVisa 4242" }));
+  const found = await eachAlone(mails);
+  assert.deepEqual(
+    found.map((one) => one?.title),
+    subjects.map(() => "$14.99 a month"),
+  );
+});
+
+test("the price and the earlier price come only from mails that prove a charge", async () => {
+  const older = (body: string) => mail("example.com", { at: noon(2026, 11, 3), body });
+  await all(
+    [
+      ["Lamps Plus is now $9.99 a month. Get it today.", "$9.99"],
+      ["Thank you for your payment for Lamps Plus.\nTax $1.50\nTotal $20.00", "$1.50"],
+      ["We refunded $5.00 for Lamps Plus.", "$5.00"],
+      ["Your payment of $9.99 for Lamps Plus was declined.", "$9.99"],
+    ] as const,
+    async ([body, priceBefore]) => {
+      const { found } = await scan([mail("example.com"), older(body)], () => [
+        { messages: [0, 1], priceBefore },
+      ]);
+      assert.equal(only(found).title, "$14.99 a month, last charged December 3", body);
+    },
+  );
+  const offer = mail("example.com", { body: "Lamps Plus goes up to $19.99 a month on January 3." });
+  const { found } = await scan([offer, older("You paid $14.99 for Lamps Plus on November 3, 2026.")], () => [
+    { messages: [0, 1], price: "$19.99", lastCharge: "November 3, 2026" },
+  ]);
+  assert.equal(only(found).title, "$14.99, last charged November 3");
+});
+
+test("an advert after the cancellation asks for no money back", async () => {
+  const done = { "example.com lampsplus": cancelledOn(noon(2026, 11, 20)) };
+  const body = "We miss you. Lamps Plus for $14.99 a month";
+  const { title, facts } = only((await scan([mail("example.com", { body })], undefined, { done })).found);
+  assert.deepEqual([title, facts.complaint, facts.lastCharge], ["$14.99 a month", undefined, undefined]);
+});
+
+test("each price of a receipt with several items is proven, and a yearly plan and a repeated receipt too", async () => {
+  const body = "Your receipt\nLamps Plus $9.99\nLamps Cloud $5.00\nTotal $14.99\nPaid December 3";
+  for (const price of ["$9.99", "$5.00", "$14.99"]) {
+    const [found] = await eachAlone([{ body }], { price });
+    assert.equal(found?.title, `${price} a month, last charged December 3`);
+  }
+  const yearly = mail("example.com", { body: "Lamps Plus yearly\nTotal $99.00\nPaid December 3" });
+  const { found } = await scan([yearly, { ...yearly, id: "bbbbffffffffffff" }], () => [
+    { messages: [0, 1], price: "$99.00", period: "year" },
+  ]);
+  assert.equal(only(found).title, "$99.00 a year, last charged December 3");
+});
+
+test("a long mail that is built to be slow is read within one second", async () => {
+  const pieces = [
+    "Paid. ",
+    "a.\n",
+    "Total $14.99\n",
+    "payment ",
+    "will charge ",
+    "not a ",
+    "$1",
+    "receipt ",
+    "1",
+    "you paid ",
+    "refund ",
+    "$14.99, ",
+    "Dec 3 ",
+    "1'000",
+  ];
+  const prices = Array.from({ length: 1500 }, (_, index) => `$${index + 1}.99`);
+  const bodies = [
+    ...pieces.map((piece) => piece.repeat(Math.ceil(12_000 / piece.length)).slice(0, 12_000)),
+    prices.join(" "),
+    prices.join("\n"),
+    `You paid ${prices.join(", ")}`,
+  ];
+  for (const body of bodies) {
+    const mails = [mail("example.com", { body })];
+    const started = performance.now();
+    await scan(mails);
+    assert.ok(performance.now() - started < 1000, body.slice(0, 20));
+  }
+});
+
 test("a receipt that also names the next payment still proves its own charge", async () => {
   await all(
     [
@@ -466,7 +1066,17 @@ test("a name that does not fit the sending domain needs the person's word", asyn
       ["Netflix", "mail.netflix.com", false],
       ["Netflix", "example.com", true],
       ["Lamps Plus", "lampsplus.com", false],
-      ["Example Lamps", "example.com", false],
+      ["LAMPS-PLUS!", "lampsplus.com", false],
+      ["Example Lamps", "example.com", true],
+      ["Lamps Example", "example.com", true],
+      ["New Relic", "new.com", true],
+      ["New Relic", "relic.com", true],
+      ["The New York Times", "the.com", true],
+      ["Netflix", "netflix.top", true],
+      ["Netflix", "netflix.co", true],
+      ["Netflix", "netflix.com.au", true],
+      ["Netflix", "net-flix.com", true],
+      ["HP", "hp.com", true],
       ["Netflix", "netflix.example.com", true],
       ["Netflix", "netflix-billing.com", true],
       ["Net Flix", "net.flix.example.com", true],
@@ -631,6 +1241,8 @@ test("a payment joins nothing that it does not surely belong to", async () => {
   const inEuro = { body: "Thank you for your payment for Lamps Plus: 14,99 €" };
   const cases: [string, TestMail[], number][] = [
     ["a stranger's domain", [mail("example.com")], 2],
+    ["a domain with the first word of the name", [mail("lamps.com")], 2],
+    ["a domain with the last word of the name", [mail("plus.com")], 2],
     ["an unsigned mail", [mail("lampsplus.com", { headers: {} })], 2],
     ["a store", [mail("email.apple.com", fromStore)], 2],
     ["another currency", [mail("lampsplus.com", inEuro)], 2],
@@ -738,12 +1350,12 @@ test("stores lead to their own fixed page, and only signed mail opens it", async
     ].map((store) => store as [string, string, string]),
     async ([user, domain, link]) => {
       const from = `Store <${user}@${domain}>`;
-      const { site, facts } = await placeOf(domain, { from });
+      const { site, made } = await placeOf(domain, { from });
       assert.equal(site, new URL(link).host);
-      assert.equal(facts.link, link);
+      assert.equal(made.start, link);
       const unsigned = await placeOf(domain, { from, headers: {} });
       assert.equal(unsigned.site, undefined);
-      assert.equal(unsigned.facts.link, link);
+      assert.equal(unsigned.made.start, link);
     },
   );
 });
@@ -818,8 +1430,6 @@ test("an unsigned payment mail never changes what the company's own mail proves"
     morning(2026, 12, 2),
   );
 });
-
-const cancelledOn = (endedAt: number): Job => ({ ...jobWith(plan), status: "done", endedAt });
 
 test("a charge after a finished cancellation is named, with a text that asks for the money", async () => {
   const done = { "example.com lampsplus": cancelledOn(noon(2026, 11, 10)) };
@@ -1009,6 +1619,11 @@ test("without a proven sender a store still gives the person its own page", asyn
       link: "https://account.apple.com/account/manage/section/subscriptions",
     },
   ]);
+});
+
+test("mails whose sender can't be read join no group", async () => {
+  const { found, asked } = await scan([mail("example.com", { from: "Lamps, billing at example" })]);
+  assert.deepEqual([found, asked], [[], []]);
 });
 
 test("many senders are asked in small groups and each keeps its own answer", async () => {

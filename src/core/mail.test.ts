@@ -67,6 +67,15 @@ test("the text of an HTML mail is what a person sees", async () => {
   assert.equal(cut, "Hello");
 });
 
+test("a mail without an HTML part is read as plain text, however short it is", async () => {
+  const mails = ["Paid $14.99", "", "a < b > c"].map((body, index) => mail(index, { body }));
+  const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 10, body: true }));
+  assert.deepEqual(
+    result.messages.map(({ text }) => text),
+    ["Paid $14.99", "", "a < b > c"],
+  );
+});
+
 test("a mail that is built to be slow to read is read at once", { timeout: 15_000 }, async () => {
   const size = 1_000_000;
   const started = Date.now();
