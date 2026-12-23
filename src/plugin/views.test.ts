@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { planHash } from "../core/plan.ts";
+import { openState, type State } from "../core/state.ts";
+import type { Details, Plan } from "../core/types.ts";
+import { createViews } from "./views.ts";
+
+const start = Date.UTC(2026, 11, 1);
+const plan: Plan = {
+  title: "Unsubscribe from Example Shop and trash 2 emails",
+  steps: ["Send one unsubscribe request"],
+  openings: [
+    { type: "use-site", site: "www.example.com" },
+    { type: "gmail-trash", messages: ["aaaa000000000001", "aaaa000000000002"] },
+  ],
+  details: ["email"],
+  confirm: "I bought this",
+};
+const search: Plan = {
+  title: "Look in your mail",
+  steps: [],
+  openings: [{ type: "gmail-read" }],
+  details: [],
+};
+
+let folder = "";
+let state: State;
+let details: Details = {};
+let pictures: string[] = [];
+
+const views = () =>
+  createViews({
+    state,
+    features: [
+      { kind: "inbox", title: "Marketing mail", scan: { plan: search, find: async () => [] }, remove: fail },
+      { kind: "broker", title: "Data brokers", remove: fail },
+    ],
+    details: () => details,
+    hasPicture: (jobId) => pictures.includes(jobId),
+  });
+const fail = async () => ({ status: "failed" as const, summary: "" });
+
+const runOne = () => {
+  state.record("inbox", [
+    {
+      key: "shop@example.com",
+      company: "Example Shop",
+      title: "2 mails",
+      facts: { emails: 2 },
+      plan,
+      seenAt: start,
+    },
+  ]);
+  const [finding] = state.findings();
+  assert.ok(finding);
+  const { id } = state.approve(finding.id, planHash(plan), true);
+  assert.equal(state.claim(1)?.id, id);
+  return { findingId: finding.id, jobId: id };
+};
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "declawter-views-"));
+  state = openState(join(folder, "state.sqlite"), () => start);
+  details = {};
+  pictures = [];
+});
+afterEach(() => {
+  state.close();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test("the overview names the known details and never shows their values", () => {
+  details = { email: ["marisol@example.com"], city: ["Millbrook"] };
+  const { knownDetails } = views().overview();
+  assert.deepEqual(knownDetails.toSorted(), ["city", "email"]);
+  assert.doesNotMatch(JSON.stringify(views().overview()), /marisol|Millbrook/);
+});
+
+test("only features that search are listed as searches, with their approval and last run", () => {
+  assert.deepEqual(
+    views()
+      .overview()
+      .searches.map(({ kind, approved, last }) => [kind, approved, last]),
+    [["inbox", false, undefined]],
+  );
+  state.approveScan("inbox", search, planHash(search));
+  const { id } = state.startScan("inbox", search);
+  const [shown] = views().overview().searches;
+  assert.equal(shown?.approved, true);
+  assert.equal(shown?.last?.id, id);
+});
+
+test("a finding shows its plan with the hash to approve, and counts mails without naming them", () => {
+  const { findingId, jobId } = runOne();
+  const [finding] = views().findings();
+  assert.equal(finding?.id, findingId);
+  assert.deepEqual(finding?.plan, {
+    hash: planHash(plan),
+    title: plan.title,
+    steps: plan.steps,
+    opens: [
+      { type: "use-site", site: "www.example.com" },
+      { type: "gmail-trash", messages: 2 },
+    ],
+    details: ["email"],
+    confirm: "I bought this",
+  });
+  assert.equal(finding?.job?.id, jobId);
+  assert.equal(finding?.job?.status, "running");
+});
+
+test("a job shows its proof, its picture and how much was allowed and blocked", () => {
+  const { jobId } = runOne();
+  assert.deepEqual(
+    views()
+      .jobs()
+      .map(({ proven, closed, hasPicture, allowed, blocked }) => [
+        proven,
+        closed,
+        hasPicture,
+        allowed,
+        blocked,
+      ]),
+    [[false, false, false, 0, 0]],
+  );
+  pictures = [jobId];
+  const entry = { at: start, method: "GET", target: "www.example.com/", reason: "" };
+  state.addActivity(jobId, [
+    { ...entry, verdict: "allowed" },
+    { ...entry, verdict: "allowed", at: start + 1 },
+    { ...entry, verdict: "blocked", target: "ads.example.org" },
+  ]);
+  state.finish(jobId, {
+    status: "done",
+    summary: "Out",
+    proof: { prover: "within_boundary", closed: true },
+  });
+  assert.deepEqual(
+    views()
+      .jobs()
+      .map(({ proven, closed, hasPicture, allowed, blocked }) => [
+        proven,
+        closed,
+        hasPicture,
+        allowed,
+        blocked,
+      ]),
+    [[true, true, true, 2, 1]],
+  );
+  assert.deepEqual(views().activity(jobId).at(-1), { ...entry, at: start + 1, verdict: "allowed" });
+  assert.deepEqual(views().activity("another job"), []);
+});
+
+test("a step names its company, and a link that is not web or mail is left out", () => {
+  const { jobId } = runOne();
+  state.finish(jobId, {
+    status: "needs-person",
+    summary: "A code is needed",
+    steps: [
+      { reason: "Type the code", link: "https://www.example.com/code" },
+      { reason: "Write to them", link: "mailto:help@example.com" },
+      { reason: "Open this", link: "javascript:alert(1)" },
+      { reason: "Call them" },
+    ],
+  });
+  assert.deepEqual(
+    views()
+      .steps()
+      .map(({ company, reason, link }) => [company, reason, link]),
+    [
+      ["Example Shop", "Type the code", "https://www.example.com/code"],
+      ["Example Shop", "Write to them", "mailto:help@example.com"],
+      ["Example Shop", "Open this", undefined],
+      ["Example Shop", "Call them", undefined],
+    ],
+  );
+});
