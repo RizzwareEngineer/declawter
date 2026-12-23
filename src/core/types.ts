@@ -29,40 +29,37 @@ export type Plan = {
   confirm?: string;
 };
 
-export type Finding = {
-  id: string;
-  kind: Kind;
+export type Found = {
+  key: string;
   company: string;
   title: string;
   facts: Record<string, unknown>;
   plan: Plan;
-  status: "open" | "dismissed" | "gone";
-  foundAt: number;
+  seenAt: number;
 };
 
-export type JobType = "scan" | "remove" | "recheck";
+export type Finding = Omit<Found, "key"> & {
+  id: string;
+  kind: Kind;
+  status: "open" | "dismissed" | "gone";
+  cameBack: boolean;
+};
 
+export type JobStatus = "waiting" | "running" | "needs-person" | "done" | "failed";
 export type Job = {
   id: string;
-  approvalId: string;
   kind: Kind;
   findingId: string | null;
-  type: JobType;
-  status: "waiting" | "running" | "needs-person" | "done" | "failed";
-  sandbox: string | null;
+  plan: Plan;
+  status: JobStatus;
   summary: string;
   proof: Record<string, unknown>;
   createdAt: number;
+  startedAt: number | null;
   endedAt: number | null;
 };
 
-export type HumanStep = {
-  id: string;
-  jobId: string;
-  reason: string;
-  link: string | null;
-  doneAt: number | null;
-};
+export type Step = { id: string; jobId: string; reason: string; link: string | null; doneAt: number | null };
 
 export type Activity = {
   jobId: string;
