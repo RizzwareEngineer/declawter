@@ -2,7 +2,7 @@ export const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\
 
 export const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
 
-const oneAddress = /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+const oneAddress = /^[\w.!#$%&'*+/=?^`|~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 export const isAddress = (text: string) => oneAddress.test(text);
 
 export const inBatches = <Item>(items: Item[], size: number) =>

@@ -17,6 +17,7 @@ export type Result = {
   steps?: { reason: string; link?: string }[];
   quietDays?: number;
   nextPlan?: Plan;
+  asked?: string[];
 };
 
 type Wider = { ownPlan: Plan; nextPlan: Plan };
@@ -257,6 +258,14 @@ export const openState = (file: string, now: () => number = Date.now) => {
       id,
     );
 
+  const noteAsked = (address: string, at = now()) =>
+    run(
+      `insert into asked (address, at) values (?, ?)
+       on conflict (address) do update set at = max(at, excluded.at)`,
+      address.toLowerCase(),
+      at,
+    );
+
   const finish = (id: string, result: Result) =>
     together(() => {
       const { findingId: subject, plan, proof } = job(id);
@@ -280,6 +289,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
           step.link ?? null,
         );
       }
+      for (const address of result.asked ?? []) noteAsked(address);
       if (subject && result.status === "done") goneSince(subject, result.quietDays ?? 0);
       if (subject && nextPlan) {
         run("update finding set plan = ? where id = ?", JSON.stringify(nextPlan), subject);
@@ -384,13 +394,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
     restore: (id: string) => setDismissed(id, false),
     running,
     asked: () => new Map(all("select * from asked").map(({ address, at }) => [String(address), Number(at)])),
-    noteAsked: (address: string, at = now()) =>
-      run(
-        `insert into asked (address, at) values (?, ?)
-         on conflict (address) do update set at = max(at, excluded.at)`,
-        address.toLowerCase(),
-        at,
-      ),
+    noteAsked,
     addActivity,
     activityCounts: () =>
       new Map(

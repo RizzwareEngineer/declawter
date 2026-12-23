@@ -125,14 +125,14 @@ const inOrder = (found: Found[], now = Date.now()) =>
   found.map((item, place) => ({ ...item, seenAt: now - place }));
 
 const search = async (work: Work, test: TestPlaces | undefined): Promise<Search> => {
-  const brokers = await fetchRegister(work, test);
+  const { brokers, unreachable } = await fetchRegister(work, test);
   const { found, over } = findRegistered(brokers, work);
   const others = find(test, brokers);
   const hasPeople = others.some(({ key }) => key === "people-search");
   return {
     found: inOrder([...found, ...others]),
     over: [...over, ...(hasPeople ? [] : ["people-search"])],
-    note: `The register names ${brokers.length} data brokers with an email address`,
+    note: `The register gives ${brokers.length} email addresses of data brokers. Brokers without a usable one: ${unreachable}`,
   };
 };
 

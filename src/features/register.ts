@@ -7,6 +7,7 @@ import type { DetailName, Found, Known, Opening, Plan, Recipient } from "../core
 import type { TestPlaces } from "../openshell/policy.ts";
 
 export type Broker = { name: string; address: string; host: string };
+type Register = { brokers: Broker[]; unreachable: number };
 
 const columns = {
   name: /^data broker name/i,
@@ -17,7 +18,6 @@ const columns = {
 const mostInOne = 100;
 const quietDays = 365;
 const longestName = 80;
-const mostRefusedInARow = 10;
 const longestSending = 10 * 60_000;
 const day = 24 * 60 * 60_000;
 const path = "/data_broker_registry/registry.csv";
@@ -67,7 +67,7 @@ const hostOf = (cell: string) => {
   return URL.parse(/^https?:/i.test(site) ? site : `https://${site}`)?.hostname ?? "";
 };
 
-export const readRegister = (csv: string): Broker[] => {
+export const readRegister = (csv: string): Register => {
   const [head = [], ...rows] = rowsOf(csv);
   const placeOf = (column: RegExp) => head.findIndex((title) => column.test(title.trim()));
   const [name, website, address, honored] = [
@@ -77,21 +77,25 @@ export const readRegister = (csv: string): Broker[] => {
     placeOf(columns.honored),
   ];
   if ([name, website, address, honored].includes(-1)) throw new Error("The register has an unknown form");
-  const brokers = rows.flatMap((row) => {
+  const listed = rows.flatMap((row) => {
     const [mail = ""] = (row[address] ?? "")
       .toLowerCase()
       .split(/[\s,;<>()]+/)
+      .map((word) => word.replace(/^mailto:|\.+$/g, ""))
       .filter(isAddress);
     const title = cleaned(row[name] ?? "");
-    if (!mail || !title) return [];
     const count = Number((row[honored] ?? "").replace(/\D/g, ""));
-    return [{ name: title, address: mail, host: hostOf(row[website] ?? ""), count }];
+    return title ? [{ name: title, address: mail, host: hostOf(row[website] ?? ""), count }] : [];
   });
-  const seen = new Set<string>();
-  return brokers
-    .sort((a, b) => b.count - a.count || (a.address < b.address ? -1 : 1))
-    .filter(({ address: mail }) => !seen.has(mail) && seen.add(mail))
-    .map(({ count: _, ...broker }) => broker);
+  const reachable = listed
+    .filter(({ address: mail }) => mail)
+    .sort((a, b) => b.count - a.count || (a.address < b.address ? -1 : 1));
+  const brokers = [...Map.groupBy(reachable, ({ address: mail }) => mail)].map(([mail, owners]) => ({
+    name: [...new Set(owners.map((owner) => owner.name))].join(" and "),
+    address: mail,
+    host: owners[0]?.host ?? "",
+  }));
+  return { brokers, unreachable: listed.length - reachable.length };
 };
 
 export const fetchRegister = async (work: Work, test?: TestPlaces) => {
@@ -172,14 +176,13 @@ export const askRegistered = async (
   const problems = new Set<string>();
   const refused: Recipient[] = [];
   let sent = 0;
-  let inARow = 0;
   for (const recipient of next) {
-    if (Date.now() > end) problems.add("this took too long");
-    if (inARow === mostRefusedInARow) problems.add("the guard stopped too many emails");
-    if (Date.now() > end || inARow === mostRefusedInARow) break;
+    if (Date.now() > end) {
+      problems.add("this took too long");
+      break;
+    }
     const letter = { to: recipient.address, subject: opening.subject, text: filled, from };
     const { problem, isRefused, isLast } = await sendMail(work, letter);
-    inARow = isRefused ? inARow + 1 : 0;
     if (problem) problems.add(problem);
     else if (isRefused) refused.push(recipient);
     else {
@@ -203,12 +206,20 @@ export const askRegistered = async (
     };
   }
   if (refused.length === 0) return { status: "done", summary: went };
-  for (const { address } of refused) work.noteAsked(address);
+  if (refused.length > 1 && refused.length === opening.to.length) {
+    return {
+      status: "failed",
+      summary:
+        "The guard stopped every email, so nothing was sent. The email itself holds a word from your details that this plan does not share",
+    };
+  }
   return {
     status: "needs-person",
     summary: went,
-    steps: refused.map(({ name }) => ({
+    asked: refused.map(({ address }) => address),
+    steps: refused.map(({ name, address }) => ({
       reason: `Ask ${name} yourself. Its address holds a word from your details that you did not approve, so the guard stopped the email`,
+      link: `mailto:${encodeURIComponent(address).replace("%40", "@")}?subject=${encodeURIComponent(opening.subject)}`,
     })),
   };
 };

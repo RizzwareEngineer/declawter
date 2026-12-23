@@ -1339,6 +1339,22 @@ const mailing: Plan = {
 };
 const mayHaveGone = "Some of its emails may already have gone out. Try again sends only the rest";
 
+test("what a job notes as asked is saved at once, also when the job then fails", async () => {
+  const { engine, state, approve } = setUp({
+    plan: mailing,
+    feature: {
+      remove: async (work) => {
+        work.noteAsked("privacy@example.org", 5);
+        assert.deepEqual([...work.asked()], [["privacy@example.org", 5]]);
+        throw new Error("stopped");
+      },
+    },
+  });
+  approve();
+  await engine.idle();
+  assert.deepEqual([...state.asked()], [["privacy@example.org", 5]]);
+});
+
 test("a job that is cut off while it sends says that emails may have gone out", async () => {
   const late = setUp({ plan: mailing, longestJob: 40, feature: { remove: never } });
   const id = late.approve();

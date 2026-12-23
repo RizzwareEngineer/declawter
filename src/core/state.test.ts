@@ -514,6 +514,24 @@ test("a search takes a finding off the list once its deadline has passed", () =>
   );
 });
 
+test("an address that a job leaves to the person is saved as asked together with the job's steps", () => {
+  state.record("inbox", [found("shop")]);
+  const { id } = approveFirst();
+  state.claim(1);
+  state.finish(id, {
+    status: "needs-person",
+    summary: "",
+    steps: [{ reason: "Ask" }],
+    asked: ["a@example.com"],
+  });
+  assert.deepEqual([[...state.asked().keys()], state.steps().length], [["a@example.com"], 1]);
+  assert.throws(
+    () => state.finish(id, { status: "done", summary: "", asked: ["b@example.com"] }),
+    /not running/,
+  );
+  assert.deepEqual([...state.asked().keys()], ["a@example.com"]);
+});
+
 test("each address keeps the last time it was asked, whatever its letter case", () => {
   state.noteAsked("PRIVACY@example.com", start);
   state.noteAsked("privacy@example.com", start - day);

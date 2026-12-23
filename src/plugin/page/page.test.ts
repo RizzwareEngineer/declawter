@@ -564,13 +564,14 @@ test("an open row shows the subjects and the complaint, and its buttons act on t
 });
 
 test("an open row shows the email that goes out and each address that gets it", async () => {
-  const mailPlan = { ...finding("a").plan, opens: [mailing] };
+  const to = Array.from({ length: 100 }, (_, at) => `Ledger ${at} (privacy${at}@example.com)`);
+  const mailPlan = { ...finding("a").plan, opens: [{ ...mailing, to }] };
   const { page } = await open({ findings: [finding("a", { plan: mailPlan })] });
   await press(page.button("More about Company a"));
   const opened = page.find("#declawter-more-a");
   assert.equal(opened.querySelector("pre")?.textContent, mailing.letter);
   const shown = [...opened.querySelectorAll(".declawter-brokers li")].map(({ textContent }) => textContent);
-  assert.deepEqual(shown, mailing.to);
+  assert.deepEqual(shown, to);
 });
 
 test("the bar counts what is chosen, also with 500 rows", async () => {

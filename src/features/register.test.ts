@@ -19,8 +19,9 @@ const details: Details = {
 };
 const nobody = { asked: () => new Map<string, number>(), known: () => [] };
 const day = 24 * 60 * 60_000;
+const denied = { code: 403, body: { error: "middleware_denied" } };
 const five = () => {
-  const [found] = findRegistered(readRegister(registerCsv(5)), nobody).found;
+  const [found] = findRegistered(readRegister(registerCsv(5)).brokers, nobody).found;
   assert.ok(found);
   return found;
 };
@@ -60,10 +61,14 @@ test("the register is read with quotes, line breaks, doubled and broken rows, mo
       "4,Large Again,https://again.example.org,LEGAL@large.example.org,9,1",
       "5,No Address,https://none.example.org,see our site,9,900",
       "6,Hidden,https://hidden.example.org,a@example.org%0d%0aBcc:b@example.org,9,900",
+      "7,Curly,https://curly.example.org,{{email}}@curly.example.org,9,900",
+      "8,Linked,https://linked.example.org,mailto:ask@linked.example.org.,9,3",
     ),
   );
-  assert.deepEqual(read, [
-    { name: "Large Data", address: "legal@large.example.org", host: "www.large.example.org" },
+  assert.equal(read.unreachable, 3);
+  assert.deepEqual(read.brokers, [
+    { name: "Large Data and Large Again", address: "legal@large.example.org", host: "www.large.example.org" },
+    { name: "Linked", address: "ask@linked.example.org", host: "linked.example.org" },
     { name: 'Small, "Data" Co', address: "privacy@small.example.com", host: "small.example.com" },
     { name: "Two Lines", address: "ask@two.example.net", host: "two.example.net" },
   ]);
@@ -75,7 +80,7 @@ test("a register with other columns is refused instead of read wrongly", () => {
 });
 
 test("each approval holds up to 100 brokers, and shows every one of them and the whole email", () => {
-  const { found, over } = findRegistered(readRegister(registerCsv(201)), nobody);
+  const { found, over } = findRegistered(readRegister(registerCsv(201)).brokers, nobody);
   assert.deepEqual(over, []);
   assert.deepEqual(
     found.map((group) => [group.key, group.company, sendingOf(group).to.length]),
@@ -250,7 +255,10 @@ test("the search reads the register and leaves its people-search sites out of th
     made.commands.map((argv) => [argv[0], argv.includes("--fail"), argv.at(-1)]),
     [["curl", true, link]],
   );
-  assert.equal(answer.note, "The register names 2 data brokers with an email address");
+  assert.equal(
+    answer.note,
+    "The register gives 2 email addresses of data brokers. Brokers without a usable one: 0",
+  );
   const newestFirst = [...answer.found].sort((a, b) => b.seenAt - a.seenAt).map(({ key }) => key);
   assert.deepEqual(newestFirst, ["register-1", "peopleconnect", "people-search"]);
   const people = answer.found.find(({ key }) => key === "people-search");
@@ -281,7 +289,7 @@ test("an address at another domain than the broker's site is shown with that sit
       "3,No Site,,privacy@nosite.example.org,9,1",
     ),
   );
-  const [found] = findRegistered(read, nobody).found;
+  const [found] = findRegistered(read.brokers, nobody).found;
   assert.ok(found);
   assert.deepEqual(
     sendingOf(found).to.map(({ name }) => name),
@@ -294,7 +302,10 @@ test("only brokers that were not asked in the last 365 days are offered, whateve
     [addressOf(1), Date.now() - 364 * day],
     [addressOf(2), Date.now() - 366 * day],
   ]);
-  const { found } = findRegistered(readRegister(registerCsv(103)), { asked: () => asked, known: () => [] });
+  const { found } = findRegistered(readRegister(registerCsv(103)).brokers, {
+    asked: () => asked,
+    known: () => [],
+  });
   const all = found.flatMap((group) => sendingOf(group).to.map(({ address }) => address));
   assert.deepEqual(
     all,
@@ -307,7 +318,7 @@ test("only brokers that were not asked in the last 365 days are offered, whateve
 });
 
 test("a group that was turned down or tried keeps its brokers and its number", () => {
-  const all = readRegister(registerCsv(350));
+  const all = readRegister(registerCsv(350)).brokers;
   const [one, two, three, four] = findRegistered(all, nobody).found;
   assert.ok(one && two && three && four);
   const known = () => [
@@ -328,8 +339,8 @@ test("a group that was turned down or tried keeps its brokers and its number", (
 });
 
 test("a group that is done does not hold back the brokers that it left out", () => {
-  const all = readRegister(registerCsv(5));
-  const [one] = findRegistered(readRegister(registerCsv(3)), nobody).found;
+  const all = readRegister(registerCsv(5)).brokers;
+  const [one] = findRegistered(readRegister(registerCsv(3)).brokers, nobody).found;
   assert.ok(one);
   const asked = new Map([1, 2, 3].map((number) => [addressOf(number), Date.now()]));
   const known = () => [knownFrom(one, { status: "gone" })];
@@ -342,8 +353,11 @@ test("a group that is done does not hold back the brokers that it left out", () 
 
 test("a group that no longer exists leaves the list when the register gets shorter", () => {
   const known = () =>
-    findRegistered(readRegister(registerCsv(201)), nobody).found.map((one) => knownFrom(one));
-  const { found, over } = findRegistered(readRegister(registerCsv(90)), { asked: nobody.asked, known });
+    findRegistered(readRegister(registerCsv(201)).brokers, nobody).found.map((one) => knownFrom(one));
+  const { found, over } = findRegistered(readRegister(registerCsv(90)).brokers, {
+    asked: nobody.asked,
+    known,
+  });
   assert.equal(found.length, 1);
   assert.deepEqual(over, ["register-2", "register-3"]);
 });
@@ -362,28 +376,96 @@ test("a broker gets no second email when the sent one was deleted", async () => 
 
 test("an email that the guard stops holds back no other broker, and the person gets it as a step", async () => {
   await withWorld([], async (world) => {
-    world.sendAnswers.push(undefined, { code: 403, body: "denied" });
+    world.sendAnswers.push(undefined, denied);
     const result = await approve(five(), world.port);
     assert.equal(result.status, "needs-person");
     assert.equal(result.summary, "The request went to 4 data brokers. The guard stopped 1");
     assert.deepEqual(recipients(world.sent), [1, 3, 4, 5].map(addressOf));
     assert.equal(result.steps?.length, 1);
     assert.match(result.steps?.[0]?.reason ?? "", /^Ask Broker 2 yourself\. /);
+    assert.equal(
+      result.steps?.[0]?.link,
+      `mailto:${addressOf(2)}?subject=Request%20to%20delete%20my%20personal%20data`,
+    );
+    assert.deepEqual(result.asked, [addressOf(2)]);
   });
 });
 
-test("ten emails in a row that the guard stops end the job", async () => {
+test("a guard that fails to check an email leaves its broker and the others still to ask", async () => {
   await withWorld([], async (world) => {
-    world.sendAnswers.push(...Array.from({ length: 12 }, () => ({ code: 403, body: "denied" })));
-    const [found] = findRegistered(readRegister(registerCsv(15)), nobody).found;
-    assert.ok(found);
-    const result = await approve(found, world.port);
+    world.sendAnswers.push(undefined, { code: 403, body: { error: "middleware_failed" } });
+    const result = await approve(five(), world.port);
     assert.equal(result.status, "failed");
     assert.match(
       result.summary,
-      /The guard stopped 10\. Still to ask: 5 \(the guard stopped too many emails\)/,
+      /went to 1 data broker\. Still to ask: 4 \(OpenShell answered middleware_failed\)/,
     );
-    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 10);
+    assert.equal(result.asked, undefined);
+    assert.equal(world.received.filter(({ url }) => url.endsWith("/send")).length, 2);
+  });
+});
+
+test("many stopped emails at the head of a group hold back nobody behind them", async () => {
+  await withWorld([], async (world) => {
+    world.sendAnswers.push(...Array.from({ length: 12 }, () => denied));
+    const [found] = findRegistered(readRegister(registerCsv(15)).brokers, nobody).found;
+    assert.ok(found);
+    const result = await approve(found, world.port);
+    assert.equal(result.summary, "The request went to 3 data brokers. The guard stopped 12");
+    assert.equal(result.steps?.length, 12);
+  });
+});
+
+test("when the guard stops every email, the email is named as the cause and nobody counts as asked", async () => {
+  await withWorld([], async (world) => {
+    world.sendAnswers.push(...Array.from({ length: 5 }, () => denied));
+    const result = await approve(five(), world.port);
+    assert.equal(result.status, "failed");
+    assert.match(result.summary, /stopped every email, so nothing was sent\. The email itself holds a word/);
+    assert.deepEqual([result.asked, result.steps], [undefined, undefined]);
+  });
+});
+
+test("the subject and the text come from the approved plan", async () => {
+  await withWorld([], async (world) => {
+    const found = five();
+    const openings = [{ ...sendingOf(found), subject: "Approved subject", text: "Approved text, {{state}}" }];
+    await approve({ ...found, plan: { ...found.plan, openings } }, world.port);
+    assert.match(world.sent[0] ?? "", /\nSubject: Approved subject\r\n/);
+    assert.ok(world.sent[0]?.endsWith("\r\n\r\nApproved text, Illinois"));
+  });
+});
+
+test("a sent email that is found in the mailbox counts from its own date", async () => {
+  const at = Date.now() - 300 * day;
+  const old: TestMail = {
+    id: "aaaa000000000001",
+    from: "",
+    subject,
+    at,
+    labels: ["SENT"],
+    headers: { To: addressOf(1) },
+  };
+  await withWorld([old], async (world) => {
+    const asked = new Map<string, number>();
+    await approve(five(), world.port, details, asked);
+    assert.equal(asked.get(addressOf(1)), at);
+  });
+});
+
+test("nothing more is sent after the mail program stopped", async () => {
+  await withWorld([], async (world) => {
+    const found = five();
+    const { work } = testWork({ plan: found.plan, mail: world.port, details });
+    let letters = 0;
+    const run: typeof work.run = (argv, options) => {
+      if (!options?.input?.startsWith('{"send"')) return work.run(argv, options);
+      letters += 1;
+      return Promise.reject(new Error("killed"));
+    };
+    const result = await brokers.remove({ ...work, run }, findingFrom(found));
+    assert.match(result.summary, /went to 0 data brokers\. Still to ask: 5 \(the mail program stopped\)/);
+    assert.equal(letters, 1);
   });
 });
 

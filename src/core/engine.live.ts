@@ -147,6 +147,8 @@ test("each broker in the register gets one email, except where the real guard fi
   assert.equal(job?.status, "needs-person", explain());
   assert.equal(job?.summary, "The request went to 2 data brokers. The guard stopped 1");
   assert.match(state.steps()[0]?.reason ?? "", /^Ask {{city}} Records yourself/);
+  assert.match(state.steps()[0]?.link ?? "", /^mailto:springfield@two\.example\.com\?subject=/);
+  assert.equal(state.asked().size, 3);
   const recipients = mailServer.sent.map((text) => /^To: (.*)\r$/m.exec(text)?.[1]);
   assert.deepEqual(recipients, ["privacy@one.example.com", "privacy@three.example.com"]);
   assert.match(mailServer.sent[0] ?? "", /Name: Marisol Tenley\r\nEmail: marisol\.tenley@example\.com/);
