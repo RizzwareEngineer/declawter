@@ -20,6 +20,7 @@ const longestTarget = 300;
 
 const reasons: [RegExp, string][] = [
   [/personal_data/, "It held a personal detail that you did not approve"],
+  [/another_request/, "It was not the exact request that you approved"],
   [/cannot_inspect|middleware/, "The personal data guard could not read it"],
   [/credential/, "It used a login outside its own site"],
 ];

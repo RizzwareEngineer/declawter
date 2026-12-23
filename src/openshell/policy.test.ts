@@ -66,17 +66,27 @@ test("reading a site allows no request that changes something", () => {
   assert.equal(only(access({ type: "read-site", site: "www.example.com" })).access, "read-only");
 });
 
-test("a site gets the personal data guard, with only the approved details, and mail does not", () => {
+test("each site gets the personal data guard, with only the approved details, and mail does not", () => {
   const network = networkFor({
-    openings: [{ type: "gmail-read" }, { type: "use-site", site: "www.example.com" }],
+    openings: [
+      { type: "gmail-read" },
+      { type: "use-site", site: "www.example.com" },
+      { type: "read-site", site: "www.example.org" },
+    ],
     details: ["full name", "email"],
   });
   assert.deepEqual(network.network_middlewares, {
-    "personal-details": {
+    "personal-details-1": {
       middleware: "declawter-guard",
       on_error: "fail_closed",
       config: { allow: ["email", "full name"] },
       endpoints: { include: ["www.example.com"] },
+    },
+    "personal-details-2": {
+      middleware: "declawter-guard",
+      on_error: "fail_closed",
+      config: { allow: ["email", "full name"] },
+      endpoints: { include: ["www.example.org"] },
     },
   });
 });
@@ -88,14 +98,13 @@ test("a login is bound to the approved site", () => {
   assert.equal(site.request_body_credential_rewrite, true);
 });
 
-test("one request allows that path and that query, and a link with a pattern in it is refused", () => {
-  const one = (path: string, query: Record<string, string>): Access =>
-    access({ type: "one-request", site: "www.example.com", path, query });
-  assert.deepEqual(only(one("/unsubscribe", { token: "a.b=c-d" })).rules, [
-    { allow: { method: "POST", path: "/unsubscribe", query: { token: "a.b=c-d" } } },
-  ]);
-  assert.throws(() => networkFor(one("/**", {})), /exactly/);
-  assert.throws(() => networkFor(one("/unsubscribe", { token: "*" })), /exactly/);
+test("one request allows that path, and the guard gets the exact query and body", () => {
+  const one = (path: string): Access =>
+    access({ type: "one-request", site: "www.example.com", path, query: "token=a.b*", body: "stop=1" });
+  assert.deepEqual(only(one("/unsubscribe")).rules, [{ allow: { method: "POST", path: "/unsubscribe" } }]);
+  const guard = networkFor(one("/a%40b")).network_middlewares["personal-details-1"];
+  assert.deepEqual(guard?.config, { allow: [], only: { path: "/a@b", query: "token=a.b*", body: "stop=1" } });
+  assert.throws(() => networkFor(one("/**")), /exactly/);
 });
 
 test("an approval that opens nothing is refused", () => {
@@ -118,7 +127,7 @@ test("each kind of access is enforced, for its own program only", () => {
     [{ type: "gmail-trash", messages: ["18c1f0aa22b3c4d5"] }, "/usr/local/bin/node"],
     [{ type: "read-site", site }, "/opt/browsers/**"],
     [{ type: "use-site", site }, "/opt/browsers/**"],
-    [{ type: "one-request", site, path: "/u", query: {} }, "/usr/bin/curl"],
+    [{ type: "one-request", site, path: "/u", query: "", body: "" }, "/usr/bin/curl"],
   ];
   for (const [opening, program] of cases) {
     assert.deepEqual(programs(opening), [program], opening.type);
@@ -166,7 +175,8 @@ test("mail and a site each bring the login that they need", () => {
 });
 
 test("a link is allowed as it is read, and one with a hidden step or a pattern is refused", () => {
-  const one = (path: string) => access({ type: "one-request", site: "www.example.com", path, query: {} });
+  const one = (path: string) =>
+    access({ type: "one-request", site: "www.example.com", path, query: "", body: "" });
   assert.equal(only(one("/u/a%40b")).rules?.[0]?.allow.path, "/u/a@b");
   assert.equal(only(one("/")).rules?.[0]?.allow.path, "/");
   const refused = ["", "u", "/a/../b", "/a/%2e%2e/b", "/./a", "/a%2Fb", "/a%2", "/a%00"];

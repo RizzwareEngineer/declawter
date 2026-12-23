@@ -2,11 +2,11 @@ import type { Gate } from "../openshell/gate.ts";
 import { readLog } from "../openshell/logs.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 import { type Shell, succeed } from "../openshell/shell.ts";
-import { argumentsFor, browserCommand, type Command, cover, type Details, shorten } from "./browser.ts";
+import { argumentsFor, browserCommand, type Command, cover, shorten } from "./browser.ts";
 import type { Feature, Report, Work } from "./feature.ts";
 import type { createJudge } from "./judge.ts";
 import type { Result, State } from "./state.ts";
-import type { Job, Kind, Plan } from "./types.ts";
+import type { Details, Job, Kind, Plan } from "./types.ts";
 
 export type AskAgent = (request: {
   sessionKey: string;
@@ -21,7 +21,7 @@ export type EngineParts = {
   features: Feature[];
   judge: ReturnType<typeof createJudge>;
   askAgent: AskAgent;
-  details: () => Promise<Details>;
+  details: () => Details;
   image: string;
   closedPolicy: string;
   keepProof: (jobId: string, picture: Buffer) => Promise<void>;
@@ -306,7 +306,7 @@ export const createEngine = (parts: EngineParts) => {
     if (visit.busy) throw new Error("Wait for the last command first");
     visit.busy = true;
     try {
-      const details = await parts.details();
+      const details = parts.details();
       const args = argumentsFor(command, visit.plan, details);
       const answer = await inside(visit.sandbox, browserCommand(args)).catch((problem) => messageOf(problem));
       const looks = ["snapshot", "find", "tab-list"].includes(command.command);

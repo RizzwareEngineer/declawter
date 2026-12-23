@@ -13,6 +13,8 @@ export const detailNames = [
 ] as const;
 export type DetailName = (typeof detailNames)[number];
 
+export type Details = Partial<Record<DetailName, string[]>>;
+
 export type Login = { name: string; site: string };
 
 export type Opening =
@@ -20,7 +22,7 @@ export type Opening =
   | { type: "gmail-trash"; messages: string[] }
   | { type: "read-site"; site: string }
   | { type: "use-site"; site: string }
-  | { type: "one-request"; site: string; path: string; query: Record<string, string> };
+  | { type: "one-request"; site: string; path: string; query: string; body: string };
 
 export type Plan = {
   title: string;

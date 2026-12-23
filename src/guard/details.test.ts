@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
+import { watchDetails } from "./details.ts";
+import { judge } from "./rules.ts";
+
+const setUp = (t: TestContext) => {
+  const folder = mkdtempSync(join(tmpdir(), "declawter-details-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, "details.json");
+  const write = (content: unknown, mode = 0o600) => {
+    writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
+    chmodSync(file, mode);
+  };
+  return { file, write, current: watchDetails(file) };
+};
+const mail = (body: string) => ({
+  method: "POST",
+  host: "a.example.com",
+  path: "/",
+  query: "",
+  headers: [],
+  body,
+});
+
+test("the details are read, and read again when the file changes or goes away", (t) => {
+  const { file, write, current } = setUp(t);
+  assert.equal(current(), undefined);
+  write({ email: "one@example.com" });
+  const first = current();
+  assert.ok(first);
+  assert.equal(current(), first);
+  write({ email: ["two@example.com", "six@example.com"] });
+  const second = current();
+  assert.ok(second);
+  assert.deepEqual(judge(second, [], mail("six@example.com")), ["email"]);
+  assert.equal(judge(second, [], mail("one@example.com")), "pass");
+  rmSync(file);
+  assert.equal(current(), undefined);
+});
+
+test("a file without any detail counts as missing", (t) => {
+  const { write, current } = setUp(t);
+  write({});
+  assert.equal(current(), undefined);
+});
+
+test("a wrong file is refused, and the reason holds no value", (t) => {
+  const { write, current } = setUp(t);
+  for (const content of [
+    { nickname: "Marisol" },
+    { email: "" },
+    { email: "   " },
+    { email: [] },
+    { email: ["one@example.com", ""] },
+    { email: 5 },
+    { email: null },
+    ["Marisol"],
+    null,
+    '{"email": "Marisol',
+  ]) {
+    write(content);
+    assert.throws(current, (error: Error) => !/Marisol/.test(error.message), JSON.stringify(content));
+  }
+});
+
+if (process.platform !== "win32")
+  test("a file that others can read is refused", (t) => {
+    const { write, current } = setUp(t);
+    for (const mode of [0o644, 0o640, 0o604, 0o700]) {
+      write({ email: "one@example.com" }, mode);
+      assert.throws(current, /0600/, mode.toString(8));
+    }
+  });

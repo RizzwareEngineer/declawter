@@ -1,6 +1,5 @@
-import { type DetailName, detailNames, type Plan } from "./types.ts";
+import { type Details, detailNames, type Plan } from "./types.ts";
 
-export type Details = Partial<Record<DetailName, string>>;
 export const commands = [
   "goto",
   "snapshot",
@@ -36,7 +35,7 @@ export const fillIn = (text: string, plan: Plan, details: Details) =>
     const detail = detailNames.find((known) => known === name);
     if (!detail) throw new Error(`There is no personal detail called ${name}`);
     if (!plan.details.includes(detail)) throw new Error(`The person did not approve sharing their ${detail}`);
-    const value = details[detail];
+    const value = details[detail]?.[0];
     if (!value) throw new Error(`The person has not filled in their ${detail}`);
     return value;
   });
@@ -45,7 +44,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const cover = (page: string, details: Details) =>
   detailNames
-    .flatMap((name) => (details[name] ? [{ name, value: details[name] }] : []))
+    .flatMap((name) => (details[name] ?? []).map((value) => ({ name, value })))
     .sort((a, b) => b.value.length - a.value.length)
     .reduce(
       (text, { name, value }) =>

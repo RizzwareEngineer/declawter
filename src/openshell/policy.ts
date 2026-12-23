@@ -1,6 +1,6 @@
 import type { DetailName, Login, Opening } from "../core/types.ts";
 
-type Rule = { allow: { method: string; path: string; query?: Record<string, string> } };
+type Rule = { allow: { method: string; path: string } };
 export type Endpoint = {
   host: string;
   port: number;
@@ -12,10 +12,11 @@ export type Endpoint = {
   credential_binding?: { provider: string };
 };
 type NetworkRule = { endpoints?: Endpoint[]; binaries?: { path: string }[] };
+type Only = { path: string; query: string; body: string };
 type Middleware = {
   middleware: string;
   on_error: "fail_closed" | "fail_open";
-  config: { allow: string[] };
+  config: { allow: string[]; only?: Only };
   endpoints: { include: string[] };
 };
 export type Network = {
@@ -66,8 +67,10 @@ const canonicalPath = (path: string) => {
   return decoded.join("/");
 };
 
-const exact = (value: string, what: string) => {
-  if (globCharacter.test(value) || value.includes("\0")) throw new Error(`${what} can't be allowed exactly`);
+const exact = (value: string) => {
+  if (globCharacter.test(value) || value.includes("\0")) {
+    throw new Error("This link can't be allowed exactly");
+  }
   return value;
 };
 
@@ -100,9 +103,7 @@ const endpoint = (host: string, port: number, reach: Pick<Endpoint, "access" | "
   ...reach,
 });
 
-const allow = (method: string, path: string, query?: Record<string, string>): Rule => ({
-  allow: { method, path, ...(query && Object.keys(query).length > 0 ? { query } : {}) },
-});
+const allow = (method: string, path: string): Rule => ({ allow: { method, path } });
 
 const trashRule = (id: string) => {
   if (!/^[0-9a-f]{8,32}$/.test(id)) throw new Error("A message id has an unexpected form");
@@ -139,16 +140,9 @@ const networkRule = (opening: Opening, access: Access, test: TestPlaces | undefi
     }
     case "one-request": {
       const { host, port } = address(opening.site, testSites);
-      const query = Object.fromEntries(
-        Object.entries(opening.query).map(([name, value]) => [name, exact(value, "This link")]),
-      );
       return {
         binaries: requestTool,
-        endpoints: [
-          endpoint(host, port, {
-            rules: [allow("POST", exact(canonicalPath(opening.path), "This link"), query)],
-          }),
-        ],
+        endpoints: [endpoint(host, port, { rules: [allow("POST", exact(canonicalPath(opening.path)))] })],
       };
     }
   }
@@ -176,26 +170,28 @@ const refuseUnclear = ({ openings, login }: Access) => {
 export const networkFor = (access: Access, test?: TestPlaces): Network => {
   refuseUnclear(access);
   const rules = access.openings.map((opening) => networkRule(opening, access, test));
-  const sites = access.openings.flatMap((opening, index) =>
-    opening.type.startsWith("gmail-") ? [] : (rules[index]?.endpoints ?? []).map((site) => site.host),
-  );
   const network_policies = Object.fromEntries(
     rules.map((rule, index) => [
       `approved_${index + 1}_${access.openings[index]?.type.replace("-", "_")}`,
       rule,
     ]),
   );
-  if (sites.length === 0) return { network_policies, network_middlewares: {} };
+  const allowed = [...access.details].sort();
+  const guards = access.openings.flatMap((opening, index): Middleware[] => {
+    if (!("site" in opening)) return [];
+    const include = (rules[index]?.endpoints ?? []).map((site) => site.host);
+    const only =
+      opening.type === "one-request"
+        ? { only: { path: canonicalPath(opening.path), query: opening.query, body: opening.body } }
+        : {};
+    const config = { allow: allowed, ...only };
+    return [{ middleware: guardName, on_error: "fail_closed", config, endpoints: { include } }];
+  });
   return {
     network_policies,
-    network_middlewares: {
-      "personal-details": {
-        middleware: guardName,
-        on_error: "fail_closed",
-        config: { allow: [...access.details].sort() },
-        endpoints: { include: [...new Set(sites)].sort() },
-      },
-    },
+    network_middlewares: Object.fromEntries(
+      guards.map((guard, index) => [`personal-details-${index + 1}`, guard]),
+    ),
   };
 };
 
@@ -204,12 +200,8 @@ export const closedNetwork: Network = { network_policies: {}, network_middleware
 const reach = ({
   credential_binding: _binding,
   request_body_credential_rewrite: _rewrite,
-  rules,
   ...site
-}: Endpoint) => ({
-  ...site,
-  ...(rules ? { rules: rules.map(({ allow: { query: _query, ...request } }) => ({ allow: request })) } : {}),
-});
+}: Endpoint) => site;
 
 export const reachOnly = (policy: Policy) => ({
   version: policy.version,

@@ -29,7 +29,8 @@ const status = async (...args: string[]) => {
   ]);
   return answer.stdout.trim();
 };
-const unsubscribe = "https://www.example.com/unsubscribe?token=a.b";
+const unsubscribe = "https://www.example.com/unsubscribe/a%40b?token=a.b&to=x%40example.com";
+const oneClick = "List-Unsubscribe=One-Click";
 
 before(async () => {
   const policy = new URL("../../sandbox/closed.json", import.meta.url).pathname;
@@ -56,12 +57,21 @@ test("a real sandbox reaches the approved request only, and nothing after it clo
   assert.equal(await status("-X", "POST", unsubscribe), "000");
   const proof = await gate.open(sandbox, {
     openings: [
-      { type: "one-request", site: "www.example.com", path: "/unsubscribe", query: { token: "a.b" } },
+      {
+        type: "one-request",
+        site: "www.example.com",
+        path: "/unsubscribe/a%40b",
+        query: "token=a.b&to=x%40example.com",
+        body: oneClick,
+      },
     ],
     details: [],
   });
   assert.equal(proof.prover, "within_boundary");
-  assert.equal(await status("-X", "POST", unsubscribe), "405");
+  assert.equal(await status("-d", oneClick, unsubscribe), "405");
+  assert.equal(await status("-d", `${oneClick}&phone=1`, unsubscribe), "403");
+  assert.equal(await status("-d", oneClick, `${unsubscribe}&more=1`), "403");
+  assert.equal(await status("-X", "POST", unsubscribe), "403");
   assert.equal(await status(unsubscribe), "403");
   assert.equal(await status("-X", "POST", "https://www.example.com/other"), "403");
   assert.equal(await status("https://www.wikipedia.org/"), "000");
@@ -71,7 +81,8 @@ test("a real sandbox reaches the approved request only, and nothing after it clo
   const log = await readLog(shell, sandbox);
   const has = (verdict: string, target: string) =>
     log.some((entry) => entry.verdict === verdict && entry.target === target);
-  assert.ok(has("allowed", "www.example.com/unsubscribe"));
+  assert.ok(has("allowed", "www.example.com/unsubscribe/a@b"));
   assert.ok(has("blocked", "www.example.com/other"));
+  assert.ok(log.some((entry) => entry.reason === "It was not the exact request that you approved"));
   assert.ok(has("blocked", "www.wikipedia.org"));
 });
