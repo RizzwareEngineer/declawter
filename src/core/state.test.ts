@@ -240,18 +240,14 @@ test("the added sites join a plan of the feature that changed only in its sites"
   assert.deepEqual(first().plan, whole);
 });
 
-test("the added sites go when anything else in the plan changes, and an old yes counts for nothing", () => {
+test("the added sites go when the job sends other details, signs in elsewhere or starts on another site", () => {
   const trash = (...messages: string[]) => ({ type: "gmail-trash" as const, messages });
   const own = { ...plan(), openings: [...plan().openings, trash("aaaa000000000001")] };
   const others: Plan[] = [
-    { ...own, title: "Delete the account" },
-    { ...own, steps: ["Delete the account"] },
-    { ...own, steps: [] },
     { ...own, details: ["phone"] },
-    { ...own, start: "https://www.example.com/delete" },
+    { ...own, start: "https://shop.example.com/" },
     { ...own, login: { name: "shop", site: "www.example.com" } },
     { ...own, confirm: "I bought this" },
-    { ...own, openings: [...plan().openings, trash("aaaa000000000002")] },
   ];
   for (const [index, other] of others.entries()) {
     const change = { plan: own, company: `Shop ${index}` };
@@ -267,6 +263,29 @@ test("the added sites go when anything else in the plan changes, and an old yes 
     state.record("inbox", [found(`${index}`, start, change)]);
     assert.deepEqual(state.finding(id).plan, own);
   }
+});
+
+test("the added sites stay when a new mail changes the list of mails and the link, and need a new yes", () => {
+  const mails = (count: number): Plan => ({
+    ...plan(),
+    title: `Trash ${count} emails`,
+    steps: [`Trash ${count} emails`],
+    openings: [
+      ...plan().openings,
+      {
+        type: "gmail-trash",
+        messages: Array.from({ length: count }, (_, index) => `aaaa00000000000${index}`),
+      },
+    ],
+    start: `https://www.example.com/leave?mail=${count}`,
+  });
+  state.record("inbox", [found("shop", start, { plan: mails(1) })]);
+  approveFirst();
+  failFor(wider(mails(1), "login.example.com"));
+  const shown = planHash(first().plan);
+  state.record("inbox", [found("shop", start + day, { plan: mails(2) })]);
+  assert.deepEqual(first().plan, wider(mails(2), "login.example.com"));
+  assert.throws(() => state.approve(first().id, shown), /plan changed/);
 });
 
 test("the added sites go after the yes that used them and after a dismissal", () => {

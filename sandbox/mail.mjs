@@ -80,7 +80,7 @@ const characterFor = (all, name) => {
   return exists ? String.fromCodePoint(code) : all;
 };
 const withoutHidden = (html) => {
-  const start = /<(style|script|head)\b/gi;
+  const start = /<(style|script|title)\b/gi;
   const kept = [];
   let from = 0;
   for (let hidden = start.exec(html); hidden; hidden = start.exec(html)) {

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { planHash } from "../core/plan.ts";
 import { openState } from "../core/state.ts";
@@ -42,6 +43,7 @@ createPlugin({
   image: "none",
   closedPolicy: "none",
 }).register(api);
+const timer = mock.method(globalThis, "setInterval");
 for (const service of services) await service.start({ stateDir: folder, gatewayEvents: { emit: () => {} } });
 const state = openState(join(folder, "declawter", "state.sqlite"));
 
@@ -49,6 +51,17 @@ after(async () => {
   for (const service of services.toReversed()) await service.stop?.();
   state.close();
   rmSync(folder, { recursive: true, force: true });
+});
+
+test("each hour a clean-up that failed is tried again", async () => {
+  const [everyHour, wait] =
+    timer.mock.calls.find(({ arguments: [, ms] }) => ms === 3_600_000)?.arguments ?? [];
+  assert.equal(wait, 3_600_000);
+  const known = errors.length;
+  assert.ok(known > 0);
+  everyHour?.();
+  for (let tries = 0; tries < 100 && errors.length === known; tries++) await sleep(20);
+  assert.equal(errors[known], errors[0]);
 });
 
 const ask = async (operation: string, payload: unknown = {}) => {

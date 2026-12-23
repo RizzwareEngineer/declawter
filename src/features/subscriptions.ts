@@ -186,7 +186,8 @@ const weak = anyOf(
   String.raw`\bthank(?:s| you)(?: \w+){0,2} for (?:your|the) (?:\w+ )?(?:payment|purchase|order)\b`,
   String.raw`\byou(?:'ve| have)? (?:\w+ )?(?:purchased|bought|ordered)\b`,
   String.raw`\b(?:payment|order|purchase) (?:confirmation|(?:is |has been )?confirmed)\b`,
-  String.raw`\binvoice (?:\S+ )?(?:is )?paid\b`,
+  String.raw`\binvoice (?:\S+ )?(?:is |has been )?paid\b`,
+  String.raw`\b(?:has|have) been renewed\b`,
 );
 const paidCell = anyOf(
   String.raw`\bpaid\b${notPayment}`,
@@ -355,7 +356,7 @@ const paidAmount = whole("paid", "charged");
 const putOff =
   /\b(?:this|the) (?:payment|charge|amount|total)\b.{0,20} will (?!appear|show)|(?:\bwill|'ll)\b.{0,20} charged?\b.{0,40} (?:when|once|as soon as|after)\b/i;
 const besidePrice =
-  /\b(?:tax(?:es)?|vat|gst|hst|(?<!(?:member|subscription|monthly|annual|yearly) |membership )fees?|shipping|tip|discount|off|sav(?:ed?|ings)|credit|balance|remaining|instead of|rather than|down from|up from|normally|usually|worth|limit|points|cash ?back)\b/i;
+  /\b(?:tax(?:es)?|vat|gst|hst|(?<!(?:member|subscription|monthly|annual|yearly) |membership )fees?|shipping|tip|discount|off|sav(?:ed?|ings)|credit(?! card)|balance|remaining|instead of|rather than|down from|up from|normally|usually|worth|limit|points|cash ?back)\b/i;
 const withTax =
   /\b(?:incl(?:uding|udes|uded)?|inc|with)\.? (?:vat|tax(?:es)?|gst)\b|\b(?:vat|tax|gst) incl(?:uded|\.)?/gi;
 const paysNothing = [
@@ -571,6 +572,9 @@ const readCharges = (message: Message): Price[] => {
   );
   const subjectProof = proofIn(subject);
   const lentTo = (index: number): Lent | undefined => {
+    const below = isDoubtful[index + 1] ? undefined : parts[index + 1];
+    if (below?.pieces.some(({ words }) => /^(?:this|your) invoice (?:is|was|has been) paid\b/i.test(words)))
+      return "all";
     for (let above = index - 1; above >= Math.max(0, index - nearby); above--) {
       const proof = proofs[above];
       if (proof?.proven)
@@ -641,7 +645,7 @@ const offered = whole(
   String.raw`promo\w*`,
 );
 const notPlan = whole(
-  "(?<!in )orders?",
+  "(?<!in )orders?(?! (?:number|date|id|receipt)\\b)",
   "refund(?:ed)?",
   "trial",
   "gift(?:ed|s)?",
@@ -650,7 +654,7 @@ const notPlan = whole(
 );
 const ongoing = anyOf(
   String.raw`(?<!\b(?:not|longer)|n't) (?:auto-?)?renews?\b`,
-  String.raw`\b(?:renewal|recurring|(?:new|current) price|price (?:change|increase))\b`,
+  String.raw`\b(?:renewal|recurring|auto-?renewing|(?:new|current) price|price (?:change|increase))\b`,
   String.raw`\bnext (?:payment|charge|bill|billing|invoice)\b`,
   String.raw`\b(?:continues|changes to|increases to|goes up|goes from)\b`,
   String.raw`\byour (?:\S+ ){0,4}(?:plan|subscription|membership) costs\b`,
@@ -747,6 +751,10 @@ const provenPeriod = (messages: Message[], price: Price): Service["period"] => {
     () => pieces.filter((piece) => piece.prices.length > 0 && isAlone(piece)).flatMap(periodsIn),
     () => pieces.filter(isAlone).flatMap(periodsIn),
   ];
+  const isTotal = messages.some(
+    (message) => shows(wordsOf(message), price) && /\b(?:tax|vat|gst)\b/i.test(wordsOf(message)),
+  );
+  if (isTotal) readings.push(() => pieces.flatMap(periodsIn));
   for (const read of readings) {
     const [period, ...more] = new Set(read());
     if (period) return more.length > 0 ? "other" : period;
@@ -932,6 +940,15 @@ const takenBack = anyOf(
   String.raw`(?:^|\b(?:please|must|need to|to) )confirm (?:(?:your|the|this) )?(?:cancell?ation|request|to cancel|that you)\b`,
 );
 
+const startedAgain = whole(
+  "(?:reactivat|resum|restor|reinstat|restart|rejoin|re-?subscrib)(?:ed|ing)",
+  "welcome",
+  "active again",
+  "(?:sign(?:ed|ing) up|subscribing)",
+  "(?:new|your) (?:plan|subscription|membership) (?:is active|starts|started|has started)",
+  "new (?:plan|subscription|membership)",
+);
+
 const endedIn = (isBare: boolean) => {
   const named = `(?:(?:your|the|this) )?(?:(?:${plainWords}) ){0,3}ThisOne(?: (?:${plainWords})){0,3}(?: (?:${planWords}))?`;
   const bare = `(?:your|the|this) (?:(?:${plainWords}) ){0,3}(?:${planWords})`;
@@ -1021,7 +1038,7 @@ const check = (
   const price = provenPrice(messages, said.price, said.kind === "trial");
   const isCharged = price !== undefined && messages.some((message) => tellsOfCharge(message, price));
   const isTrial =
-    said.kind === "trial" ? !onlyOffersTrial(messages) : !isCharged && messages.some(tellsOfTrial);
+    !isCharged && (said.kind === "trial" ? !onlyOffersTrial(messages) : messages.some(tellsOfTrial));
   if (!isTrial && !price) return [];
   const others = services
     .map((service) => nameFrom(service.name))
@@ -1061,12 +1078,11 @@ const isListed = (subscription: Subscription) => {
   return isActive && !isOver(subscription);
 };
 
-const keysNotFound = (sender: Sender, services: Service[]) =>
+const keysOfOthers = (sender: Sender, services: Service[]) =>
   services.flatMap((said) => {
     const messages = messagesOf(sender, said);
     const name = nameFor(said.name, sender, messages);
-    const isUnclear = said.kind !== "other" && messages.some((message) => chargesOf(message).length > 0);
-    return name && messages.length > 0 && !isUnclear ? [keyOf(sender, name)] : [];
+    return said.kind === "other" && name && messages.length > 0 ? [keyOf(sender, name)] : [];
   });
 
 const later = (a: number | undefined, b: number | undefined) => Math.max(a ?? 0, b ?? 0) || undefined;
@@ -1173,6 +1189,8 @@ const planFor = ({ name, sender, place: { openings, link, login } }: Subscriptio
   };
 };
 
+const longestDelay = 7 * day;
+
 type Cancellation = { at: number; text: string };
 
 const cancellationOf = (work: Work, subscription: Subscription): Cancellation | undefined => {
@@ -1202,11 +1220,23 @@ const complaintFor = ({ price }: Subscription, charged: number, cancelled: Cance
 const known = (facts: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
 
+const isChargedAfter = ({ lastCharge, messages, sender }: Subscription, cancelledAt: number) => {
+  if (lastCharge === undefined) return false;
+  const isWritten = messages.some((message) =>
+    daysIn(wordsOf(message), message.at, chargeRange).has(lastCharge),
+  );
+  const isRestarted = [...messages, ...sender.messages].some(
+    (message) => message.at > cancelledAt && piecesOf(message).some(({ words }) => startedAgain.test(words)),
+  );
+  return !isRestarted && lastCharge > cancelledAt + (isWritten ? 0 : longestDelay);
+};
+
 const toFound = (work: Work, subscription: Subscription, now: number): Found => {
   const { key, name, messages, period, price, priceBefore, lastCharge, trialEnds } = subscription;
   const isCost = subscription.isTrial || subscription.isCharged;
   const cancelled = cancellationOf(work, subscription);
-  const again = cancelled !== undefined && lastCharge !== undefined && lastCharge > cancelled.at;
+  const again =
+    cancelled !== undefined && lastCharge !== undefined && isChargedAfter(subscription, cancelled.at);
   const thisYear = new Date(now).getFullYear();
   const times = chargesIn[period];
   return {
@@ -1254,8 +1284,9 @@ const find = async (work: Work, { logins, test, now = Date.now }: Parts): Promis
     found: listed.map((subscription) => toFound(work, subscription, time)),
     over: [
       ...new Set([
-        ...joined.flatMap(({ key, joinedKeys }) => [...joinedKeys, key]),
-        ...answers.flatMap(({ sender, services }) => keysNotFound(sender, services)),
+        ...joined.flatMap(({ joinedKeys }) => joinedKeys),
+        ...joined.filter(isOver).map(({ key }) => key),
+        ...answers.flatMap(({ sender, services }) => keysOfOthers(sender, services)),
       ]),
     ].filter((key) => !kept.has(key)),
     ...(more

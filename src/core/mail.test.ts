@@ -59,12 +59,14 @@ test("no more messages are read than asked for, and the answer says when some we
 });
 
 test("the text of an HTML mail is what a person sees", async () => {
-  const [text, cut] = await bodies(
+  const [text, cut, open] = await bodies(
     "<html><HEAD><title>x</title></HEAD><style>p{}</style ><p>Total:&nbsp;&#36;4.99</p><script>a<b</script>Paid&amp;done<br>Bye",
     "Hello <style>never closed <p>hidden</p>",
+    "<html><head><title>Hi</title><style>p{}</style><body><p>Total $14.99",
   );
   assert.equal(text, "Total: $4.99\nPaid&done\nBye");
   assert.equal(cut, "Hello");
+  assert.equal(open, "Total $14.99");
 });
 
 test("encoded characters are read, and a number that is no character stays as it is written", async () => {

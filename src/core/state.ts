@@ -111,10 +111,11 @@ export type Result = {
 
 type Wider = { ownPlan: Plan; nextPlan: Plan };
 
-const isSite = ({ type }: Opening) => type === "read-site" || type === "use-site";
-const withoutSites = (plan: Plan) => ({
-  ...plan,
-  openings: plan.openings.filter((opening) => !isSite(opening)),
+const basisOf = ({ details, login, confirm, start }: Plan) => ({
+  details,
+  login,
+  confirm,
+  host: URL.parse(start ?? "")?.host,
 });
 const notIn = ({ openings: known }: Plan, openings: Opening[]) =>
   openings.filter((opening) => !known.some((other) => isDeepStrictEqual(other, opening)));
@@ -122,8 +123,7 @@ const addedBy = ({ ownPlan, nextPlan }: Wider) => notIn(ownPlan, nextPlan.openin
 
 const widen = (plan: Plan, wider: Wider): Plan => {
   const added = notIn(plan, addedBy(wider));
-  if (added.length === 0 || planHash(withoutSites(plan)) !== planHash(withoutSites(wider.ownPlan)))
-    return plan;
+  if (added.length === 0 || !isDeepStrictEqual(basisOf(plan), basisOf(wider.ownPlan))) return plan;
   return {
     ...plan,
     steps: [...plan.steps, ...wider.nextPlan.steps.slice(wider.ownPlan.steps.length)],

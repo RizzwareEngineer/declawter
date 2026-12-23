@@ -64,7 +64,7 @@ const PageRead = Type.Object({
 
 const noPasswordField =
   'This is no password field, or it can\'t be read. If a new snapshot shows no password field either, report "needs-person"';
-const refusedPage = "net::ERR_NETWORK_ACCESS_DENIED";
+const refusedPage = "net::ERR_NETWORK_ACCESS_DENIED at ";
 const mostRelated = 5;
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -439,6 +439,7 @@ export const createEngine = (parts: EngineParts) => {
         result = await workInSandbox(job, stop);
       });
     } catch (problem) {
+      isCleanedUp = false;
       const summary = [result?.summary, tellable(problem)].filter(Boolean).join(". ");
       return { ...(result ?? { status: "failed" }), summary };
     }

@@ -779,6 +779,20 @@ test("a start page that leads to a closed site ends in an offer to open that sit
   assert.deepEqual(unread.state.findings()[0]?.plan, leave);
 });
 
+test("an address that holds the words of a refusal brings no offer", async () => {
+  const stderr =
+    "### Error\nTimeout 30000ms exceeded at https://www.example.com/?a=net::ERR_NETWORK_ACCESS_DENIED";
+  const setup = setUp({
+    machine: {
+      blocked: ["ads.example.org"],
+      exec: ({ argv }) => (argv.includes("goto") ? { code: 1, stdout: "", stderr } : ""),
+    },
+    agent: async () => assert.fail("must not run"),
+  });
+  assert.equal((await finished(setup)).summary, "www.example.com did not open");
+  assert.deepEqual(setup.state.findings()[0]?.plan, leave);
+});
+
 test("a stop while the start page opens starts no agent", async () => {
   const opening = Promise.withResolvers<void>();
   const opened = Promise.withResolvers<string>();
@@ -971,6 +985,28 @@ test("a sandbox that a job could not delete goes with the next clean-up", async 
   trouble = false;
   await setup.engine.everyHour();
   assert.equal(setup.machine.sandboxes.size, 0);
+});
+
+test("a login that a job could not take back is tried again at the next clean-up", async () => {
+  let tries = 0;
+  const setup = setUp({
+    plan: signIn,
+    agent: reports(doneReport),
+    logins: lending(
+      async (_login, use) => {
+        await use("lamp.reader");
+        throw new Error("The login could not be removed from OpenShell");
+      },
+      async () => {
+        tries += 1;
+      },
+    ),
+  });
+  await setup.engine.start();
+  assert.equal(tries, 1);
+  await finished(setup);
+  await setup.engine.everyHour();
+  assert.equal(tries, 2);
 });
 
 test("a job closes its sites first, then reads the log, then deletes the sandbox", async () => {
