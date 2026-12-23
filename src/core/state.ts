@@ -375,8 +375,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
     },
     claim,
     job,
-    jobs: (most = 200) =>
-      all("select * from job order by created_at desc, rowid desc limit ?", most).map(toJob),
+    jobs: () => all("select * from job order by created_at desc, rowid desc").map(toJob),
     finish,
     finishStep,
     steps: () =>
@@ -393,8 +392,14 @@ export const openState = (file: string, now: () => number = Date.now) => {
     restore: (id: string) => setDismissed(id, false),
     stopRunning,
     addActivity,
-    activity: (most = 300) =>
-      all("select * from activity order by at desc limit ?", most).map(
+    activityCounts: () =>
+      new Map(
+        all(
+          "select job_id, sum(verdict = 'allowed') as allowed, sum(verdict = 'blocked') as blocked from activity group by job_id",
+        ).map((row) => [String(row.job_id), { allowed: Number(row.allowed), blocked: Number(row.blocked) }]),
+      ),
+    activity: (jobId: string) =>
+      all("select * from activity where job_id = ? order by at, rowid", jobId).map(
         (row): Activity => ({
           jobId: String(row.job_id),
           at: Number(row.at),

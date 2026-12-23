@@ -120,7 +120,7 @@ test("marketing mail is found, unsubscribed and trashed, and nothing else is tou
   ]);
   assert.equal(pictures.length, 1);
   assert.deepEqual(problems, []);
-  assert.ok(state.activity().length > 5);
+  assert.ok(state.jobs().flatMap(({ id }) => state.activity(id)).length > 5);
 });
 
 const explain = () => JSON.stringify({ jobs: state.jobs(), problems: problems.map(String) }, null, 1);

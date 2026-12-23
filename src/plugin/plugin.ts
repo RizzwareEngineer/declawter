@@ -17,7 +17,8 @@ import { shell } from "../openshell/shell.ts";
 import { createModel } from "./agent.ts";
 import { contract } from "./contract.ts";
 import { createPictures, saveDetails } from "./files.ts";
-import { overviewOf } from "./overview.ts";
+import { pageFrom, partOf } from "./limits.ts";
+import { createViews } from "./views.ts";
 
 const hour = 60 * 60_000;
 
@@ -67,7 +68,8 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
           onProblem: (problem) => api.logger.error(String(problem)),
           ...(test ? { test } : {}),
         });
-        return { state, pictures, engine, changed };
+        const views = createViews({ state, features, details, hasPicture: pictures.has });
+        return { state, pictures, engine, changed, views };
       };
 
       let running: (ReturnType<typeof start> & { timer: NodeJS.Timeout }) | undefined;
@@ -95,11 +97,15 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
       });
 
       return {
-        overview: () => {
-          const { state, pictures } = now();
-          return overviewOf({ state, features, details: details(), hasPicture: pictures.has });
+        overview: () => now().views.overview(),
+        findings: ({ from }) => pageFrom(now().views.findings(), from),
+        steps: ({ from }) => pageFrom(now().views.steps(), from),
+        jobs: ({ from }) => pageFrom(now().views.jobs(), from),
+        activity: ({ jobId, from }) => pageFrom(now().views.activity(jobId), from),
+        picture: ({ jobId, part }) => {
+          const { text, parts } = partOf(now().pictures.read(jobId), part);
+          return { png: text, parts };
         },
-        picture: ({ jobId }) => ({ png: now().pictures.read(jobId) }),
         approve: ({ items }) => {
           const { state, engine, changed } = now();
           const refused = items.flatMap(({ id, hash, confirmed }) => {
@@ -150,10 +156,10 @@ export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginP
           now().changed();
           return {};
         },
-        "read-letter": async ({ type, picture }) => {
+        "read-letter": async ({ type, parts }) => {
           const { state, changed } = now();
           const found = await postal.fromPicture({
-            describe: () => model.readPicture(Buffer.from(picture, "base64"), type),
+            describe: () => model.readPicture(Buffer.from(parts.join(""), "base64"), type),
             judge: (question) =>
               judge({ ...question, data: coverAll(question.data, details()) }, AbortSignal.timeout(180_000)),
             at: Date.now(),

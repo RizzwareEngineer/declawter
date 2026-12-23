@@ -1,8 +1,9 @@
 import { defineFeatureContract } from "openclaw/plugin-sdk/feature-contract";
-import { type Static, Type } from "typebox";
+import { type Static, type TSchema, Type } from "typebox";
 import { app } from "../app.ts";
 import { commands } from "../core/browser.ts";
 import { detailNames, kinds } from "../core/types.ts";
+import { mostParts, partSize } from "./limits.ts";
 
 const oneOf = <const Values extends readonly string[]>(values: Values) =>
   Type.Unsafe<Values[number]>(Type.String({ enum: [...values] }));
@@ -46,6 +47,8 @@ const JobView = Type.Object({
   proven: Type.Boolean(),
   closed: Type.Boolean(),
   hasPicture: Type.Boolean(),
+  allowed: Type.Integer(),
+  blocked: Type.Integer(),
 });
 export type JobView = Static<typeof JobView>;
 
@@ -83,7 +86,6 @@ const StepView = Type.Object({
 export type StepView = Static<typeof StepView>;
 
 const ActivityView = Type.Object({
-  jobId: Type.String(),
   at: time,
   verdict: oneOf(["allowed", "blocked"]),
   method: Type.String(),
@@ -95,12 +97,12 @@ export type ActivityView = Static<typeof ActivityView>;
 const Overview = Type.Object({
   knownDetails: Type.Array(DetailName),
   searches: Type.Array(SearchView),
-  findings: Type.Array(FindingView),
-  steps: Type.Array(StepView),
-  jobs: Type.Array(JobView),
-  activity: Type.Array(ActivityView),
 });
 export type Overview = Static<typeof Overview>;
+
+const from = Type.Integer({ minimum: 0 });
+const pageOf = <Item extends TSchema>(item: Item) =>
+  Type.Object({ items: Type.Array(item), next: maybe(Type.Integer()) });
 
 const refusals = Type.Object({ refused: Type.Array(Type.Object({ id, reason: Type.String() })) });
 
@@ -109,15 +111,39 @@ export const contract = defineFeatureContract({
   operations: {
     overview: {
       kind: "query",
-      description: "Everything that the page shows",
+      description: "What is set up: the searches and the names of the known details",
       input: nothing,
       output: Overview,
     },
+    findings: {
+      kind: "query",
+      description: "The list, in pages. Ask again from `next` until an answer has none",
+      input: Type.Object({ from }),
+      output: pageOf(FindingView),
+    },
+    steps: {
+      kind: "query",
+      description: "What only the person can do, in pages",
+      input: Type.Object({ from }),
+      output: pageOf(StepView),
+    },
+    jobs: {
+      kind: "query",
+      description: "The jobs, newest first, in pages",
+      input: Type.Object({ from }),
+      output: pageOf(JobView),
+    },
+    activity: {
+      kind: "query",
+      description: "What OpenShell allowed and blocked in one job, in pages",
+      input: Type.Object({ jobId: id, from }),
+      output: pageOf(ActivityView),
+    },
     picture: {
       kind: "query",
-      description: "The last page that a job saw, as a PNG in base64",
-      input: Type.Object({ jobId: id }),
-      output: Type.Object({ png: Type.String() }),
+      description: "One part of the last page that a job saw. All parts joined are a PNG in base64",
+      input: Type.Object({ jobId: id, part: from }),
+      output: Type.Object({ png: Type.String(), parts: Type.Integer() }),
     },
     approve: {
       kind: "action",
@@ -183,10 +209,14 @@ export const contract = defineFeatureContract({
     },
     "read-letter": {
       kind: "action",
-      description: "Read a photo of a paper letter and put its sender on the list",
+      description:
+        "Read a photo of a paper letter and put its sender on the list. The parts joined are the photo in base64",
       input: Type.Object({
         type: oneOf(["image/jpeg", "image/png"]),
-        picture: Type.String({ minLength: 100, maxLength: 6_000_000 }),
+        parts: Type.Array(Type.String({ minLength: 1, maxLength: partSize }), {
+          minItems: 1,
+          maxItems: mostParts,
+        }),
       }),
       output: Type.Object({ id: Type.String() }),
     },

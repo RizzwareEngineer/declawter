@@ -195,7 +195,9 @@ test("the same log read twice is stored once", () => {
   } as const;
   state.addActivity(job.id, [entry]);
   state.addActivity(job.id, [entry, { ...entry, at: start + 5 }]);
-  assert.equal(state.activity().length, 2);
+  assert.equal(state.activity(job.id).length, 2);
+  assert.deepEqual(state.activityCounts(), new Map([[job.id, { allowed: 0, blocked: 2 }]]));
+  assert.deepEqual(state.activity("another job"), []);
 });
 
 test("only the person's own account can read the state file", { skip: process.platform === "win32" }, () => {

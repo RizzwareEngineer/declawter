@@ -102,7 +102,7 @@ test("an approved search runs in its own sandbox, which opens for it alone and i
   assert.deepEqual(machine.closed, machine.made);
   assert.equal(machine.sandboxes.size, 0);
   assert.deepEqual(
-    state.activity().map(({ jobId, verdict, target }) => [jobId, verdict, target]),
+    state.activity(id).map(({ jobId, verdict, target }) => [jobId, verdict, target]),
     [[id, "blocked", "ads.example.org"]],
   );
 });
@@ -119,7 +119,7 @@ test("the agent types approved details without seeing them, and the job keeps a 
       pages.push(await use("email"));
       await assert.rejects(use("phone"), /did not approve sharing their phone/);
       await assert.rejects(use("password"), /no approved login/);
-      engine.takeReport(sessionKey, { outcome: "done", summary: "You are out" });
+      engine.takeReport(sessionKey, { outcome: "done", summary: "You are out. " });
       await assert.rejects(use("email"), /No job is running/);
     },
   });
@@ -348,7 +348,7 @@ test("the person's details stay out of the activity, the results and the model",
   assert.deepEqual(asked, [[{ a: "To {{email}}" }, 4]]);
   assert.equal(state.job(id).summary, "{{email}} is out");
   assert.deepEqual(
-    state.activity().map(({ target }) => target),
+    state.activity(id).map(({ target }) => target),
     ["{{email}}"],
   );
 });
