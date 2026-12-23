@@ -1,0 +1,36 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { Details } from "../core/types.ts";
+import { prepare } from "../guard/rules.ts";
+
+const pngStart = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+
+export const createPictures = (folder: string) => {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const fileFor = (jobId: string) => {
+    if (!/^[0-9a-f-]{36}$/.test(jobId)) throw new Error("This job does not exist");
+    return join(folder, `${jobId}.png`);
+  };
+  return {
+    keep: async (jobId: string, picture: Buffer) => {
+      if (!picture.subarray(0, 4).equals(pngStart)) throw new Error("The picture of the page is not a PNG");
+      writeFileSync(fileFor(jobId), picture, { mode: 0o600 });
+    },
+    has: (jobId: string) => existsSync(fileFor(jobId)),
+    read: (jobId: string) => readFileSync(fileFor(jobId)).toString("base64"),
+  };
+};
+
+const trimmed = (details: Details): Details =>
+  Object.fromEntries(
+    Object.entries(details).map(([name, values]) => [name, values.map((value) => value.trim())]),
+  );
+
+export const saveDetails = (file: string, known: Details, more: Details) => {
+  const details = { ...known, ...trimmed(more) };
+  prepare(details);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const draft = `${file}.new`;
+  writeFileSync(draft, JSON.stringify(details, null, 2), { mode: 0o600 });
+  renameSync(draft, file);
+};

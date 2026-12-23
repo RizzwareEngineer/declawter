@@ -1,0 +1,171 @@
+import { join } from "node:path";
+import { defineFeaturePlugin } from "openclaw/plugin-sdk/feature-plugin";
+import { app } from "../app.ts";
+import { coverAll } from "../core/browser.ts";
+import { createEngine, sessionPrefix } from "../core/engine.ts";
+import { createJudge } from "../core/judge.ts";
+import { findingId } from "../core/plan.ts";
+import { openState } from "../core/state.ts";
+import { createInbox } from "../features/inbox.ts";
+import { createPostal } from "../features/postal.ts";
+import { createSubscriptions } from "../features/subscriptions.ts";
+import { readDetails } from "../guard/details.ts";
+import { createGate } from "../openshell/gate.ts";
+import type { TestPlaces } from "../openshell/policy.ts";
+import { shell } from "../openshell/shell.ts";
+import { createModel } from "./agent.ts";
+import { contract } from "./contract.ts";
+import { createPictures, saveDetails } from "./files.ts";
+import { overviewOf } from "./overview.ts";
+
+const hour = 60 * 60_000;
+
+export type PluginParts = {
+  detailsFile: string;
+  image: string;
+  closedPolicy: string;
+  test?: TestPlaces;
+};
+
+export const createPlugin = ({ detailsFile, image, closedPolicy, test }: PluginParts) =>
+  defineFeaturePlugin({
+    contract,
+    name: app.name,
+    description: "Finds what clutters your life, shows it in one list, and gets rid of what you approve",
+    isToolAvailable: (_operation, { sessionKey }) => sessionKey?.startsWith(sessionPrefix) ?? false,
+    setup: (api, events) => {
+      const model = createModel(api);
+      const postal = createPostal(test);
+      const features = [
+        createInbox(test),
+        createSubscriptions({ logins: () => [], ...(test ? { test } : {}) }),
+        postal,
+      ];
+      const judge = createJudge(model.complete);
+      const details = () => readDetails(detailsFile);
+
+      const start = (folder: string) => {
+        const state = openState(join(folder, "state.sqlite"));
+        const pictures = createPictures(join(folder, "pictures"));
+        const changed = () => events.emit("changed", {});
+        const engine = createEngine({
+          state,
+          gate: createGate(shell, test),
+          run: shell,
+          features,
+          judge,
+          askAgent: model.askAgent,
+          details,
+          image,
+          closedPolicy,
+          keepProof: pictures.keep,
+          onChange: changed,
+          onProblem: (problem) => api.logger.error(String(problem)),
+          ...(test ? { test } : {}),
+        });
+        return { state, pictures, engine, changed };
+      };
+
+      let running: (ReturnType<typeof start> & { timer: NodeJS.Timeout }) | undefined;
+      const now = () => {
+        if (!running) throw new Error(`${app.name} is still starting. Try again in a moment`);
+        return running;
+      };
+
+      api.registerService({
+        id: app.id,
+        start: async ({ stateDir }) => {
+          const started = start(join(stateDir, app.id));
+          const timer = setInterval(started.engine.startDueScans, hour);
+          running = { ...started, timer };
+          await started.engine.start().catch((problem) => api.logger.error(String(problem)));
+        },
+        stop: async () => {
+          if (!running) return;
+          const { engine, state, timer } = running;
+          running = undefined;
+          clearInterval(timer);
+          await engine.stop();
+          state.close();
+        },
+      });
+
+      return {
+        overview: () => {
+          const { state, pictures } = now();
+          return overviewOf({ state, features, details: details(), hasPicture: pictures.has });
+        },
+        picture: ({ jobId }) => ({ png: now().pictures.read(jobId) }),
+        approve: ({ items }) => {
+          const { state, engine, changed } = now();
+          const refused = items.flatMap(({ id, hash, confirmed }) => {
+            try {
+              state.approve(id, hash, confirmed);
+              return [];
+            } catch (problem) {
+              return [{ id, reason: problem instanceof Error ? problem.message : String(problem) }];
+            }
+          });
+          engine.tick();
+          changed();
+          return { refused };
+        },
+        "approve-search": ({ kind, hash, confirmed }) => {
+          const { state, engine } = now();
+          const plan = features.find((feature) => feature.kind === kind)?.scan?.plan;
+          if (!plan) throw new Error("This feature does not search");
+          state.approveScan(kind, plan, hash, confirmed);
+          engine.startScan(kind);
+          return {};
+        },
+        search: ({ kind }) => {
+          now().engine.startScan(kind);
+          return {};
+        },
+        dismiss: ({ id }) => {
+          const { state, changed } = now();
+          state.dismiss(id);
+          changed();
+          return {};
+        },
+        restore: ({ id }) => {
+          const { state, changed } = now();
+          state.restore(id);
+          changed();
+          return {};
+        },
+        "finish-step": ({ id }) => {
+          const { state, changed } = now();
+          state.finishStep(id);
+          changed();
+          return {};
+        },
+        "save-details": ({ details: more }) => {
+          saveDetails(detailsFile, details(), more);
+          now().changed();
+          return {};
+        },
+        "read-letter": async ({ type, picture }) => {
+          const { state, changed } = now();
+          const found = await postal.fromPicture({
+            describe: () => model.readPicture(Buffer.from(picture, "base64"), type),
+            judge: (question) =>
+              judge({ ...question, data: coverAll(question.data, details()) }, AbortSignal.timeout(180_000)),
+            at: Date.now(),
+          });
+          state.record(postal.kind, [found]);
+          changed();
+          return { id: findingId(postal.kind, found.key) };
+        },
+        browser: async (command, context) => {
+          if (context.source !== "tool") throw new Error("Only the agent of a job uses this");
+          return { page: await now().engine.useBrowser(context.tool.sessionKey, command) };
+        },
+        report: (report, context) => {
+          if (context.source !== "tool") throw new Error("Only the agent of a job uses this");
+          now().engine.takeReport(context.tool.sessionKey, report);
+          return {};
+        },
+      };
+    },
+  });

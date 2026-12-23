@@ -133,7 +133,7 @@ test("the agent types approved details without seeing them, and the job keeps a 
   assert.deepEqual(typed, ["marisol@example.com"]);
   assert.deepEqual(setup.pictures, [id]);
   await assert.rejects(
-    setup.engine.useBrowser(`agent:web:job-${id}`, { command: "snapshot" }),
+    setup.engine.useBrowser(`agent:declawter:job-${id}`, { command: "snapshot" }),
     /No job is running/,
   );
 });
@@ -188,6 +188,22 @@ test("a step for the person waits until they did it", async () => {
     [step.reason, step.link],
     ["Type the code from your phone", "https://www.example.com/code"],
   );
+});
+
+test("a link that a page slipped into the report becomes the start page", async () => {
+  for (const link of [
+    "https://www.example.com.evil.test/",
+    "http://www.example.com/",
+    "https://other.test/",
+    "x",
+  ]) {
+    const { engine, state, approve } = setUp({
+      agent: reports({ outcome: "needs-person", summary: "The site wants a code", link }),
+    });
+    approve();
+    await engine.idle();
+    assert.equal(state.steps()[0]?.link, "https://www.example.com/leave", link);
+  }
 });
 
 test("a job without a result has failed", async () => {

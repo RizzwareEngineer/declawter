@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { Parse } from "typebox/value";
+import { app } from "../app.ts";
 import type { Gate } from "../openshell/gate.ts";
 import { readLog } from "../openshell/logs.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
@@ -53,6 +54,7 @@ const PageRead = Type.Object({
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
+export const sessionPrefix = `agent:${app.id}:job-`;
 const prefix = "dcjob-";
 const sandboxFor = (job: Job) => `${prefix}${job.id.replaceAll("-", "").slice(0, 12)}`;
 const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
@@ -119,7 +121,23 @@ export const createEngine = (parts: EngineParts) => {
       (entry) => entry.verdict === "blocked" && entry.target.split("/")[0] === site,
     );
 
-  const toResult = async (job: Job, sandbox: string, report: Report | undefined): Promise<Result> => {
+  const isApproved = (link: string, { openings }: Plan) => {
+    const url = URL.parse(link);
+    return openings.some(({ type, ...opening }) => {
+      if (type !== "use-site" || !url || !("site" in opening)) return false;
+      if (test?.sites.includes(opening.site)) return url.host === opening.site;
+      return (
+        url.protocol === "https:" && (url.host === opening.site || url.host.endsWith(`.${opening.site}`))
+      );
+    });
+  };
+
+  const toResult = async (
+    job: Job,
+    sandbox: string,
+    start: string,
+    report: Report | undefined,
+  ): Promise<Result> => {
     if (!report) return { status: "failed", summary: "The agent stopped without a result" };
     const { summary } = report;
     if (report.outcome === "done") return { status: "done", summary };
@@ -127,7 +145,12 @@ export const createEngine = (parts: EngineParts) => {
       return {
         status: "needs-person",
         summary,
-        steps: [{ reason: report.reason ?? summary, ...(report.link ? { link: report.link } : {}) }],
+        steps: [
+          {
+            reason: report.reason ?? summary,
+            link: report.link && isApproved(report.link, job.plan) ? report.link : start,
+          },
+        ],
       };
     }
     const { site } = report;
@@ -180,7 +203,7 @@ export const createEngine = (parts: EngineParts) => {
       browse: async ({ goal, start }) => {
         signal.throwIfAborted();
         await startBrowser();
-        const sessionKey = `agent:web:job-${job.id}`;
+        const sessionKey = `${sessionPrefix}${job.id}`;
         const visit: Visit = { sandbox, plan: job.plan, busy: false };
         visits.set(sessionKey, visit);
         try {
@@ -200,7 +223,7 @@ export const createEngine = (parts: EngineParts) => {
           await parts
             .keepProof(job.id, await picture(sandbox))
             .catch((problem) => parts.onProblem?.(problem));
-          return await toResult(job, sandbox, visit.report);
+          return await toResult(job, sandbox, start, visit.report);
         } finally {
           visits.delete(sessionKey);
         }
