@@ -17,6 +17,7 @@ import { createGate } from "../openshell/gate.ts";
 import type { TestPlaces } from "../openshell/policy.ts";
 import { shell } from "../openshell/shell.ts";
 import { createModel } from "./agent.ts";
+import { createChat } from "./chat.ts";
 import { contract } from "./contract.ts";
 import { createPictures, photoFrom, recoverDetails, saveDetails } from "./files.ts";
 import { pageFrom } from "./limits.ts";
@@ -41,6 +42,7 @@ export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test
     isToolAvailable: (_operation, { sessionKey }) => sessionKey?.startsWith(sessionPrefix) ?? false,
     setup: (api, events) => {
       const model = createModel(api);
+      const chat = createChat(api);
       const background = api.lifecycle.runInBackgroundContext;
       if (!background) throw new Error(`${app.name} needs OpenClaw 2026.12.18 or newer`);
       const logProblem = (problem: unknown) => api.logger.error(String(problem));
@@ -86,6 +88,10 @@ export const createPlugin = ({ detailsFile, tokenFile, image, closedPolicy, test
           closedPolicy,
           keepProof: pictures.keep,
           onChange: changed,
+          onFound: ({ id, kind }, count) => {
+            const title = features.find((feature) => feature.kind === kind)?.title ?? app.name;
+            void chat.tellFound(id, title, count);
+          },
           logins,
           onProblem: logProblem,
           ...(test ? { test } : {}),

@@ -405,6 +405,17 @@ test("a page comes back as its text and its links", async () => {
   );
 });
 
+test("a search tells how many findings are new, and says nothing when there are none", async () => {
+  const told: unknown[] = [];
+  const { engine, state } = setUp({ onFound: ({ kind }, count) => told.push([kind, count]) });
+  state.approveScan("inbox", search, planHash(search));
+  engine.startScan("inbox");
+  await engine.idle();
+  engine.startScan("inbox");
+  await engine.idle();
+  assert.deepEqual(told, [["inbox", 1]]);
+});
+
 test("a search can take findings off the list and add a note to its summary", async () => {
   const item = { company: "Shop", title: "", facts: {}, plan: leave, seenAt: 1 };
   const { engine, state } = setUp({

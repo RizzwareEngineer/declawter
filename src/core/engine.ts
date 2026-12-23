@@ -48,6 +48,7 @@ export type EngineParts = {
     removeLeftOvers: () => Promise<void>;
   };
   onChange?: () => void;
+  onFound?: (job: Job, count: number) => void;
   onProblem?: (problem: unknown) => void;
   test?: TestPlaces;
   now?: () => number;
@@ -352,7 +353,8 @@ export const createEngine = (parts: EngineParts) => {
     if (!find) throw new Error("This feature does not search");
     const answer = await find(work);
     const { found, over, note }: Search = Array.isArray(answer) ? { found: answer } : answer;
-    state.record(job.kind, found, over);
+    const count = state.record(job.kind, found, over);
+    if (count > 0) parts.onFound?.(job, count);
     return { status: "done", summary: [`Found ${found.length}`, note].filter(Boolean).join(". ") };
   };
 

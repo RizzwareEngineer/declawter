@@ -56,6 +56,17 @@ test("a second search updates a finding and does not list it twice", () => {
   );
 });
 
+test("a search counts what is new or came back, and not what was on the list or dismissed", () => {
+  const both = [found("a@example.com"), found("b@example.com")];
+  assert.equal(state.record("inbox", [...both, found("a@example.com")]), 2);
+  assert.equal(state.record("inbox", both), 0);
+  state.dismiss(first().id);
+  assert.equal(state.record("inbox", both), 0);
+  assert.equal(state.record("inbox", [found("c@example.com")], ["c@example.com"]), 0);
+  clock = start + day;
+  assert.equal(state.record("inbox", [found("c@example.com", start + 2 * day)]), 1);
+});
+
 test("an approval counts only for the plan that was shown", () => {
   state.record("inbox", [found("shop@example.com")]);
   const shown = planHash(first().plan);

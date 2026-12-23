@@ -200,6 +200,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
 
   const record = (kind: Kind, found: Found[], over: string[] = []) =>
     together(() => {
+      const fresh = new Set<string>();
       for (const item of found) {
         const id = findingId(kind, item.key);
         const known = one("select * from finding where id = ?", id);
@@ -219,6 +220,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
           JSON.stringify(wider ? widen(item.plan, wider) : item.plan),
           item.seenAt,
         );
+        if (known?.status !== "open") fresh.add(id);
       }
       for (const key of over) {
         run(
@@ -236,6 +238,7 @@ export const openState = (file: string, now: () => number = Date.now) => {
         kind,
         now(),
       );
+      return [...fresh].filter((id) => finding(id).status === "open").length;
     });
 
   const approve = (id: string, hash: string, confirmed = false) =>
