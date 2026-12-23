@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Opening } from "../core/types.ts";
-import { type Access, networkFor } from "./policy.ts";
+import { closedPolicy } from "./fake.ts";
+import { type Access, networkFor, providersFor, reachOnly, type TestPlaces } from "./policy.ts";
 
 const access = (...openings: Opening[]): Access => ({ openings, details: [] });
-const only = (value: Access) => {
-  const rules = Object.values(networkFor(value).network_policies);
+const only = (value: Access, test?: TestPlaces) => {
+  const rules = Object.values(networkFor(value, test).network_policies);
   assert.equal(rules.length, 1);
   const site = rules[0]?.endpoints?.[0];
   assert.ok(site);
@@ -81,7 +82,8 @@ test("a site gets the personal data guard, with only the approved details, and m
 });
 
 test("a login is bound to the approved site", () => {
-  const site = only({ ...access({ type: "use-site", site: "www.example.com" }), login: "example-login" });
+  const login = { name: "example-login", site: "www.example.com" };
+  const site = only({ ...access({ type: "use-site", site: "www.example.com" }), login });
   assert.deepEqual(site.credential_binding, { provider: "example-login" });
   assert.equal(site.request_body_credential_rewrite, true);
 });
@@ -103,6 +105,101 @@ test("an approval that opens nothing is refused", () => {
 test("the local test site opens only when it is named as a test site", () => {
   const value = access({ type: "use-site", site: "host.openshell.internal:8899" });
   assert.throws(() => networkFor(value));
-  const site = only({ ...value, testSites: ["host.openshell.internal:8899"] });
+  const site = only(value, { sites: ["host.openshell.internal:8899"] });
   assert.deepEqual([site.host, site.port], ["host.openshell.internal", 8899]);
+});
+
+test("each kind of access is enforced, for its own program only", () => {
+  const programs = (opening: Opening) =>
+    Object.values(networkFor(access(opening)).network_policies)[0]?.binaries?.map(({ path }) => path);
+  const site = "www.example.com";
+  const cases: [Opening, string][] = [
+    [{ type: "gmail-read" }, "/usr/local/bin/node"],
+    [{ type: "gmail-trash", messages: ["18c1f0aa22b3c4d5"] }, "/usr/local/bin/node"],
+    [{ type: "read-site", site }, "/opt/browsers/**"],
+    [{ type: "use-site", site }, "/opt/browsers/**"],
+    [{ type: "one-request", site, path: "/u", query: {} }, "/usr/bin/curl"],
+  ];
+  for (const [opening, program] of cases) {
+    assert.deepEqual(programs(opening), [program], opening.type);
+    assert.equal(only(access(opening)).enforcement, "enforce");
+    assert.equal(only(access(opening)).protocol, "rest");
+  }
+  assert.equal(only(access({ type: "use-site", site })).access, "read-write");
+});
+
+test("a login is refused without its own open site, for mail, or under an odd name", () => {
+  const site = "www.example.com";
+  const other = "www.example.org";
+  const wrong: Access[] = [
+    { ...access({ type: "use-site", site }), login: { name: "example-login", site: other } },
+    { ...access({ type: "read-site", site }), login: { name: "example-login", site } },
+    { ...access({ type: "gmail-read" }), login: { name: "example-login", site } },
+    { ...access({ type: "use-site", site }), login: { name: "declawter-gmail", site } },
+    { ...access({ type: "use-site", site }), login: { name: "--all", site } },
+  ];
+  for (const value of wrong) assert.throws(() => networkFor(value), /login/, JSON.stringify(value));
+});
+
+test("with two open sites only the site of the login gets the login", () => {
+  const network = networkFor({
+    ...access({ type: "use-site", site: "www.example.com" }, { type: "use-site", site: "www.example.org" }),
+    login: { name: "example-login", site: "www.example.org" },
+  });
+  assert.deepEqual(
+    Object.values(network.network_policies).map(({ endpoints }) => endpoints?.[0]?.credential_binding),
+    [undefined, { provider: "example-login" }],
+  );
+});
+
+test("an approval that names a site twice is refused", () => {
+  const site = "www.example.com";
+  assert.throws(() => networkFor(access({ type: "read-site", site }, { type: "use-site", site })), /once/);
+});
+
+test("mail and a site each bring the login that they need", () => {
+  const login = { name: "example-login", site: "www.example.com" };
+  const both = access({ type: "gmail-read" }, { type: "use-site", site: "www.example.com" });
+  assert.deepEqual(providersFor({ ...both, login }), ["declawter-gmail", "example-login"]);
+  assert.deepEqual(providersFor(access({ type: "read-site", site: "www.example.com" })), []);
+  assert.deepEqual(providersFor(both, { sites: [], mail: "host.openshell.internal:8898" }), []);
+});
+
+test("a link is allowed as it is read, and one with a hidden step or a pattern is refused", () => {
+  const one = (path: string) => access({ type: "one-request", site: "www.example.com", path, query: {} });
+  assert.equal(only(one("/u/a%40b")).rules?.[0]?.allow.path, "/u/a@b");
+  assert.equal(only(one("/")).rules?.[0]?.allow.path, "/");
+  const refused = ["", "u", "/a/../b", "/a/%2e%2e/b", "/./a", "/a%2Fb", "/a%2", "/a%00"];
+  const patterns = ["/*", "/a?", "/[a", "/a]", "/{a", "/a}", "/!a", "/a%5Cb", "/%2A%2A"];
+  for (const path of [...refused, ...patterns]) assert.throws(() => networkFor(one(path)), Error, path);
+});
+
+test("a message id is a short row of hex characters and nothing else", () => {
+  const ids = ["18c1f0aa22b3c4d5/", "18c1f0aa.22b3c4", "18C1F0AA22B3C4D5", "1".repeat(33), "1234567"];
+  for (const id of ids) {
+    assert.throws(() => networkFor(access({ type: "gmail-trash", messages: [id] })), /unexpected form/, id);
+  }
+});
+
+test("the prover sees every folder, program and site, without what it does not know", () => {
+  const network = networkFor({
+    ...access({ type: "use-site", site: "www.example.com" }),
+    login: { name: "example-login", site: "www.example.com" },
+  });
+  const reach = reachOnly({ ...closedPolicy, ...network });
+  assert.deepEqual(reach.filesystem_policy, closedPolicy.filesystem_policy);
+  assert.deepEqual(reach.network_policies, {
+    approved_1_use_site: {
+      binaries: [{ path: "/opt/browsers/**" }],
+      endpoints: [
+        {
+          host: "www.example.com",
+          port: 443,
+          protocol: "rest",
+          enforcement: "enforce",
+          access: "read-write",
+        },
+      ],
+    },
+  });
 });

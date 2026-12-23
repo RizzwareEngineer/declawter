@@ -68,7 +68,7 @@ test("a real sandbox reaches the approved request only, and nothing after it clo
   await gate.close(sandbox);
   assert.equal(await status("-X", "POST", unsubscribe), "000");
   await new Promise((settle) => setTimeout(settle, 1000));
-  const log = await readLog(shell, sandbox, 5);
+  const log = await readLog(shell, sandbox);
   const has = (verdict: string, target: string) =>
     log.some((entry) => entry.verdict === verdict && entry.target === target);
   assert.ok(has("allowed", "www.example.com/unsubscribe"));

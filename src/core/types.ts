@@ -13,6 +13,8 @@ export const detailNames = [
 ] as const;
 export type DetailName = (typeof detailNames)[number];
 
+export type Login = { name: string; site: string };
+
 export type Opening =
   | { type: "gmail-read" }
   | { type: "gmail-trash"; messages: string[] }
@@ -25,7 +27,7 @@ export type Plan = {
   steps: string[];
   openings: Opening[];
   details: DetailName[];
-  login?: string;
+  login?: Login;
   confirm?: string;
 };
 

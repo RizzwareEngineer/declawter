@@ -169,12 +169,13 @@ export const openState = (file: string, now: () => number = Date.now) => {
       }
     });
 
-  const approve = (id: string, hash: string) =>
+  const approve = (id: string, hash: string, confirmed = false) =>
     together(() => {
       const subject = finding(id);
       if (subject.status !== "open") throw new Error("This finding is not open any more");
       if (planHash(subject.plan) !== hash)
         throw new Error("The plan changed. Look at it again before you approve");
+      if (subject.plan.confirm && !confirmed) throw new Error(`Confirm this first: ${subject.plan.confirm}`);
       if (
         one("select 1 from job where finding_id = ? and status in ('waiting','running','needs-person')", id)
       ) {
@@ -334,6 +335,13 @@ export const openState = (file: string, now: () => number = Date.now) => {
     approveScan,
     isScanApproved,
     startScan,
+    lastScan: (kind: Kind) => {
+      const row = one(
+        "select * from job where kind = ? and finding_id is null order by created_at desc, rowid desc limit 1",
+        kind,
+      );
+      return row && toJob(row);
+    },
     claim,
     job,
     jobs: (most = 200) =>

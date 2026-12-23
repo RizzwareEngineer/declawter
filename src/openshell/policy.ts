@@ -1,7 +1,7 @@
-import type { DetailName, Opening } from "../core/types.ts";
+import type { DetailName, Login, Opening } from "../core/types.ts";
 
 type Rule = { allow: { method: string; path: string; query?: Record<string, string> } };
-type Endpoint = {
+export type Endpoint = {
   host: string;
   port: number;
   protocol: "rest";
@@ -32,9 +32,9 @@ export type Policy = Network & {
 export type Access = {
   openings: Opening[];
   details: DetailName[];
-  login?: string;
-  testSites?: string[];
+  login?: Login;
 };
+export type TestPlaces = { sites: string[]; mail?: string };
 
 export const guardName = "declawter-guard";
 export const mailProvider = "declawter-gmail";
@@ -47,6 +47,24 @@ const publicHost = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a
 const privateName =
   /(^|\.)(internal|local|localhost|localdomain|lan|home|corp|test|invalid|example|arpa|onion)$/;
 const globCharacter = /[*?[\]{}!\\]/;
+
+const loginName = /^[a-z][a-z0-9-]{1,40}$/;
+
+const canonicalPath = (path: string) => {
+  const segments = path.split("/");
+  if (segments[0] !== "" || segments.length < 2) throw new Error("This link has no path");
+  const decoded = segments.map((segment) => {
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      throw new Error("This link has a broken path");
+    }
+  });
+  if (decoded.some((segment) => segment === "." || segment === ".." || segment.includes("/"))) {
+    throw new Error("This link has a path that can't be allowed exactly");
+  }
+  return decoded.join("/");
+};
 
 const exact = (value: string, what: string) => {
   if (globCharacter.test(value) || value.includes("\0")) throw new Error(`${what} can't be allowed exactly`);
@@ -63,10 +81,16 @@ const address = (site: string, testSites: string[]) => {
   return { host: site, port: 443 };
 };
 
-const mail = (rules: Rule[]): NetworkRule => ({
-  binaries: mailTool,
-  endpoints: [{ ...endpoint(gmail, 443, { rules }), credential_binding: { provider: mailProvider } }],
-});
+const mail = (rules: Rule[], testMail: string | undefined): NetworkRule => {
+  if (testMail) {
+    const { host, port } = address(testMail, [testMail]);
+    return { binaries: mailTool, endpoints: [endpoint(host, port, { rules })] };
+  }
+  return {
+    binaries: mailTool,
+    endpoints: [{ ...endpoint(gmail, 443, { rules }), credential_binding: { provider: mailProvider } }],
+  };
+};
 
 const endpoint = (host: string, port: number, reach: Pick<Endpoint, "access" | "rules">): Endpoint => ({
   host,
@@ -85,18 +109,21 @@ const trashRule = (id: string) => {
   return allow("POST", `${mailbox}/messages/${id}/trash`);
 };
 
-const networkRule = (opening: Opening, access: Access): NetworkRule => {
-  const testSites = access.testSites ?? [];
+const networkRule = (opening: Opening, access: Access, test: TestPlaces | undefined): NetworkRule => {
+  const testSites = test?.sites ?? [];
   switch (opening.type) {
     case "gmail-read":
-      return mail([
-        allow("GET", `${mailbox}/profile`),
-        allow("GET", `${mailbox}/messages`),
-        allow("GET", `${mailbox}/messages/*`),
-      ]);
+      return mail(
+        [
+          allow("GET", `${mailbox}/profile`),
+          allow("GET", `${mailbox}/messages`),
+          allow("GET", `${mailbox}/messages/*`),
+        ],
+        test?.mail,
+      );
     case "gmail-trash":
       if (opening.messages.length === 0) throw new Error("There is no message to trash");
-      return mail(opening.messages.map(trashRule));
+      return mail(opening.messages.map(trashRule), test?.mail);
     case "read-site": {
       const { host, port } = address(opening.site, testSites);
       return { binaries: browser, endpoints: [endpoint(host, port, { access: "read-only" })] };
@@ -104,9 +131,9 @@ const networkRule = (opening: Opening, access: Access): NetworkRule => {
     case "use-site": {
       const { host, port } = address(opening.site, testSites);
       const site = endpoint(host, port, { access: "read-write" });
-      if (access.login) {
+      if (access.login?.site === opening.site) {
         site.request_body_credential_rewrite = true;
-        site.credential_binding = { provider: access.login };
+        site.credential_binding = { provider: access.login.name };
       }
       return { binaries: browser, endpoints: [site] };
     }
@@ -118,24 +145,40 @@ const networkRule = (opening: Opening, access: Access): NetworkRule => {
       return {
         binaries: requestTool,
         endpoints: [
-          endpoint(host, port, { rules: [allow("POST", exact(opening.path, "This link"), query)] }),
+          endpoint(host, port, {
+            rules: [allow("POST", exact(canonicalPath(opening.path), "This link"), query)],
+          }),
         ],
       };
     }
   }
 };
 
-export const providersFor = (access: Access) => [
-  ...(access.openings.some((opening) => opening.type.startsWith("gmail-")) ? [mailProvider] : []),
-  ...(access.login ? [access.login] : []),
+export const providersFor = (access: Access, test?: TestPlaces) => [
+  ...(!test?.mail && access.openings.some((opening) => opening.type.startsWith("gmail-"))
+    ? [mailProvider]
+    : []),
+  ...(access.login ? [access.login.name] : []),
 ];
 
-export const networkFor = (access: Access): Network => {
-  if (access.openings.length === 0) throw new Error("An approval opens at least one thing");
-  const rules = access.openings.map((opening) => networkRule(opening, access));
-  const sites = rules
-    .flatMap((rule) => (rule.endpoints ?? []).map((site) => site.host))
-    .filter((host) => host !== gmail);
+const refuseUnclear = ({ openings, login }: Access) => {
+  if (openings.length === 0) throw new Error("An approval opens at least one thing");
+  const used = openings.flatMap((opening) => (opening.type === "use-site" ? [opening.site] : []));
+  const visited = openings.flatMap((opening) => ("site" in opening ? [opening.site] : []));
+  if (new Set(visited).size !== visited.length) throw new Error("An approval opens each site once");
+  if (!login) return;
+  if (!loginName.test(login.name) || login.name === mailProvider) {
+    throw new Error(`${login.name} is not a login for a site`);
+  }
+  if (!used.includes(login.site)) throw new Error("A login needs its own site to be open");
+};
+
+export const networkFor = (access: Access, test?: TestPlaces): Network => {
+  refuseUnclear(access);
+  const rules = access.openings.map((opening) => networkRule(opening, access, test));
+  const sites = access.openings.flatMap((opening, index) =>
+    opening.type.startsWith("gmail-") ? [] : (rules[index]?.endpoints ?? []).map((site) => site.host),
+  );
   const network_policies = Object.fromEntries(
     rules.map((rule, index) => [
       `approved_${index + 1}_${access.openings[index]?.type.replace("-", "_")}`,

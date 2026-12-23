@@ -5,6 +5,6 @@
     "read_only": ["/usr", "/lib", "/lib64", "/bin", "/etc", "/opt", "/proc", "/dev/urandom"],
     "read_write": ["/sandbox", "/agent", "/tmp", "/dev/null", "/dev/shm"]
   },
-  "landlock": { "compatibility": "best_effort" },
+  "landlock": { "compatibility": "hard_requirement" },
   "network_policies": {}
 }

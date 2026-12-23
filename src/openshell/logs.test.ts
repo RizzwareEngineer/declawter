@@ -1,35 +1,126 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseLog } from "./logs.ts";
+import { parseLog, readLog } from "./logs.ts";
 
-const log = `Warning: log buffer contains only the last 263 lines; --since results may be incomplete.
-[1798024407.580] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/bin/curl(114) -> www.example.com:443 [policy:b_one engine:opa]
-[1798024407.624] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://www.example.com/u/x?token=abc [policy:b_one engine:l7] [http_event_kind:decision request_sequence:1]
-[1798024407.631] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://www.example.com/u/x [policy:b_one engine:middleware] [failed:false http_event_kind:middleware_invocation]
-[1798024407.805] [sandbox] [OCSF ] [ocsf] HTTP:POST [MED] DENIED POST https://www.example.com/u/y [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny POST www.example.com:443/u/y reason=POST /u/y not permitted by policy]
-[1798024407.899] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED www.example.org [reason:policy_dns_ineligible]
-[1798024407.902] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(125) -> www.example.org:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
-[1798024408.100] [sandbox] [OCSF ] [ocsf] HTTP:POST [MED] DENIED POST http://host.openshell.internal:8899/x [policy:login_site engine:middleware] [reason:middleware_denied:personal-data:personal_data]
-[1798024408.200] [sandbox] [OCSF ] [ocsf] HTTP:GET [HIGH] DENIED GET  [policy:approved_site engine:credential-binding] [reason:credential_endpoint_mismatch]
-[1798024408.300] [sandbox] [OCSF ] [ocsf] SSH:OPEN [INFO] ALLOWED
-[1798024408.400] [sandbox] [OCSF ] [ocsf] PROC:LAUNCH [INFO] /usr/bin/bash(97)`;
+const start = Date.parse("2026-12-23T11:26:06.000Z");
+const line = (after: number, event: Record<string, unknown>) => {
+  const time = start + after;
+  return `${new Date(time).toISOString()} OCSF-JSON ${JSON.stringify({ time, ...event })}`;
+};
+const site = { domain: "www.example.com", port: 443 };
+const http = (http_method: string, path: string, hostname = "www.example.com", port = 443) => ({
+  http_method,
+  url: { scheme: "https", hostname, path, port },
+});
+const event = (class_uid: number, action: string, type: string, more: Record<string, unknown>) => ({
+  class_uid,
+  action,
+  dst_endpoint: site,
+  firewall_rule: { name: "approved_1_use_site", type },
+  ...more,
+});
+const summary = (...lines: string[]) =>
+  parseLog(lines.join("\n")).map(({ verdict, method, target, reason }) => [verdict, method, target, reason]);
 
 test("the sandbox log becomes a list of what was allowed and what was blocked, and why", () => {
+  const unknown = { domain: "www.example.org" };
   assert.deepEqual(
-    parseLog(log).map(({ verdict, method, target, reason }) => [verdict, method, target, reason]),
+    summary(
+      line(0, { class_uid: 4007, action: "Allowed", dst_endpoint: { name: "ssh.sock" } }),
+      line(1, event(4001, "Allowed", "opa", {})),
+      line(2, event(4002, "Allowed", "l7", { http_request: http("POST", "/u/x?token=abc") })),
+      line(3, event(4002, "Allowed", "middleware", { http_request: http("POST", "/u/x") })),
+      line(4, event(4002, "Denied", "l7", { http_request: http("POST", "/u/y") })),
+      line(5, {
+        class_uid: 4001,
+        action: "Denied",
+        status_detail: "policy_dns_ineligible",
+        dst_endpoint: unknown,
+      }),
+      line(
+        8,
+        event(4001, "Denied", "opa", {
+          status_detail: "transparent_tcp_policy_denied",
+          dst_endpoint: { ...unknown, ip: "198.18.0.4", port: 443 },
+        }),
+      ),
+      line(9, event(4002, "Allowed", "l7", { http_request: http("GET", "/", "shop.example.com", 8899) })),
+    ),
     [
-      ["allowed", "CONNECT", "www.example.com", ""],
       ["allowed", "POST", "www.example.com/u/x", ""],
       ["blocked", "POST", "www.example.com/u/y", "The site is approved, but not this request"],
       ["blocked", "CONNECT", "www.example.org", "The site is not approved"],
-      [
-        "blocked",
-        "POST",
-        "host.openshell.internal:8899/x",
-        "It held a personal detail that you did not approve",
-      ],
-      ["blocked", "GET", "", "It used a login outside its own site"],
+      ["allowed", "GET", "shop.example.com:8899/", ""],
     ],
   );
-  assert.equal(parseLog(log)[0]?.at, 1798024407580);
+  assert.equal(parseLog(line(7, event(4001, "Denied", "opa", {})))[0]?.at, start + 7);
+});
+
+test("a request that the guard or the login check stops is listed once, as blocked", () => {
+  const post = { http_request: http("POST", "/form") };
+  const personal = { ...post, status_detail: "middleware_denied:personal-details:personal_data" };
+  const unread = { ...post, status_detail: "middleware_denied:personal-details:cannot_inspect" };
+  const login = { http_request: { http_method: "POST" }, status_detail: "credential_endpoint_mismatch" };
+  const allowed = event(4002, "Allowed", "l7", post);
+  assert.deepEqual(
+    summary(
+      line(0, allowed),
+      line(5, event(4002, "Denied", "middleware", personal)),
+      line(10, allowed),
+      line(15, event(4002, "Denied", "middleware", unread)),
+      line(20, allowed),
+      line(25, event(4002, "Denied", "credential-binding", login)),
+    ),
+    [
+      ["blocked", "POST", "www.example.com/form", "It held a personal detail that you did not approve"],
+      ["blocked", "POST", "www.example.com/form", "The personal data guard could not read it"],
+      ["blocked", "POST", "www.example.com/form", "It used a login outside its own site"],
+    ],
+  );
+});
+
+test("the same block is listed again only when a second has passed", () => {
+  const denied = event(4002, "Denied", "l7", { http_request: http("GET", "/a") });
+  const other = event(4002, "Denied", "l7", { http_request: http("PUT", "/a") });
+  assert.equal(summary(line(0, denied), line(999, denied)).length, 1);
+  assert.equal(summary(line(0, denied), line(1000, denied)).length, 2);
+  assert.equal(summary(line(0, denied), line(1, other)).length, 2);
+});
+
+test("a very long address is cut", () => {
+  const long = event(4002, "Allowed", "l7", { http_request: http("GET", `/${"a".repeat(5000)}`) });
+  assert.equal(parseLog(line(0, long))[0]?.target.length, 300);
+});
+
+test("text that a program wrote is not read as an event, and a broken event is not hidden", () => {
+  const real = line(0, event(4002, "Allowed", "l7", { http_request: http("GET", "/") }));
+  const forged = `x${line(1, event(4002, "Allowed", "l7", { http_request: http("GET", "/forged") }))}`;
+  assert.equal(summary(real, forged).length, 1);
+  assert.throws(() => summary(real, `${real.slice(0, 60)}`));
+});
+
+test("a log without events is a problem, not an empty report", () => {
+  assert.throws(() => parseLog("OCSF NET:OPEN ALLOWED www.example.com"), /no structured events/);
+  assert.throws(() => parseLog(""), /no structured events/);
+});
+
+test("the log comes from the one supervisor of that sandbox", async () => {
+  const log = line(0, event(4002, "Allowed", "l7", { http_request: http("GET", "/") }));
+  const answer = (containers: string, code = 0) => {
+    const asked: string[][] = [];
+    const run = async (argv: string[]) => {
+      asked.push(argv);
+      return argv[1] === "ps"
+        ? { code: 0, stdout: containers, stderr: "" }
+        : { code, stdout: "", stderr: log };
+    };
+    return { asked, read: () => readLog(run, "dcjob-1") };
+  };
+  const one = answer("abc\n");
+  assert.equal((await one.read()).length, 1);
+  assert.ok(one.asked[0]?.includes("label=openshell.ai/sandbox-name=dcjob-1"));
+  assert.deepEqual(one.asked[1], ["docker", "logs", "abc"]);
+  await assert.rejects(answer("").read(), /not found/);
+  await assert.rejects(answer("abc\ndef\n").read(), /not found/);
+  await assert.rejects(answer("abc\n", 1).read(), /could not be read/);
 });

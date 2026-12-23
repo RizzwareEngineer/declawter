@@ -10,10 +10,12 @@ import {
   type Policy,
   providersFor,
   reachOnly,
+  type TestPlaces,
 } from "./policy.ts";
 import { type Shell, succeed } from "./shell.ts";
 
 export type Proof = { policyHash: string; policyVersion: number; prover: "within_boundary" };
+type Revision = { status: string; active_version: number };
 type Live = { active_version: number; hash: string; policy: Policy };
 
 const withFiles = async <T>(
@@ -47,13 +49,37 @@ const unnamed = <T extends object>(entries: Record<string, T> | undefined) =>
 const reaching = (rules: Policy["network_policies"] | undefined) =>
   Object.fromEntries(Object.entries(rules ?? {}).filter(([, rule]) => rule.endpoints?.length));
 
-export const createGate = (run: Shell) => {
+const queued = () => {
+  const last = new Map<string, Promise<unknown>>();
+  return <T>(name: string, work: () => Promise<T>): Promise<T> => {
+    const turn = (last.get(name) ?? Promise.resolve()).then(work, work);
+    last.set(name, turn);
+    const forget = () => {
+      if (last.get(name) === turn) last.delete(name);
+    };
+    turn.then(forget, forget);
+    return turn;
+  };
+};
+
+export const createGate = (run: Shell, test?: TestPlaces) => {
+  const inTurn = queued();
+  const ask = async (...argv: string[]) => JSON.parse(await succeed(run, ["openshell", ...argv]));
+
   const read = async (sandbox: string): Promise<Live> => {
-    const answer = JSON.parse(
-      await succeed(run, ["openshell", "policy", "get", sandbox, "--full", "-o", "json"]),
-    ) as Live;
+    const answer = (await ask("policy", "get", sandbox, "--full", "-o", "json")) as Live;
     if (answer.policy?.version !== 1) throw new Error("OpenShell answered with an unknown policy version");
     return answer;
+  };
+
+  const readLoaded = async (sandbox: string): Promise<Live> => {
+    const live = await read(sandbox);
+    const version = String(live.active_version);
+    const revision = (await ask("policy", "get", sandbox, "--rev", version, "-o", "json")) as Revision;
+    if (revision.status !== "loaded" || revision.active_version !== live.active_version) {
+      throw new Error(`${sandbox} has not loaded its newest policy`);
+    }
+    return live;
   };
 
   const write = (sandbox: string, policy: Policy) =>
@@ -62,9 +88,9 @@ export const createGate = (run: Shell) => {
     );
 
   const attached = async (sandbox: string): Promise<string[]> => {
-    const answer = JSON.parse(
-      await succeed(run, ["openshell", "sandbox", "provider", "list", sandbox, "-o", "json"]),
-    ) as { providers: { name: string }[] };
+    const answer = (await ask("sandbox", "provider", "list", sandbox, "-o", "json")) as {
+      providers: { name: string }[];
+    };
     return answer.providers.map((provider) => provider.name).sort();
   };
 
@@ -95,24 +121,34 @@ export const createGate = (run: Shell) => {
     isDeepStrictEqual(unnamed(reaching(policy.network_policies)), wanted.network_policies) &&
     isDeepStrictEqual(unnamed(policy.network_middlewares), wanted.network_middlewares);
 
-  const close = async (sandbox: string) => {
-    const { policy } = await read(sandbox);
-    if (!isNetwork(policy, closedNetwork)) await write(sandbox, { ...policy, ...closedNetwork });
-    for (const provider of await attached(sandbox)) {
-      await succeed(run, ["openshell", "sandbox", "provider", "detach", sandbox, provider]);
-    }
-    const after = await read(sandbox);
-    if (!isNetwork(after.policy, closedNetwork) || (await attached(sandbox)).length > 0) {
-      throw new Error(`${sandbox} is still open`);
-    }
+  const isClosed = async (sandbox: string, { policy }: Live) =>
+    isNetwork(policy, closedNetwork) && (await attached(sandbox)).length === 0;
+
+  const closeNow = async (sandbox: string) => {
+    const problems: unknown[] = [];
+    const attempt = (work: Promise<unknown>) => work.catch((problem) => problems.push(problem));
+    const closePolicy = async () => {
+      const { policy } = await read(sandbox);
+      if (!isNetwork(policy, closedNetwork)) await write(sandbox, { ...policy, ...closedNetwork });
+    };
+    const detachAll = async () => {
+      for (const provider of await attached(sandbox)) {
+        await attempt(succeed(run, ["openshell", "sandbox", "provider", "detach", sandbox, provider]));
+      }
+    };
+    await attempt(closePolicy());
+    await attempt(detachAll());
+    if (problems.length > 0)
+      throw new AggregateError(problems, `${sandbox} did not close: ${problems.join("; ")}`);
+    if (!(await isClosed(sandbox, await readLoaded(sandbox)))) throw new Error(`${sandbox} is still open`);
   };
 
-  const open = async (sandbox: string, access: Access): Promise<Proof> => {
-    const wanted = networkFor(access);
-    const providers = providersFor(access);
-    const before = await read(sandbox);
+  const openNow = async (sandbox: string, access: Access): Promise<Proof> => {
+    const wanted = networkFor(access, test);
+    const providers = providersFor(access, test);
+    const before = await readLoaded(sandbox);
     readsPlainly(before.policy);
-    if (!isNetwork(before.policy, closedNetwork) || (await attached(sandbox)).length > 0) {
+    if (!(await isClosed(sandbox, before))) {
       throw new Error(`${sandbox} is already open for something else`);
     }
     const approved: Policy = { ...before.policy, ...wanted };
@@ -121,20 +157,27 @@ export const createGate = (run: Shell) => {
         await succeed(run, ["openshell", "sandbox", "provider", "attach", sandbox, provider]);
       }
       await write(sandbox, approved);
-      const [full, credentials] = await Promise.all([read(sandbox), attached(sandbox)]);
+      const [full, credentials] = await Promise.all([readLoaded(sandbox), attached(sandbox)]);
       const prover = await prove(full.policy, approved);
       if (!isNetwork(full.policy, wanted)) throw new Error("The live policy differs from the approval");
       if (!isDeepStrictEqual(credentials, [...providers].sort())) {
         throw new Error("The sandbox holds a login that was not approved");
       }
       return { policyHash: full.hash, policyVersion: full.active_version, prover };
-    } catch (error) {
-      await close(sandbox);
-      throw error;
+    } catch (problem) {
+      try {
+        await closeNow(sandbox);
+      } catch (closing) {
+        throw new AggregateError([problem, closing], `${problem}; ${closing}`);
+      }
+      throw problem;
     }
   };
 
-  return { open, close };
+  return {
+    open: (sandbox: string, access: Access) => inTurn(sandbox, () => openNow(sandbox, access)),
+    close: (sandbox: string) => inTurn(sandbox, () => closeNow(sandbox)),
+  };
 };
 
 export type Gate = ReturnType<typeof createGate>;

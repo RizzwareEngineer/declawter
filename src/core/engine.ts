@@ -1,0 +1,345 @@
+import type { Gate } from "../openshell/gate.ts";
+import { readLog } from "../openshell/logs.ts";
+import type { TestPlaces } from "../openshell/policy.ts";
+import { type Shell, succeed } from "../openshell/shell.ts";
+import { argumentsFor, browserCommand, type Command, cover, type Details, shorten } from "./browser.ts";
+import type { Feature, Report, Work } from "./feature.ts";
+import type { createJudge } from "./judge.ts";
+import type { Result, State } from "./state.ts";
+import type { Job, Kind, Plan } from "./types.ts";
+
+export type AskAgent = (request: {
+  sessionKey: string;
+  message: string;
+  signal: AbortSignal;
+}) => Promise<void>;
+
+export type EngineParts = {
+  state: State;
+  gate: Gate;
+  run: Shell;
+  features: Feature[];
+  judge: ReturnType<typeof createJudge>;
+  askAgent: AskAgent;
+  details: () => Promise<Details>;
+  image: string;
+  closedPolicy: string;
+  keepProof: (jobId: string, picture: Buffer) => Promise<void>;
+  onChange?: () => void;
+  onProblem?: (problem: unknown) => void;
+  test?: TestPlaces;
+  now?: () => number;
+  mostAtOnce?: number;
+  longestJob?: number;
+};
+
+type Visit = { sandbox: string; plan: Plan; report?: Report; busy: boolean };
+
+const minute = 60_000;
+const day = 24 * 60 * minute;
+const prefix = "dcjob-";
+const sandboxFor = (job: Job) => `${prefix}${job.id.replaceAll("-", "").slice(0, 12)}`;
+const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
+
+export const createEngine = (parts: EngineParts) => {
+  const {
+    state,
+    gate,
+    run,
+    features,
+    test,
+    now = Date.now,
+    mostAtOnce = 3,
+    longestJob = 15 * minute,
+  } = parts;
+  const changed = () => parts.onChange?.();
+  const visits = new Map<string, Visit>();
+  const active = new Map<string, { stop: AbortController; ended: Promise<void> }>();
+  let stopped = false;
+
+  const featureFor = (kind: Kind) => {
+    const feature = features.find((candidate) => candidate.kind === kind);
+    if (!feature) throw new Error(`There is no feature for ${kind}`);
+    return feature;
+  };
+
+  const inside = async (
+    sandbox: string,
+    argv: string[],
+    options: { input?: string; timeoutMs?: number; env?: Record<string, string> } = {},
+  ) => {
+    const env = { HOME: "/sandbox", ...options.env };
+    return succeed(
+      run,
+      [
+        "openshell",
+        "sandbox",
+        "exec",
+        "-n",
+        sandbox,
+        "--no-login-shell",
+        ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
+        "--",
+        ...argv,
+      ],
+      { input: options.input ?? "", timeoutMs: options.timeoutMs ?? minute },
+    );
+  };
+
+  const remove = (sandbox: string) => succeed(run, ["openshell", "sandbox", "delete", sandbox]);
+
+  const removeLeftOvers = async () => {
+    const names = await succeed(run, ["openshell", "sandbox", "list", "--names", "--page-size", "1000"]);
+    for (const name of names.split("\n")) if (name.startsWith(prefix)) await remove(name.trim());
+  };
+
+  const picture = async (sandbox: string) => {
+    await inside(sandbox, browserCommand(["screenshot", "--filename=/tmp/proof.png"]));
+    return Buffer.from(await inside(sandbox, ["base64", "-w0", "/tmp/proof.png"]), "base64");
+  };
+
+  const wasBlocked = async (sandbox: string, site: string) =>
+    (await readLog(run, sandbox)).some(
+      (entry) => entry.verdict === "blocked" && entry.target.split("/")[0] === site,
+    );
+
+  const toResult = async (job: Job, sandbox: string, report: Report | undefined): Promise<Result> => {
+    if (!report) return { status: "failed", summary: "The agent stopped without a result" };
+    const { summary } = report;
+    if (report.outcome === "done") return { status: "done", summary };
+    if (report.outcome === "needs-person") {
+      return {
+        status: "needs-person",
+        summary,
+        steps: [{ reason: report.reason ?? summary, ...(report.link ? { link: report.link } : {}) }],
+      };
+    }
+    const { site } = report;
+    if (report.outcome === "needs-site" && site && (await wasBlocked(sandbox, site))) {
+      return {
+        status: "failed",
+        summary: `It also needs ${site}. Approve it again to open that site`,
+        nextPlan: {
+          ...job.plan,
+          steps: [...job.plan.steps, `Also open ${site}`],
+          openings: [...job.plan.openings, { type: "use-site", site }],
+        },
+      };
+    }
+    return { status: "failed", summary };
+  };
+
+  const workFor = (job: Job, sandbox: string, signal: AbortSignal): Work => {
+    let browserRuns = false;
+    const startBrowser = async () => {
+      if (browserRuns) return;
+      await inside(sandbox, ["bash", "/opt/declawter/start-browser.sh"]);
+      browserRuns = true;
+    };
+    const mailPlace: Record<string, string> = test?.mail ? { DECLAWTER_MAIL_URL: `http://${test.mail}` } : {};
+    return {
+      job,
+      signal,
+      run: (argv, options) => {
+        signal.throwIfAborted();
+        return inside(sandbox, argv, { ...options, env: mailPlace });
+      },
+      read: async (url) => {
+        signal.throwIfAborted();
+        await startBrowser();
+        await inside(sandbox, browserCommand(argumentsFor({ command: "goto", target: url }, job.plan, {})));
+        return inside(sandbox, browserCommand(["--raw", "eval", "() => document.body.innerText"]));
+      },
+      judge: (question) => {
+        signal.throwIfAborted();
+        return parts.judge(question, signal);
+      },
+      browse: async ({ goal, start }) => {
+        signal.throwIfAborted();
+        await startBrowser();
+        const sessionKey = `agent:web:job-${job.id}`;
+        const visit: Visit = { sandbox, plan: job.plan, busy: false };
+        visits.set(sessionKey, visit);
+        try {
+          const shared = job.plan.details.map((name) => `{{${name}}}`);
+          const words = [...shared, ...(job.plan.login ? ["{{username}}", "{{password}}"] : [])];
+          const message = [
+            `Goal: ${goal}`,
+            `Start at: ${start}`,
+            `The person approved: ${job.plan.title}. ${job.plan.steps.join(". ")}`,
+            words.length > 0
+              ? `Personal words you may type, exactly as written here: ${words.join(", ")}`
+              : "You may type no personal details.",
+          ].join("\n");
+          await parts.askAgent({ sessionKey, message, signal });
+          await parts
+            .keepProof(job.id, await picture(sandbox))
+            .catch((problem) => parts.onProblem?.(problem));
+          return await toResult(job, sandbox, visit.report);
+        } finally {
+          visits.delete(sessionKey);
+        }
+      },
+    };
+  };
+
+  const scan = async (job: Job, work: Work): Promise<Result> => {
+    const find = featureFor(job.kind).scan?.find;
+    if (!find) throw new Error("This feature does not search");
+    const found = await find(work);
+    state.record(job.kind, found);
+    return { status: "done", summary: found.length === 1 ? "Found 1" : `Found ${found.length}` };
+  };
+
+  const limited = <T>(work: Promise<T>, signal: AbortSignal) =>
+    Promise.race([
+      work,
+      new Promise<never>((_settle, fail) => {
+        signal.addEventListener("abort", () => fail(signal.reason), { once: true });
+      }),
+    ]);
+
+  const perform = async (job: Job, stop: AbortController) => {
+    const sandbox = sandboxFor(job);
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(longestJob)]);
+    let result: Result = { status: "failed", summary: "It did not start" };
+    let proof: Record<string, unknown> = {};
+    let made = false;
+    try {
+      made = true;
+      await succeed(run, [
+        "openshell",
+        "sandbox",
+        "create",
+        "--name",
+        sandbox,
+        "--from",
+        parts.image,
+        "--policy",
+        parts.closedPolicy,
+        "--detach",
+        "--",
+        "sleep",
+        "infinity",
+      ]);
+      const details = job.plan.details;
+      proof = {
+        ...(await gate.open(sandbox, {
+          openings: job.plan.openings,
+          details,
+          ...(job.plan.login ? { login: job.plan.login } : {}),
+        })),
+      };
+      const work = workFor(job, sandbox, signal);
+      const task = job.findingId
+        ? featureFor(job.kind).remove(work, state.finding(job.findingId))
+        : scan(job, work);
+      result = await limited(task, signal);
+    } catch (problem) {
+      const late = signal.aborted && !stop.signal.aborted;
+      result = { status: "failed", summary: late ? "It took too long and was stopped" : messageOf(problem) };
+    }
+    if (made) {
+      try {
+        state.addActivity(job.id, await readLog(run, sandbox));
+      } catch (problem) {
+        parts.onProblem?.(problem);
+      }
+      const closed = await gate.close(sandbox).then(
+        () => true,
+        () => false,
+      );
+      const removed = await remove(sandbox).then(
+        () => true,
+        () => false,
+      );
+      if (!closed && !removed) {
+        result = { ...result, summary: `${result.summary}. Its sandbox ${sandbox} could not be closed` };
+      }
+      proof = { ...proof, closed: closed || removed };
+    }
+    state.finish(job.id, { ...result, proof: { ...proof, ...result.proof } });
+  };
+
+  const tick = () => {
+    while (!stopped) {
+      const job = state.claim(mostAtOnce);
+      if (!job) return;
+      const stop = new AbortController();
+      const ended = perform(job, stop)
+        .catch((problem) => parts.onProblem?.(problem))
+        .finally(() => {
+          active.delete(job.id);
+          changed();
+          tick();
+        });
+      active.set(job.id, { stop, ended });
+      changed();
+    }
+  };
+
+  const startScan = (kind: Kind) => {
+    const plan = featureFor(kind).scan?.plan;
+    if (!plan) throw new Error("This feature does not search");
+    const job = state.startScan(kind, plan);
+    tick();
+    return job;
+  };
+
+  const startDueScans = () => {
+    for (const { kind, scan: search } of features) {
+      if (!search || !state.isScanApproved(kind, search.plan)) continue;
+      const last = state.lastScan(kind);
+      if (!last || now() - last.createdAt >= day) startScan(kind);
+    }
+    tick();
+  };
+
+  const visitOf = (sessionKey: string | undefined) => {
+    const visit = visits.get(sessionKey ?? "");
+    if (!visit || visit.report) throw new Error("No job is running for this agent");
+    return visit;
+  };
+
+  const useBrowser = async (sessionKey: string | undefined, command: Command) => {
+    const visit = visitOf(sessionKey);
+    if (visit.busy) throw new Error("Wait for the last command first");
+    visit.busy = true;
+    try {
+      const details = await parts.details();
+      const args = argumentsFor(command, visit.plan, details);
+      const answer = await inside(visit.sandbox, browserCommand(args)).catch((problem) => messageOf(problem));
+      const looks = ["snapshot", "find", "tab-list"].includes(command.command);
+      const page = looks ? answer : await inside(visit.sandbox, browserCommand(["snapshot"]));
+      const refusal = !looks && /### Error|failed:/.test(answer) ? `${answer.slice(-1500)}\n\n` : "";
+      return shorten(cover(`${refusal}${page}`, details));
+    } finally {
+      visit.busy = false;
+    }
+  };
+
+  const takeReport = (sessionKey: string | undefined, report: Report) => {
+    visitOf(sessionKey).report = report;
+  };
+
+  const start = async () => {
+    state.stopRunning();
+    await removeLeftOvers();
+    startDueScans();
+  };
+
+  const stop = async () => {
+    stopped = true;
+    const running = [...active.values()];
+    for (const job of running) job.stop.abort(new Error("DeClawter stopped before this was finished"));
+    await Promise.all(running.map((job) => job.ended));
+  };
+
+  const idle = async () => {
+    while (active.size > 0) await Promise.all([...active.values()].map((job) => job.ended));
+  };
+
+  return { start, stop, idle, tick, startScan, startDueScans, useBrowser, takeReport };
+};
+
+export type Engine = ReturnType<typeof createEngine>;

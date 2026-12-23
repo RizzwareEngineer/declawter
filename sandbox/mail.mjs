@@ -1,0 +1,118 @@
+import { text as readAll } from "node:stream/consumers";
+
+const origin = process.env.DECLAWTER_MAIL_URL ?? "https://gmail.googleapis.com";
+const token = process.env.DECLAWTER_GMAIL_TOKEN ?? "openshell:resolve:env:DECLAWTER_GMAIL_TOKEN";
+const mailbox = `${origin}/gmail/v1/users/me`;
+const wanted = [
+  "from",
+  "reply-to",
+  "subject",
+  "list-unsubscribe",
+  "list-unsubscribe-post",
+  "list-id",
+  "authentication-results",
+];
+const atOnce = 8;
+const longestText = 12_000;
+const pause = (time) => new Promise((settle) => setTimeout(settle, time));
+
+const call = async (path, method = "GET") => {
+  for (let attempt = 0; ; attempt++) {
+    const answer = await fetch(`${mailbox}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (answer.ok) return answer.json();
+    const problem = `Gmail answered ${answer.status}: ${(await answer.text()).slice(0, 300)}`;
+    const busy = answer.status === 429 || answer.status >= 500 || problem.includes("rateLimitExceeded");
+    if (!busy || attempt === 5) throw new Error(problem);
+    await pause(500 * 2 ** attempt);
+  }
+};
+
+const each = async (items, work) => {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: atOnce }, worker));
+  return results;
+};
+
+const search = async (query, most) => {
+  const ids = [];
+  let page = "";
+  do {
+    const size = Math.min(500, most - ids.length);
+    const answer = await call(
+      `/messages?maxResults=${size}&q=${encodeURIComponent(query)}${page && `&pageToken=${encodeURIComponent(page)}`}`,
+    );
+    ids.push(...(answer.messages ?? []).map((message) => message.id));
+    page = answer.nextPageToken ?? "";
+  } while (page && ids.length < most);
+  return { ids: ids.slice(0, most), more: page !== "" };
+};
+
+const parts = (part) => [part, ...(part?.parts ?? []).flatMap(parts)];
+const decode = (part) => Buffer.from(part?.body?.data ?? "", "base64url").toString("utf8");
+const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", "#36": "$" };
+const strip = (html) =>
+  html
+    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(br|\/p|\/div|\/tr|\/h\d|\/li)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&(#?\w+);/g, (all, name) => entities[name] ?? all);
+const textOf = (payload) => {
+  const all = parts(payload).filter((part) => !part?.filename);
+  const plain = all
+    .filter((part) => part?.mimeType === "text/plain")
+    .map(decode)
+    .join("\n");
+  const html = all
+    .filter((part) => part?.mimeType === "text/html")
+    .map(decode)
+    .join("\n");
+  const body = plain.trim().length > 40 ? plain : strip(html);
+  return body
+    .replace(/\u034f|[\u00ad\u200b-\u200f\u2060\ufeff]/g, "")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .trim()
+    .slice(0, longestText);
+};
+
+const read = async (id, body) => {
+  const fields = wanted.map((name) => `&metadataHeaders=${name}`).join("");
+  const message = await call(`/messages/${id}?format=${body ? "full" : `metadata${fields}`}`);
+  const headers = {};
+  for (const { name, value } of message.payload?.headers ?? []) {
+    const key = name.toLowerCase();
+    if (wanted.includes(key) && !(key in headers)) headers[key] = value;
+  }
+  return {
+    id: message.id,
+    thread: message.threadId,
+    at: Number(message.internalDate),
+    labels: message.labelIds ?? [],
+    headers,
+    ...(body ? { text: textOf(message.payload) } : {}),
+  };
+};
+
+const trash = async (id) => {
+  const message = await call(`/messages/${id}/trash`, "POST");
+  return { id, trashed: (message.labelIds ?? []).includes("TRASH") };
+};
+
+const request = JSON.parse(await readAll(process.stdin));
+const answer = async () => {
+  if (request.trash) return { messages: await each(request.trash, trash) };
+  const { ids, more } = await search(request.search, request.most);
+  return { messages: await each(ids, (id) => read(id, request.body === true)), more };
+};
+process.stdout.write(JSON.stringify(await answer()));
