@@ -24,7 +24,8 @@ Every job runs in its own sandbox, which starts with every site closed.
 2. Your approval counts for exactly that plan. If the plan changes, the approval no longer fits.
 3. The gate writes an OpenShell policy from the plan. `openshell-prover` compares the policy that is live in the sandbox with the plan, before the agent starts.
 4. A guard, built as OpenShell middleware, reads each request to an open site. A request with a personal detail that you did not approve is refused.
-5. When the job ends, the site is closed and the sandbox is deleted. The page lists what OpenShell allowed and blocked.
+5. A site often needs a second address, such as the one that its forms run on. It stays closed, and the item comes back with that address named. You decide again.
+6. When the job ends, the site is closed and the sandbox is deleted. The page lists what OpenShell allowed and blocked.
 
 The agent gets two tools: the browser inside the sandbox, and the report that ends its job. It has no shell and can't approve anything. It writes `{{email}}` where a form needs your address, and the real value is filled in on the way, so the model never sees it.
 
@@ -68,8 +69,10 @@ A login is lent to one job on the one site that you approved. OpenShell holds th
 
 ## What it does not promise
 
-- The guard finds your details in the forms that sites use: in fields, split over fields, encoded, and hashed. It can't find every disguise that someone could invent.
+- The guard finds your details in the forms that sites use: in fields, split over fields, encoded, and hashed. It can't find every disguise: look-alike letters, reversed text, a text cut into a list of letters, base64 in pieces under 16 characters, a house number behind the street, or your last name before an initial can pass. A site only gets a chance at these after you opened it.
 - OpenShell does not show middleware the `Cookie` and `Authorization` headers, so the guard can't check those two.
+- A photo of a letter goes to Claude, with the name and address that are printed on it.
+- While a job types into a page, a value such as your email is an argument of a program. Other users of the same computer could read it there. Use DeClawter on a computer of your own.
 - A site that refuses automated visitors is never tricked. The job then becomes a step for you.
 - An unsubscribe link can hold your address or a token of the sender. Such links are saved in DeClawter's database on your computer.
 - It reads English mail best.
