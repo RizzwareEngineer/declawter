@@ -118,10 +118,12 @@ const remove = async (work: Work, finding: Finding, test: TestPlaces | undefined
   return { ...(await askPeopleConnect(work, `${scheme}://${opening.site}/login`)), quietDays };
 };
 
+const inOrder = (found: Found[]) => found.map((item, place) => ({ ...item, seenAt: item.seenAt - place }));
+
 const search = async (work: Work, test: TestPlaces | undefined): Promise<Search> => {
   const brokers = await fetchRegister(work, test);
   return {
-    found: [...find(test, brokers), ...findRegistered(brokers)],
+    found: inOrder([...findRegistered(brokers), ...find(test, brokers)]),
     note: `The register names ${brokers.length} data brokers with an email address`,
   };
 };

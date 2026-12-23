@@ -35,7 +35,7 @@ const search = async (feature = brokers) => {
   const run = () => registerCsv(3);
   const answer = await feature.scan?.find(testWork({ plan, details, run }).work);
   assert.ok(answer && !Array.isArray(answer));
-  const [connect, people, register] = answer.found as [Found, Found, Found];
+  const [register, connect, people] = answer.found as [Found, Found, Found];
   assert.equal(answer.found.length, 3);
   return { plan, connect, people, register };
 };

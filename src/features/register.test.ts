@@ -224,6 +224,8 @@ test("the search reads the register and leaves its people-search sites out of th
     [["curl", link]],
   );
   assert.equal(answer.note, "The register names 2 data brokers with an email address");
+  const newestFirst = [...answer.found].sort((a, b) => b.seenAt - a.seenAt).map(({ key }) => key);
+  assert.deepEqual(newestFirst, ["register-1", "peopleconnect", "people-search"]);
   const people = answer.found.find(({ key }) => key === "people-search");
   assert.ok(people);
   assert.equal(people.title, "7 sites that only a person can open");
