@@ -287,12 +287,12 @@ test("a sandbox whose newest policy is not loaded is not opened", async () => {
   assert.equal(shell.state.version, 2);
 });
 
-test("a new sandbox that is still loading its first policy gets time to load it", async () => {
+test("a new sandbox that loads its first policy slowly gets a minute for it", async () => {
   const shell = fakeOpenShell();
   shell.state.loaded = 0;
   let reads = 0;
   const run: typeof shell.run = async (argv) => {
-    if (argv.includes("--rev") && ++reads === 4) shell.state.loaded = 1;
+    if (argv.includes("--rev") && ++reads === 120) shell.state.loaded = 1;
     return shell.run(argv);
   };
   const proof = await createGate(run, undefined, 0).open("job-1", shop);

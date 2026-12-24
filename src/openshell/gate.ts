@@ -16,7 +16,7 @@ import {
 } from "./policy.ts";
 import { type Shell, succeed } from "./shell.ts";
 
-const loadingTries = 40;
+const loadingTries = 120;
 
 export type Proof = { policyHash: string; policyVersion: number; prover: "within_boundary" };
 type Revision = { status: string; active_version: number };
