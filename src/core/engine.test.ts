@@ -133,6 +133,10 @@ test("the agent types approved details without seeing them, and the job keeps a 
     .map(({ argv }) => argv.at(-1));
   assert.deepEqual(typed, ["marisol@example.com"]);
   assert.deepEqual(setup.pictures, [id]);
+  const taken = setup.machine.execs
+    .slice(-2)
+    .map(({ argv }) => argv.filter((word) => /screenshot|base64/.test(word)));
+  assert.deepEqual(taken, [["screenshot"], ["base64"]]);
   await assert.rejects(
     setup.engine.useBrowser(`agent:declawter:job-${id}`, { command: "snapshot" }),
     /No job is running/,
@@ -347,6 +351,18 @@ test("a restart fails a job that was cut off, but asks the person to check a cla
     );
     assert.equal(state.steps().length, status === "failed" ? 0 : 1);
   }
+});
+
+test("an approved job that never started before a restart starts after it", async () => {
+  const state = openState(":memory:");
+  const before = setUp({ state });
+  await before.engine.stop();
+  const id = before.approve();
+  assert.equal(state.job(id).status, "waiting");
+  const after = setUp({ state, agent: reports({ outcome: "done", summary: "You are out" }) });
+  await after.engine.start();
+  await after.engine.idle();
+  assert.equal(state.job(id).status, "done");
 });
 
 test("stopping ends the running jobs and starts none of the waiting ones", async () => {
@@ -636,6 +652,7 @@ test("the agent signs in without the password, and nobody but the page gets the 
   assert.equal(state.job(id).summary, "{{username}} is out");
   assert.deepEqual(pages.slice(1), Array(2).fill("Hello {{username}} {{password}}"));
   assert.doesNotMatch(pages[0] ?? "", /lamp\.reader|openshell/);
+  assert.match(pages[0] ?? "", /exactly as written here: \{\{email\}\}, \{\{username\}\}, \{\{password\}\}$/);
 });
 
 test("a sandbox that holds anything but a placeholder for the password gets no agent", async () => {
@@ -888,6 +905,9 @@ test("a start page that leads to a closed site ends in an offer to open that sit
   });
   assert.deepEqual((await finished(unread)).status, "failed");
   assert.deepEqual(unread.state.findings()[0]?.plan, leave);
+  const unnamed = setUp({ machine: { exec: ({ argv }) => (argv.includes("goto") ? failed : "") } });
+  assert.equal((await finished(unnamed)).summary, "www.example.com did not open");
+  assert.deepEqual(unnamed.state.findings()[0]?.plan, leave);
 });
 
 test("an address that holds the words of a refusal brings no offer", async () => {
@@ -1409,6 +1429,7 @@ test("a job gets the facts that were approved, not those of a later search", asy
 const mailing: Plan = {
   ...leave,
   openings: [
+    { type: "gmail-read" },
     {
       type: "gmail-send",
       to: [{ name: "Ledger", address: "privacy@example.org" }],

@@ -75,7 +75,8 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
         !query.startsWith("in:sent ") || (labels?.includes("SENT") && subject.includes(words) && at > since);
       const visible = mail.filter((one) => !trashed.has(one.id) && isAsked(one));
       const next = first + size < visible.length ? { nextPageToken: String(first + size) } : {};
-      return json({ messages: visible.slice(first, first + size).map(({ id }) => ({ id })), ...next });
+      const messages = visible.slice(first, first + size).map(({ id }) => ({ id }));
+      return json({ ...(messages.length > 0 ? { messages } : {}), ...next });
     }
     const [, id = "", action] = /\/messages\/([0-9a-f]+)(\/trash)?$/.exec(pathname) ?? [];
     const message = mail.find((candidate) => candidate.id === id);
