@@ -287,7 +287,7 @@ test("a sandbox whose newest policy is not loaded is not opened", async () => {
   assert.equal(shell.state.version, 2);
 });
 
-test("a new sandbox that loads its first policy slowly gets a minute for it", async () => {
+test("a new sandbox gets 120 tries to load its first policy", async () => {
   const shell = fakeOpenShell();
   shell.state.loaded = 0;
   let reads = 0;
@@ -297,6 +297,23 @@ test("a new sandbox that loads its first policy slowly gets a minute for it", as
   };
   const proof = await createGate(run, undefined, 0).open("job-1", shop);
   assert.equal(proof.prover, "within_boundary");
+});
+
+test("a stop ends the wait for a new sandbox, and nothing opens, also when it loads at that moment", async () => {
+  for (const loaded of [0, 1]) {
+    const shell = fakeOpenShell();
+    shell.state.loaded = loaded;
+    const stop = new AbortController();
+    let reads = 0;
+    const run: typeof shell.run = async (argv) => {
+      if (argv.includes("--rev") && ++reads === 1) stop.abort(new Error("Stopped"));
+      return shell.run(argv);
+    };
+    await assert.rejects(createGate(run, undefined, 0).open("job-1", shop, stop.signal), /Stopped/);
+    assert.equal(reads, 1);
+    assert.deepEqual(shell.state.providers, []);
+    assert.equal(shell.state.version, 1);
+  }
 });
 
 test("a closing that OpenShell did not load is written again", async () => {

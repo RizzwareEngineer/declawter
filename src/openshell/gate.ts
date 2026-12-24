@@ -102,8 +102,9 @@ export const createGate = (run: Shell, test?: TestPlaces, betweenTries = 500) =>
     return live;
   };
 
-  const readOnceLoaded = async (sandbox: string): Promise<Live> => {
+  const readOnceLoaded = async (sandbox: string, signal?: AbortSignal): Promise<Live> => {
     for (let left = loadingTries; left > 0; left--) {
+      signal?.throwIfAborted();
       const live = await read(sandbox);
       if (await isLoaded(sandbox, live)) return live;
       await pause(betweenTries);
@@ -184,15 +185,16 @@ export const createGate = (run: Shell, test?: TestPlaces, betweenTries = 500) =>
     if (!(await isClosed(sandbox, await readLoaded(sandbox)))) throw new Error(`${sandbox} is still open`);
   };
 
-  const openNow = async (sandbox: string, access: Access): Promise<Proof> => {
+  const openNow = async (sandbox: string, access: Access, signal?: AbortSignal): Promise<Proof> => {
     const wanted = networkFor(access, test);
     const providers = providersFor(access, test);
-    const before = await readOnceLoaded(sandbox);
+    const before = await readOnceLoaded(sandbox, signal);
     readsPlainly(before.policy);
     if (!(await isClosed(sandbox, before))) {
       throw new Error(`${sandbox} is already open for something else`);
     }
     const approved: Policy = { ...before.policy, ...wanted };
+    signal?.throwIfAborted();
     try {
       for (const provider of providers) await attach(sandbox, provider);
       await write(sandbox, approved);
@@ -218,7 +220,8 @@ export const createGate = (run: Shell, test?: TestPlaces, betweenTries = 500) =>
   };
 
   return {
-    open: (sandbox: string, access: Access) => inTurn(sandbox, () => openNow(sandbox, access)),
+    open: (sandbox: string, access: Access, signal?: AbortSignal) =>
+      inTurn(sandbox, () => openNow(sandbox, access, signal)),
     close: (sandbox: string) => inTurn(sandbox, () => closeNow(sandbox)),
   };
 };
