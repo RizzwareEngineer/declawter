@@ -18,7 +18,9 @@ The searches run once a day after you approve them.
 
 ## What an approval means
 
-Every job runs in its own sandbox, which starts with every site closed.
+Every job runs in its own sandbox, which starts with every site closed. This is an approval, with a made-up shop:
+
+![An approval names one unsubscribe request, the mails for the trash, the site that opens and what is sent](docs/approval.png)
 
 1. The page shows the plan: the sites it opens, the personal details it may use, and the mails it will trash.
 2. Your approval counts for exactly that plan. If the plan changes, the approval no longer fits.
@@ -26,6 +28,10 @@ Every job runs in its own sandbox, which starts with every site closed.
 4. A guard, built as OpenShell middleware, reads each request to an open site. A request with a personal detail that you did not approve is refused.
 5. A site often needs a second address, such as the one that its forms run on. It stays closed, and the item comes back with that address named. You decide again.
 6. When the job ends, the site is closed and the sandbox is deleted. The page lists what OpenShell allowed and blocked.
+
+This is the record of that job. The sandbox asked for one more site, and OpenShell blocked it:
+
+![The record lists two addresses that were let through, and example.org, which was blocked](docs/record.png)
 
 The agent gets two tools: the browser inside the sandbox, and the report that ends its job. It has no shell and can't approve anything. It writes `{{email}}` where a form needs your address, and the real value is filled in on the way, so the model never sees it.
 
