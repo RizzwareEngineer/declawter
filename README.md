@@ -37,7 +37,7 @@ You need Linux with systemd, or Ubuntu in WSL 2, and:
 
 - Node 24 and Docker
 - OpenShell 0.1.12: `curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh | OPENSHELL_VERSION=v0.1.12 sh` (0.1.13 and 0.1.14 came without the Linux packages)
-- OpenClaw 2026.12.18 or newer: `npm install -g openclaw`, then `openclaw onboard` with Anthropic as the model provider, by API key or by a Claude Code login
+- OpenClaw 2026.12.18 or newer: `npm install -g openclaw`, then `openclaw onboard` with Anthropic as the model provider, by API key or by a Claude Code login. A Claude plan covers the searches. Anthropic bills a job on a website and a letter photo as a third-party app, so those two also need usage credits, which you switch on at [claude.ai/settings/usage](https://claude.ai/settings/usage)
 
 For Gmail, make your own Google client once, so that your mail passes through nobody else's app:
 
