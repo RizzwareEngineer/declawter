@@ -932,6 +932,13 @@ test("the first visit asks for a detail before a search that reads a site, and f
     sent.map(({ action }) => action),
     ["save-details", "approve-search", "approve-search", "approve-search"],
   );
+  const saved = await open({ overview: { knownDetails: ["city"], searches } });
+  await press(saved.page.button("Choose all"));
+  await submit(formOf(saved.page));
+  assert.deepEqual(
+    saved.sent.map(({ action }) => action),
+    ["approve-search", "approve-search", "approve-search"],
+  );
 });
 
 test("the first visit sends nothing while a ticked search lacks its statement", async () => {
