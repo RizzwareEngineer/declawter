@@ -21,7 +21,11 @@ test("the guard starts before the gateway and comes back after a crash", () => {
   assert.match(unit, /^Restart=always$/m);
 });
 
-test("the browsing agent gets its two tools and nothing else, and other agents stay as they are", () => {
+test("the plugin is on, its agent gets its two tools and nothing else, and other agents stay as they are", () => {
+  assert.deepEqual(openclawSettings.plugins.entries.declawter, {
+    enabled: true,
+    subagent: { allowModelOverride: true },
+  });
   assert.deepEqual(openclawSettings.agents.entries.declawter.tools, {
     allow: ["declawter_browser", "declawter_report"],
   });

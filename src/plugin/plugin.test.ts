@@ -16,6 +16,7 @@ const folder = mkdtempSync(join(tmpdir(), "declawter-plugin-"));
 process.env.PATH = join(folder, "no-programs");
 const detailsFile = join(folder, "details.json");
 const errors: string[] = [];
+const told: string[] = [];
 
 const letter = "Jane Sample\n12 Elm Street\nLamps & Shades Co.\nBig spring sale at www.lamps.example.com";
 const judged = {
@@ -59,7 +60,8 @@ createPlugin({
   closedPolicy: "none",
 }).register(api);
 const timer = mock.method(globalThis, "setInterval");
-for (const service of services) await service.start({ stateDir: folder, gatewayEvents: { emit: () => {} } });
+const gatewayEvents = { emit: (name: string) => told.push(name) };
+for (const service of services) await service.start({ stateDir: folder, gatewayEvents });
 const state = openState(join(folder, "declawter", "state.sqlite"));
 
 after(async () => {
@@ -150,7 +152,13 @@ test("a search counts only with the hash of its plan and the tick that it asks f
   });
   assert.equal(state.lastScan("inbox"), undefined);
   assert.equal((await approve({})).ok, true);
-  assert.ok(state.lastScan("inbox"));
+  const first = state.lastScan("inbox");
+  assert.ok(first);
+  await t.test("and it starts again when the person asks for it", async () => {
+    for (let tries = 0; tries < 200 && state.job(first.id).endedAt === null; tries++) await sleep(20);
+    assert.equal((await ask("search", { kind: "inbox" })).ok, true);
+    assert.notEqual(state.lastScan("inbox")?.id, first.id);
+  });
 });
 
 test("saving the details repairs a file that can't be read, and the page opens meanwhile", async () => {
@@ -185,8 +193,9 @@ test("the page can set a finding aside, put it back and finish the person's own 
   assert.equal(state.job(job.id).status, "done");
 });
 
+const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).toString("base64");
+
 test("a photo of a letter puts its sender on the list, and half a photo does not", async () => {
-  const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).toString("base64");
   const read = (parts: string[]) => ask("read-letter", { type: "image/jpeg", parts });
   assert.match((await read([photo.slice(0, 8)])).error ?? "", /did not arrive whole/);
   const { result } = await read([photo.slice(0, 4), photo.slice(4)]);
@@ -195,4 +204,29 @@ test("a photo of a letter puts its sender on the list, and half a photo does not
     [found?.kind, found?.company, found?.plan.openings],
     ["postal", "Lamps & Shades Co.", [{ type: "use-site", site: "www.lamps.example.com" }]],
   );
+});
+
+test("the page hears of each change that the person makes, also of an approval that has to wait", async () => {
+  const isOver = () => state.jobs().every(({ status }) => status !== "running" && status !== "waiting");
+  for (let tries = 0; tries < 200 && !isOver(); tries++) await sleep(20);
+  await sleep(20);
+  const approveNew = (key: string) => state.approve(addFinding(key), planHash(plan), true).id;
+  const busy = ["one", "two", "three", "four"].map(approveNew);
+  while (state.claim(busy.length));
+  const id = addFinding("waits");
+  const tells = async (operation: string, payload: object) => {
+    const before = told.length;
+    assert.equal((await ask(operation, payload)).ok, true, operation);
+    assert.deepEqual(told.slice(before), ["changed"], operation);
+  };
+  await tells("dismiss", { id });
+  await tells("restore", { id });
+  await tells("approve", { items: [{ id, hash: planHash(plan), confirmed: true }] });
+  assert.equal(state.jobs().find(({ findingId }) => findingId === id)?.status, "waiting");
+  for (const jobId of busy)
+    state.finish(jobId, { status: "needs-person", summary: "", steps: [{ reason: "Call them" }] });
+  const step = state.steps().find(({ jobId }) => busy.includes(jobId));
+  await tells("finish-step", { id: step?.id });
+  await tells("save-details", { details: { city: ["Millbrook"] } });
+  await tells("read-letter", { type: "image/jpeg", parts: [photo] });
 });

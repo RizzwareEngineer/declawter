@@ -144,16 +144,23 @@ test("a plan with a login shows the site of the login and never its name", () =>
   assert.doesNotMatch(JSON.stringify(shown), /login-1/);
 });
 
-test("a job counts as proven and closed only when both were confirmed", () => {
-  const { jobId } = runOne();
-  const seals = () =>
-    views()
-      .jobs()
-      .map(({ proven, closed }) => [proven, closed]);
-  assert.deepEqual(seals(), [[false, false]]);
-  state.finish(jobId, { status: "failed", summary: "", proof: { prover: "exceeds", closed: false } });
-  assert.deepEqual(seals(), [[false, false]]);
-});
+for (const [prover, closed, seals] of [
+  ["exceeds", false, [false, false]],
+  ["exceeds", true, [false, true]],
+  ["within_boundary", false, [true, false]],
+  ["within_boundary", true, [true, true]],
+] as const) {
+  test(`a job with the proof "${prover}" and closed "${closed}" shows exactly that`, () => {
+    const { jobId } = runOne();
+    const shown = () =>
+      views()
+        .jobs()
+        .map((job) => [job.proven, job.closed]);
+    assert.deepEqual(shown(), [[false, false]]);
+    state.finish(jobId, { status: "failed", summary: "", proof: { prover, closed } });
+    assert.deepEqual(shown(), [[...seals]]);
+  });
+}
 
 test("a job shows its proof, its picture and how much was allowed and blocked", () => {
   const { jobId } = runOne();

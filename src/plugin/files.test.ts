@@ -84,6 +84,9 @@ test("a photo is taken only when it arrived whole and is of the type that it say
     assert.throws(() => photoFrom("image/jpeg", parts), /did not arrive whole/);
   }
   assert.throws(() => photoFrom("image/png", [text]), /did not arrive whole/);
+  const wholePng = Buffer.concat([png, Buffer.from("IEND"), Buffer.from([0xae, 0x42, 0x60, 0x82])]);
+  assert.equal(photoFrom("image/png", [wholePng.toString("base64")]), wholePng.toString("base64"));
+  assert.throws(() => photoFrom("image/png", [png.toString("base64")]), /did not arrive whole/);
 });
 
 test("each email has its own place, and an empty one keeps what is saved", () => {

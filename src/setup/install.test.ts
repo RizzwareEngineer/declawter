@@ -95,6 +95,17 @@ test("settings with which the gateway does not start are taken back, and the gat
   }
 });
 
+test("setup starts the guard from the copy that it made, and links that copy into OpenClaw", async (t) => {
+  const { home, commands, setUp } = computer(t);
+  await setUp();
+  const copy = join(home, ".declawter", "app");
+  assert.ok(existsSync(join(copy, "dist", "guard.js")));
+  const unit = readFileSync(join(home, ".config", "systemd", "user", "declawter-guard.service"), "utf8");
+  assert.ok(unit.includes(JSON.stringify(join(copy, "dist", "guard.js"))));
+  assert.ok(commands.includes("systemctl --user enable declawter-guard.service"));
+  assert.equal(commands.at(-1), `openclaw plugins install --link --force --accept-capabilities ${copy}`);
+});
+
 test("setup turns the record of OpenShell on and gives the agent its two tools alone", async (t) => {
   const { commands, inputs, setUp } = computer(t);
   await setUp();
