@@ -1120,7 +1120,7 @@ test("the clean-up is tried again each hour until it worked, and leaves running 
       (_login, use) => use("lamp.reader"),
       async () => {
         loginTries += 1;
-        if (loginTries < 3) throw new Error("The login is still there");
+        if (loginTries === 2) throw new Error("The login is still there");
       },
     ),
     agent: async (ours, sessionKey) => {

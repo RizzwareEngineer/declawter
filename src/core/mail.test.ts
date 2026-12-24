@@ -137,14 +137,15 @@ test("a mail that is built to be slow to read is read at once", { timeout: 15_00
   assert.ok(Date.now() - started < 5000);
 });
 
-test("a stranger's mail can't make a finding too large: long subjects, names and headers are cut", async () => {
+test("long subjects, names and headers of a stranger are cut, and an unsubscribe link stays whole", async () => {
   const [name, subject] = ["N".repeat(70_000), "s".repeat(70_000)];
   const headers = { From: `${name} <deals@example.com>`, Subject: subject, "List-Unsubscribe": subject };
-  const { result } = await withMail([mail(1, { headers })], (work) =>
-    readMail(work, { search: "", most: 10 }),
-  );
-  const [message] = result.messages;
+  const link = `<https://www.example.com/leave?key=${"k".repeat(900)}>`;
+  const mails = [mail(1, { headers }), mail(2, { headers: { "List-Unsubscribe": link } })];
+  const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 10 }));
+  const [message, other] = result.messages;
   assert.ok(message);
+  assert.equal(other?.headers["list-unsubscribe"], link);
   assert.equal(message.headers.subject, "s".repeat(200));
   assert.equal(message.headers["list-unsubscribe"], undefined);
   assert.ok(senderOf(message).name.length <= 100);
