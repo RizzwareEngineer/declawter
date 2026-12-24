@@ -13,6 +13,7 @@ export type TestMail = {
   body?: string;
   html?: string;
   vanished?: boolean;
+  refused?: boolean;
   staysInInbox?: boolean;
   busyAnswers?: number;
 };
@@ -82,6 +83,7 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
       message.busyAnswers -= 1;
       return json({}, 429);
     }
+    if (message?.refused) return json({}, 403);
     if (message?.staysInInbox && method === "POST" && action) return json({ id, labelIds: ["INBOX"] });
     if (message && method === "POST" && action) {
       trashed.add(id);

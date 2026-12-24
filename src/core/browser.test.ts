@@ -92,6 +92,7 @@ test("page text shows the names of the details and not their values", () => {
     ],
     ["Al Tenley", "Al Tenley, Al, Alone", "{{full name}}, Al, Alone"],
     ["Marisol", "Hi Marisol", "Hi {{full name}}"],
+    ["Ana Kim", "Dear Kim, Ana", "Dear {{last name}}, {{first name}}"],
     ["Mari First", "Mari First and First", "{{full name}} and {{last name}}"],
   ];
   for (const [fullName, page, covered] of forms)

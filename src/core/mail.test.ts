@@ -64,6 +64,12 @@ test("a message that went away during the search is left out", async () => {
   );
 });
 
+test("a message that Gmail refuses to show ends the search, so that none is missed in silence", async () => {
+  const mails = [mail(1), mail(2, { refused: true })];
+  const search = withMail(mails, (work) => readMail(work, { search: "", most: 10 }));
+  await assert.rejects(search, /Gmail answered 403/);
+});
+
 test("no more messages are read than asked for, and the answer says when some were left out", async () => {
   const mails = Array.from({ length: 9 }, (_, index) => mail(index));
   for (const [most, count, more] of [
