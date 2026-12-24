@@ -424,12 +424,20 @@ test("the first visit sends only the filled details and the ticked searches", as
   ]);
 });
 
-test("a second email alone goes to its own place, and the page says that an empty field changes nothing", async () => {
-  const { page, dialog, sent, dialogs } = await open();
+test("a second email alone goes to its own place, and the page says what is saved and stays", async () => {
+  const { page, dialog, sent, dialogs } = await open({
+    overview: { knownDetails: ["email", "birth date"], searches: [search("inbox")] },
+  });
   await press(page.button("Your details"));
   assert.match(dialog().text(), /Leave a field empty to keep what is saved/);
+  assert.match(dialog().text(), /Full nameBirth date \(saved\)Email/);
   const form = formOf(dialog());
-  const [, second] = fields(form, "email");
+  const [first, second] = fields(form, "email");
+  const [city] = fields(form, "city");
+  assert.deepEqual(
+    [first, second, city].map((field) => field?.placeholder),
+    ["Saved. Type to replace it", "", ""],
+  );
   assert.ok(second);
   second.value = "two@example.com";
   await submit(form);
@@ -441,7 +449,7 @@ test("a second email alone goes to its own place, and the page says that an empt
 
 test("a class action past its deadline is off the list, and only finished jobs count as gone", async () => {
   const due = (id: string, deadline: number) => finding(id, { kind: "settlement", facts: { deadline } });
-  const { has, words } = await open({
+  const { has, words, page } = await open({
     findings: [
       due("open", Date.now()),
       due("closed", Date.now() - 2 * day),
@@ -453,6 +461,10 @@ test("a class action past its deadline is off the list, and only finished jobs c
   assert.deepEqual([has("#declawter-item-open"), has("#declawter-item-closed")], [true, false]);
   assert.match(words(), /1 thing to decide/);
   assert.match(words(), /Gone so far1/);
+  assert.equal(has("#declawter-item-done"), false);
+  assert.doesNotMatch(words(), /Company done/);
+  await press(page.button("Show what is gone"));
+  assert.match(words(), /Company done/);
 });
 
 test("a job with a gap in its record never claims that it sent nothing", async () => {
@@ -493,6 +505,25 @@ test("a letter shows up also when an older list arrives before the one that hold
   await change();
   assert.doesNotMatch(words(), /Reading your letter/);
   assert.match(row("letter").textContent ?? "", /Title of letter.*If you say yes/);
+});
+
+test("a photo that is dropped on the junk mail is read like one that was chosen", async () => {
+  const { page, words } = await open({
+    overview: { knownDetails: [], searches: [search("postal")] },
+    findings: [finding("a")],
+  });
+  const drag = async (type: "dragover" | "drop") => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    const files = [new window.File(["x"], "letter.pdf", { type: "application/pdf" })];
+    Object.assign(event, { dataTransfer: { files } });
+    page.find(".declawter-letter").dispatchEvent(event as unknown as Event);
+    await settle();
+    return event.defaultPrevented;
+  };
+  assert.equal(await drag("dragover"), true);
+  assert.doesNotMatch(words(), /not a photo/);
+  assert.equal(await drag("drop"), true);
+  assert.match(words(), /not a photo that the browser can read/);
 });
 
 const usd = (yearly: number, more = {}) => ({ yearly, currency: "USD", ...more });
@@ -574,16 +605,68 @@ test("an open row shows the email that goes out and each address that gets it", 
   assert.deepEqual(shown, to);
 });
 
-test("the bar counts what is chosen, also with 500 rows", async () => {
+test("the bar and the boxes show what is chosen, also with 500 rows", async () => {
   const { page, choose, words } = await open({ findings: crowd(500) });
+  const all = page.find<HTMLInputElement>(".declawter-all input");
+  const isTicked = (id: string) => page.find<HTMLInputElement>(`#declawter-row-${id}`).checked;
   await choose("s0");
   await choose("s1");
   assert.match(words(), /2 chosen/);
-  page.find<HTMLInputElement>(".declawter-all input").click();
+  assert.deepEqual([all.checked, all.indeterminate], [false, true]);
+  all.click();
   await settle();
   assert.match(words(), /500 chosen/);
+  assert.deepEqual(
+    [isTicked("s1"), isTicked("s10"), all.checked, all.indeterminate],
+    [true, true, true, false],
+  );
   await choose("s1");
   assert.match(words(), /499 chosen/);
+  assert.deepEqual(
+    [isTicked("s1"), isTicked("s10"), all.checked, all.indeterminate],
+    [false, true, false, true],
+  );
+});
+
+test("what changed is said aloud, and what is new or stayed the same is not", async () => {
+  const { page, world, change } = await open({ findings: ["a", "b", "c", "d"].map((id) => finding(id)) });
+  const said = () => page.find("[aria-live]").textContent;
+  assert.equal(said(), "");
+  world.findings = [
+    finding("a", { status: "gone", job: job("one", "done", { summary: "The sender confirmed it" }) }),
+    finding("b", { job: job("two", "failed", { summary: "The page did not load" }) }),
+    finding("c", { job: job("three", "needs-person", { summary: "Call them" }) }),
+    finding("d"),
+    finding("e", { job: job("four", "failed") }),
+  ];
+  await change();
+  assert.equal(
+    said(),
+    "Company a is gone. The sender confirmed it. Company b did not work. The page did not load. Company c needs you. Call them",
+  );
+});
+
+test("a row that is under way can't be chosen, and opens to its whole title and its plan", async () => {
+  const { page, has } = await open({
+    findings: [finding("a", { job: job("one", "running") }), finding("b")],
+  });
+  assert.equal(page.find("label[for=declawter-row-b]").textContent, "Company b");
+  assert.equal(has("#declawter-row-a"), false);
+  await press(page.button("More about Company a"));
+  const opened = page.find("#declawter-more-a");
+  assert.match(opened.textContent ?? "", /^Title of a.*If you say yes.*Plan a, step one/);
+  assert.equal(opened.querySelector("button"), null);
+});
+
+test("an empty list says that a search still runs, and that DeClawter looks again every day", async () => {
+  const last = job("one", "running", { kind: "inbox" });
+  const { words, world, change } = await open({
+    overview: { knownDetails: [], searches: [search("inbox", { last }), search("broker")] },
+  });
+  assert.match(words(), /Searching\./);
+  world.overview = { knownDetails: [], searches: [search("inbox"), search("broker")] };
+  await change();
+  assert.match(words(), /Nothing on the list\.DeClawter looks again every day and tells you here\./);
 });
 
 test("a section counts only its open rows, also when a gone one still stands there", async () => {
@@ -617,7 +700,7 @@ test("a list that got lost is said in plain words and asked for again without a 
     {},
     { findings: () => (isLost ? loseConnection() : { items: [finding("a")], version: "1" }) },
   );
-  assert.ok(words().includes(`${lost}. `));
+  assert.ok(words().includes(`${lost}. Try again`));
   isLost = false;
   context.mock.timers.tick(3000);
   await settle();
@@ -625,30 +708,50 @@ test("a list that got lost is said in plain words and asked for again without a 
   assert.doesNotMatch(words(), /does not answer/);
 });
 
+test("a click on Try again asks for the list at once", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let isLost = true;
+  const { words, page } = await open(
+    {},
+    { findings: () => (isLost ? loseConnection() : { items: [finding("a")], version: "1" }) },
+  );
+  isLost = false;
+  await press(page.button("Try again"));
+  assert.match(words(), /Company a/);
+});
+
 test("the page says when there is no connection and from when its list is", async () => {
-  const { words, connect } = await open({ findings: [finding("a")] });
-  assert.doesNotMatch(words(), /No connection/);
+  const { words, connect, has } = await open({ findings: [finding("a")] });
+  assert.equal(has(".declawter-notice"), false);
   await connect(false);
-  assert.match(words(), /No connection to OpenClaw\. This is how it stood today at .+Company a/);
+  assert.match(
+    words(),
+    /No connection to OpenClaw\. This is how it stood today at .+\. The page goes on by itself when it is back\..*Company a/,
+  );
   await connect(true);
-  assert.doesNotMatch(words(), /No connection/);
+  assert.equal(has(".declawter-notice"), false);
 });
 
 test("an open dialog follows what changes behind it, and a search does not touch its yes", async () => {
+  const trash = planOf("Plan b", { opens: [{ type: "gmail-trash", messages: 3 }], details: [] });
   const { choose, page, dialog, world, change, sent } = await open({
     overview: { knownDetails: [], searches: [search("inbox")] },
-    findings: [finding("a")],
+    findings: [finding("a"), finding("b", { plan: trash })],
   });
   await choose("a");
-  await press(page.button("Get rid of this one"));
+  await choose("b");
+  await press(page.button("Get rid of these 2"));
   assert.match(dialog().text(), /You have not filled in any details/);
   world.overview = { ...world.overview, knownDetails: ["email"] };
-  world.findings = [finding("a", { plan: planOf("Another plan") })];
+  world.findings = [finding("a", { plan: planOf("Another plan") }), finding("b", { plan: trash })];
   await change();
   assert.doesNotMatch(dialog().text(), /You have not filled in/);
   assert.match(dialog().text(), /Plan a, step one/);
-  await press(dialog().button("Yes, do this"));
-  const items = [{ id: "a", hash: planOf("Plan a").hash, confirmed: false }];
+  await press(dialog().button("Yes, get rid of 2"));
+  const items = [
+    { id: "a", hash: planOf("Plan a").hash, confirmed: false },
+    { id: "b", hash: trash.hash, confirmed: false },
+  ];
   assert.deepEqual(sent, [{ action: "approve", payload: { items } }]);
 });
 
@@ -686,12 +789,18 @@ test("the record shows each place once with its verdict, and every request when 
     request(3, "www.example.com/b", "allowed"),
   ];
   const { page, words } = await open(
-    { findings: [finding("a")], jobs: [job("one", "failed", { allowed: 2, blocked: 1 })] },
+    {
+      findings: [finding("a")],
+      jobs: [job("one", "failed", { allowed: 2, blocked: 1, summary: "The page did not load" })],
+    },
     { activity: () => ({ items, version: "1" }) },
   );
+  const shownTab = () => page.find("[aria-current=page]").textContent;
+  assert.equal(shownTab(), "The list");
   await press(page.button("What it did"));
+  assert.equal(shownTab(), "What it did");
   assert.match(words(), /2 allowed, 1 blocked\./);
-  assert.match(words(), /Did not work/);
+  assert.match(words(), /Did not work\. The page did not load/);
   const place = (verdict: string) => page.find(`.declawter-place-${verdict}`).textContent;
   assert.equal(place("allowed"), "www.example.comLet through 2 times");
   assert.equal(place("blocked"), "ads.example.orgBlockedThis site was not approved");
@@ -705,6 +814,51 @@ test("the record shows each place once with its verdict, and every request when 
       [false, false],
     ],
   );
+});
+
+test("the requests of a job are read once, however often the list changes meanwhile", async () => {
+  let asked = 0;
+  let answer = () => {};
+  const items = [{ at: 1, target: "www.example.com/a", verdict: "allowed", method: "GET", reason: "" }];
+  const { page, change, words } = await open(
+    { findings: [finding("a")], jobs: [job("one", "done", { allowed: 1 })] },
+    {
+      activity: () => {
+        asked += 1;
+        return new Promise((settled) => (answer = () => settled({ items, version: "1" })));
+      },
+    },
+  );
+  await press(page.button("What it did"));
+  await change();
+  await change();
+  answer();
+  await settle();
+  assert.match(words(), /www\.example\.com/);
+  await change();
+  assert.equal(asked, 1);
+});
+
+test("the last page that a job saw shows when asked, and one that does not come says why", async () => {
+  const parts = ["AAAA", "BBBB", "CC=="];
+  const { page, has } = await open(
+    {
+      findings: [finding("a")],
+      jobs: [job("one", "done", { hasPicture: true }), job("two", "done", { hasPicture: true })],
+    },
+    {
+      picture: ({ jobId, part }: { jobId: string; part: number }) => {
+        if (jobId === "two") throw new Error("This job does not exist");
+        return { png: parts[part], parts: parts.length };
+      },
+    },
+  );
+  await press(page.button("What it did"));
+  assert.equal(has("img"), false);
+  await press(page.button("Show the last page it saw"));
+  assert.equal(page.find("img").getAttribute("src"), "data:image/png;base64,AAAABBBBCC==");
+  await press(page.button("Show the last page it saw"));
+  assert.equal(page.find("[role=alert]").textContent, "This job does not exist");
 });
 
 test("each button on the list sends its own order for its own row", async () => {
@@ -726,6 +880,20 @@ test("each button on the list sends its own order for its own row", async () => 
     { action: "search", payload: { kind: "inbox" } },
     { action: "approve-search", payload: { kind: "broker", hash: broker.plan.hash, confirmed: false } },
   ]);
+});
+
+test("one click on the first visit chooses every search", async () => {
+  const searches = [search("inbox", { approved: false }), search("broker", { approved: false })];
+  const { page, sent } = await open({ overview: { knownDetails: [], searches } });
+  await press(page.button("Choose all"));
+  await submit(formOf(page));
+  assert.deepEqual(
+    sent.map(({ action, payload }) => [action, payload.kind]),
+    [
+      ["approve-search", "inbox"],
+      ["approve-search", "broker"],
+    ],
+  );
 });
 
 test("the first visit sends nothing while a ticked search lacks its statement", async () => {

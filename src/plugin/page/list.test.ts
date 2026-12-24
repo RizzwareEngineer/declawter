@@ -176,6 +176,14 @@ test("facts of the wrong type are left out", () => {
   });
 });
 
+test("a fact that the page has a name for becomes a note, and an empty or unknown one does not", () => {
+  const { notes } = readFacts({ phone: "(555) 010-4477", lasts: "5 years", limit: "", takes: 3, shoes: "9" });
+  assert.deepEqual(notes, [
+    { label: "Lasts", text: "5 years" },
+    { label: "Phone", text: "(555) 010-4477" },
+  ]);
+});
+
 test("the start shows until a search is on or there is something to see", () => {
   const search = { kind: "inbox" as const, title: "", plan, approved: false };
   const empty = { knownDetails: [], searches: [search], findings: [], steps: [], jobs: [] };
