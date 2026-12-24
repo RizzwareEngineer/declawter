@@ -86,9 +86,14 @@ test("settings that the gateway refuses are taken back, and setup says so, each 
 test("settings with which the gateway does not start are taken back, and the gateway starts with the old ones", async (t) => {
   const restart = "systemctl --user restart openshell-gateway";
   for (const broken of [restart, "openshell sandbox list --names"]) {
-    const { settings, commands, setUp, write } = computer(t, (command) => command === broken);
+    let checked = false;
+    const { settings, commands, setUp, write } = computer(t, (command) => {
+      const fails = command === broken && (command === restart || checked);
+      checked ||= command === "openshell sandbox list --names";
+      return fails;
+    });
     write(own);
-    await assert.rejects(setUp(), /Your old file is back in place/);
+    await assert.rejects(setUp(), /Your old file is back in place\. The reason is in: journalctl/);
     assert.equal(readFileSync(settings, "utf8"), own);
     assert.equal(commands.filter((command) => command === restart).length, 2);
     assert.ok(!commands.some((command) => command.startsWith("openclaw config")));
@@ -131,6 +136,16 @@ test("a missing program is found before anything changes", async (t) => {
     assert.deepEqual(readdirSync(home), []);
     assert.ok(!commands.some((command) => /^npm|build|restart|enable/.test(command)), program);
   }
+});
+
+test("a gateway that does not answer is found before anything changes", async (t) => {
+  const { home, commands, setUp } = computer(t, (command) => command === "openshell sandbox list --names");
+  await assert.rejects(
+    setUp(),
+    /^Error: The OpenShell gateway does not answer\. .*journalctl --user -u openshell-gateway/,
+  );
+  assert.deepEqual(readdirSync(home), []);
+  assert.ok(!commands.some((command) => /^npm|build|restart|enable/.test(command)));
 });
 
 test("a wrong client file from Google is found before anything runs", async (t) => {
