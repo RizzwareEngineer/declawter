@@ -11,6 +11,7 @@ import { guardService, guardUnit, openclawSettings, withGuard } from "./machine.
 
 const long = 15 * 60_000;
 const gatewayUnit = "openshell-gateway";
+const journal = `journalctl --user -u ${gatewayUnit} -n 20`;
 
 const save = (file: string, content: string) => {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -48,6 +49,11 @@ export const setupSteps = ({ shell, root, home, google, wait = setTimeout }: Par
         throw new Error(`${argv[0]} does not run on this computer. The README says what setup needs`);
       });
     }
+    await run(["openshell", "sandbox", "list", "--names"]).catch(() => {
+      throw new Error(
+        `The OpenShell gateway does not answer. The reason is in: ${journal}. If you installed Docker just now, restart the computer first`,
+      );
+    });
   };
 
   const buildPlugin = async () => {
@@ -91,7 +97,7 @@ export const setupSteps = ({ shell, root, home, google, wait = setTimeout }: Par
       if (restarted) await run(["systemctl", "--user", "restart", gatewayUnit]).catch(() => undefined);
       const now = settings === undefined ? "The new file is gone again" : "Your old file is back in place";
       throw new Error(
-        `OpenShell did not accept ${settingsFile} with the guard in it. ${now}. ${messageOf(problem)}`,
+        `OpenShell did not accept ${settingsFile} with the guard in it. ${now}. The reason is in: ${journal}. ${messageOf(problem)}`,
       );
     }
   };

@@ -41,8 +41,9 @@ Gmail opens for reading and for trashing the named mails. Sending is closed, exc
 
 You need Linux with systemd, or Ubuntu in WSL 2 with [systemd switched on](https://learn.microsoft.com/windows/wsl/systemd), and:
 
-- Node 24
-- Docker that runs without `sudo`
+- `git` and `curl`: `sudo apt install git curl`
+- Node 24 from [nvm](https://github.com/nvm-sh/nvm): install nvm, then run `nvm install 24`. Ubuntu's own package is too old. With a Node in `/usr`, `npm install -g` needs `sudo`.
+- Docker that runs without `sudo`. After you install Docker, run `sudo usermod -aG docker $USER`. Then restart the computer, or run `wsl --shutdown` in Windows. A new terminal is not enough: OpenShell's gateway keeps your old groups.
 - OpenShell 0.1.12: `curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh | OPENSHELL_VERSION=v0.1.12 sh` (0.1.13 and 0.1.14 came without the Linux packages)
 - OpenClaw 2026.12.18 or newer: `npm install -g openclaw`, then `openclaw onboard` with Anthropic as the model provider, by API key or by a Claude Code login. A Claude plan covers the searches. Anthropic bills a job on a website and a letter photo as a third-party app, so those two also need usage credits, which you switch on at [claude.ai/settings/usage](https://claude.ai/settings/usage)
 
@@ -58,10 +59,16 @@ Then clone this repo, and in its folder:
 
 ```sh
 npm ci --ignore-scripts
-npm run setup -- --google path/to/client.json
+npm run setup
 openclaw gateway restart
 openclaw dashboard
 ```
+
+With a Google client file, run `npm run setup -- --google path/to/client.json` instead of `npm run setup`. Put the real path of your file there.
+
+The first setup run takes about 5 minutes. Most of it is for the sandbox image, which needs about 2 GB.
+
+When no browser opens, for example without a desktop, run `openclaw dashboard --json --browser-only`. It prints a `browserUrl` that works for ten minutes. Don't share it.
 
 When OpenClaw doesn't run as a service, start it with `openclaw gateway run` instead of the restart, and open the dashboard from a second terminal.
 
@@ -72,7 +79,7 @@ Setup does this:
 - It changes OpenShell on this computer: it adds the guard to `~/.config/openshell/gateway.toml`, keeps your old file beside it, switches on the JSON log for every sandbox, and restarts the OpenShell gateway.
 - It prints the link to the Google sign-in. Open it and tick the box for Gmail. The Google tokens go to OpenShell and to nowhere else.
 
-In the dashboard, choose DeClawter. The first visit asks for your details. Save at least one of them: DeClawter visits no site before it knows one.
+In the dashboard, press the three dots (Pages) in the bar on the left, then DeClawter. The first visit asks for your details. Save at least one of them: DeClawter visits no site before it knows one.
 
 Without `--google`, the two searches that read mail and the emails to data brokers don't work. Everything else does.
 
