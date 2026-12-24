@@ -12,10 +12,10 @@ An OpenClaw plugin with agents, for one person on their own Linux machine or WSL
 
 ## Build and test
 
-- `npm ci --ignore-scripts`, then `npm run check`: every check, on Node 24, with no network service needed.
+- `npm ci --ignore-scripts`, then `npm run check`: format, types, tests, rules and known vulnerabilities, on Node 24. It needs the internet, because it asks npm for the vulnerabilities and downloads gitleaks once. Gitleaks is pinned for Linux x64, Windows x64 and Mac arm64.
 - `npm run format` fixes the format.
-- `npm run live` tests against the real OpenShell on this computer. It needs the guard, a saved test person in `$LIVE_HOME/.declawter/details.json` and the image in `DECLAWTER_IMAGE`.
-- `node checks/new-tests.ts origin/main` proves that new tests fail on the old code. It reads the pull request text from `PR_BODY`.
+- `npm run live` tests against the real OpenShell on this computer. It needs the guard and the image that setup makes, and a saved test person in `$LIVE_HOME/.declawter/details.json`.
+- A pull request also runs `node checks/new-tests.ts origin/main`, which proves that new tests fail on the old code, and `node checks/paths.ts . origin/main`, which names what the change needs and checks its size. Both read the pull request text from `PR_BODY`.
 - `node checks/rules.ts .` also reads private words, one on each line, from `~/.declawter/private-terms.txt` when that file exists. They never enter the repo.
 
 ## Facts for the checks
