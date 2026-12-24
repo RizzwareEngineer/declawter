@@ -1,6 +1,6 @@
 # DeClawter
 
-An OpenClaw plugin that finds what clutters your life, shows it in one list, and gets rid of what you approve. Each approval opens one site for one job in [NVIDIA OpenShell](https://github.com/ai-openshell/openshell), and closes it again when the job ends.
+An OpenClaw plugin that finds what clutters your life, shows it in one list, and gets rid of what you approve. Each approval opens only the sites that it names, for one job, in [NVIDIA OpenShell](https://github.com/ai-openshell/openshell). They close again when the job ends.
 
 You press approve once. An agent then does the clicking, and only what truly needs you, such as a CAPTCHA, comes back as a step with a link.
 
@@ -76,6 +76,8 @@ In the dashboard, choose DeClawter. The first visit asks for your details. Save 
 
 Without `--google`, the two searches that read mail and the emails to data brokers don't work. Everything else does.
 
+To look around with made-up details, turn on the class action search. Approve nothing on the list with them: a claim goes to a real settlement.
+
 ### Sign in with 1Password
 
 Without this, a job that needs an account stops at the sign-in page and gives you a step. With it, the agent signs in and never sees the password:
@@ -100,3 +102,5 @@ A login is lent to one job on the one site that you approved. OpenShell holds th
 ## Work on it
 
 `npm run check` runs the format, the types, the tests, the rules of this repo and a search for known vulnerabilities. A pull request also has to show that its new tests fail on the old code. `npm run live` tests against the real OpenShell on your computer. [AGENTS.md](AGENTS.md) holds the facts that an agent needs.
+
+DeClawter has the [MIT license](LICENSE). The two files in `src/guard/proto` come from NVIDIA OpenShell, under the [Apache License 2.0](src/guard/proto/LICENSE).
