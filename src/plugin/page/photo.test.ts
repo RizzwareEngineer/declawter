@@ -79,7 +79,11 @@ test("a photo that stays too large in every size is refused with a way out", asy
     events.filter((event) => event.startsWith("photo")),
     ["photo 0 0 400 1600", "photo 0 0 325 1300", "photo 0 0 250 1000"],
   );
-  assert.equal(events.filter((event) => event.startsWith("image/jpeg")).length, 9);
+  const tries = ["image/jpeg 0.8", "image/jpeg 0.65", "image/jpeg 0.5"];
+  assert.deepEqual(
+    events.filter((event) => event.startsWith("image/jpeg")),
+    [...tries, ...tries, ...tries],
+  );
   assert.equal(events.at(-1), "closed");
 });
 
