@@ -65,6 +65,7 @@ test("an entry of claimdepot.com gets its question and its claim link from its c
     coverage: () => watched,
   });
   const claim = found.find(({ company }) => company.startsWith("PragerU"));
+  assert.equal(claim?.facts.proofNeeded, false);
   assert.equal(claim?.title, "$250 (estimated), claim by March 30, 2027");
   assert.equal(asked[0]?.page, about);
   assert.deepEqual([claim?.facts.question, claim?.plan.start], [watched.question, official]);
@@ -206,6 +207,17 @@ test("a settlement on three lists with three titles appears once and names them 
     "www.claimdepot.com",
   ]);
   assert.equal(claim?.key, "pragerusettlement.com/claim");
+});
+
+test("a settlement that one list drops stays while another list still shows it, also when its answer is unclear", async () => {
+  const state = openState(":memory:");
+  await read(...three({ state }));
+  const { over } = await read([prager], [], {
+    state,
+    listed: ({ name }) => (name.startsWith("PragerU") ? { question: "" } : {}),
+  });
+  const known = state.findings().find(({ company }) => company.startsWith("Prager"));
+  assert.deepEqual([known?.status, over], ["open", []]);
 });
 
 const claim = (state: State, name: string, status: Result["status"]) => {
