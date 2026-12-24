@@ -62,7 +62,10 @@ test("the register is read with quotes, line breaks, doubled and broken rows, mo
       "5,No Address,https://none.example.org,see our site,9,900",
       "6,Hidden,https://hidden.example.org,a@example.org%0d%0aBcc:b@example.org,9,900",
       "7,Curly,https://curly.example.org,{{email}}@curly.example.org,9,900",
-      "8,Linked,https://linked.example.org,mailto:ask@linked.example.org.,9,3",
+      "8,Linked, https://linked.example.org,mailto:ask@linked.example.org.,9,3",
+      "9,Zed,https://zed.example.net,ask@zed.example.net,9,0",
+      "10,Abe,https://abe.example.net,ask@abe.example.net,9,0",
+      `11,${"L".repeat(90)},https://long.example.net,ask@long.example.net,9,1`,
     ),
   );
   assert.equal(read.unreachable, 3);
@@ -70,7 +73,10 @@ test("the register is read with quotes, line breaks, doubled and broken rows, mo
     { name: "Large Data and Large Again", address: "legal@large.example.org", host: "www.large.example.org" },
     { name: "Linked", address: "ask@linked.example.org", host: "linked.example.org" },
     { name: 'Small, "Data" Co', address: "privacy@small.example.com", host: "small.example.com" },
+    { name: "L".repeat(80), address: "ask@long.example.net", host: "long.example.net" },
+    { name: "Abe", address: "ask@abe.example.net", host: "abe.example.net" },
     { name: "Two Lines", address: "ask@two.example.net", host: "two.example.net" },
+    { name: "Zed", address: "ask@zed.example.net", host: "zed.example.net" },
   ]);
 });
 
@@ -100,6 +106,17 @@ test("each approval holds up to 100 brokers, and shows every one of them and the
   assert.match(send.text, /^Hello,\n/);
   assert.deepEqual(first.plan.details, ["full name", "email"]);
   assert.ok(networkFor(first.plan));
+});
+
+test("a small group is described with its own number", () => {
+  const [one] = findRegistered(readRegister(registerCsv(1)).brokers, nobody).found;
+  const [four] = findRegistered(readRegister(registerCsv(4)).brokers, nobody).found;
+  assert.ok(one && four);
+  assert.equal(one.title, "Ask Broker 1 to delete your data");
+  assert.equal(one.plan.title, "Ask 1 data broker to delete your data");
+  assert.match(one.plan.steps[1] ?? "", /from your Gmail to the address shown here\./);
+  assert.equal(four.title, "Ask Broker 1, Broker 2, Broker 3 and 1 more to delete your data");
+  assert.match(four.plan.steps[1] ?? "", /to each of the 4 addresses shown here\./);
 });
 
 test("every broker gets the shown email once, alone, with only the approved details", async () => {
@@ -141,6 +158,16 @@ test("Gmail's daily limit stops the job, and the next approval sends only the re
       ["done", "The request went to 2 data brokers. 3 had it already"],
     );
     assert.deepEqual(recipients(world.sent), [1, 2, 3, 4, 5].map(addressOf));
+  });
+});
+
+test("a single broker that is still to ask keeps the job from being done", async () => {
+  await withWorld([], async (world) => {
+    const limit = { code: 429, body: { error: { message: "User-rate limit exceeded (Mail sending)" } } };
+    world.sendAnswers.push(undefined, undefined, undefined, undefined, limit);
+    const { status, summary } = await approve(five(), world.port);
+    assert.equal(status, "failed");
+    assert.match(summary, /went to 4 data brokers\. Still to ask: 1 /);
   });
 });
 
@@ -260,6 +287,7 @@ test("the search reads the register and leaves its people-search sites out of th
   );
   const newestFirst = [...answer.found].sort((a, b) => b.seenAt - a.seenAt).map(({ key }) => key);
   assert.deepEqual(newestFirst, ["register-1", "peopleconnect", "people-search"]);
+  assert.deepEqual(answer.over, []);
   const people = answer.found.find(({ key }) => key === "people-search");
   assert.ok(people);
   assert.equal(people.title, "7 sites that only a person can open");
@@ -286,13 +314,14 @@ test("an address at another domain than the broker's site is shown with that sit
       "1,Parent Owned,https://www.owned.example.com,privacy@parent.example.org,9,3",
       "2,Mailer,https://www.example.net,privacy@mail.example.net,9,2",
       "3,No Site,,privacy@nosite.example.org,9,1",
+      "4,Bare,https://www.example.org,privacy@example.org,9,0",
     ),
   );
   const [found] = findRegistered(read.brokers, nobody).found;
   assert.ok(found);
   assert.deepEqual(
     sendingOf(found).to.map(({ name }) => name),
-    ["Parent Owned, www.owned.example.com", "Mailer", "No Site"],
+    ["Parent Owned, www.owned.example.com", "Mailer", "No Site", "Bare"],
   );
 });
 

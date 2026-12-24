@@ -180,6 +180,12 @@ test("a missing token file gives no logins, and one that others can read is refu
   assert.equal(world.count("op item list"), 0);
 });
 
+test("a token file that can't be opened is not taken for a missing one", {
+  skip: process.platform === "win32",
+}, async () => {
+  await assert.rejects(setUp({ file: join(tokenFile, "token") }).list(), /can't be opened/);
+});
+
 test("a login is lent for the work and is gone afterwards", async () => {
   const world = setUp();
   const login = await loginOf(world);
@@ -278,6 +284,21 @@ test("a login that OpenShell took although it reported a failure is removed", as
   assert.deepEqual(world.providers, []);
 });
 
+test("a login that OpenShell never took leaves only that reason, and the profile is asked for again", async () => {
+  const refused = { code: 1, stdout: "", stderr: "" };
+  const world = setUp({
+    answer: (command, count) =>
+      (command === "openshell profile import" || command === "openshell provider create") && count === 1
+        ? refused
+        : undefined,
+  });
+  const login = await loginOf(world);
+  const lend = () => world.lend(login, async () => "done");
+  await assert.rejects(lend(), { message: "OpenShell did not take the profile for logins" });
+  await assert.rejects(lend(), { message: "OpenShell did not take the login for www.example.com" });
+  assert.equal(await lend(), "done");
+});
+
 test("a login that a crash left is replaced, and a stranger's with its name is not", async () => {
   const { name, site } = await loginOf(setUp());
   const world = setUp({ providers: [{ name, type: profile }] });
@@ -361,6 +382,27 @@ test("only the logins that a crash left are removed", async () => {
     assert.deepEqual(world.providers, [...others, { name: lent.name, type: profile }]);
   });
   assert.deepEqual(world.providers, others);
+});
+
+test("a left-over login is also removed when a job used that login before", async () => {
+  const world = setUp();
+  const login = await loginOf(world);
+  await world.lend(login, async () => "done");
+  world.providers.push({ name: login.name, type: profile });
+  await world.removeLeftOvers();
+  assert.deepEqual(world.providers, []);
+});
+
+test("a left-over login that can't be removed is told, and holds back no other", async () => {
+  const [stuck, other] = ["a", "b"].map((letter) => ({ name: `login-${letter.repeat(24)}`, type: profile }));
+  assert.ok(stuck && other);
+  const world = setUp({
+    providers: [stuck, other],
+    answer: (command, count) =>
+      command === "openshell provider delete" && count <= 3 ? { code: 1, stdout: "", stderr: "" } : undefined,
+  });
+  await assert.rejects(world.removeLeftOvers(), /did not remove the logins/);
+  assert.deepEqual(world.providers, [stuck]);
 });
 
 test("left-over logins on later pages are removed, or it says that it could not look", async () => {

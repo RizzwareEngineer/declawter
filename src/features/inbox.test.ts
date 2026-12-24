@@ -302,6 +302,7 @@ const unsafeWays: [string, Record<string, string>][] = [
     "a hidden recipient",
     { "List-Unsubscribe": "<mailto:out@lamps.example.com?bcc=all@example.net>", ...passed },
   ],
+  ["a second recipient", { "List-Unsubscribe": "<mailto:out@lamps.example.com,all@example.net>", ...passed }],
 ];
 
 test("a sender without a passed signature or a safe link gets only the trash, and its plan says so", async () => {
