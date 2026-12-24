@@ -14,12 +14,11 @@ type ButtonProps = {
   look?: "main" | "plain" | "soft" | "quiet";
   disabled?: boolean;
   label?: string;
-  id?: string;
 };
 
 export const button = (
   text: ComponentChildren,
-  { onClick, look = "plain", disabled = false, label, id }: ButtonProps,
+  { onClick, look = "plain", disabled = false, label }: ButtonProps,
 ) =>
   h(
     "button",
@@ -29,7 +28,6 @@ export const button = (
       disabled,
       onClick,
       ...(label ? { "aria-label": label } : {}),
-      ...(id ? { id } : {}),
     },
     text,
   );
@@ -37,20 +35,17 @@ export const button = (
 export const tick = (props: {
   checked?: boolean;
   mixed?: boolean;
-  label?: string;
   name?: string;
   value?: string;
   id?: string;
-  disabled?: boolean;
   onChange?: (checked: boolean) => void;
 }) => {
-  const { checked, mixed = false, label, onChange, ...rest } = props;
+  const { checked, mixed = false, onChange, ...rest } = props;
   return h("input", {
     type: "checkbox",
     class: name("tick"),
     ...rest,
     ...(checked === undefined ? {} : { checked }),
-    ...(label ? { "aria-label": label } : {}),
     indeterminate: mixed,
     ...(onChange
       ? { onChange: (event: Event) => onChange((event.currentTarget as HTMLInputElement).checked) }
