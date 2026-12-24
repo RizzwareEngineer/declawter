@@ -29,12 +29,11 @@ Please delete all personal data that you hold about me, and stop selling and sha
 
 Name: {{full name}}
 Email: {{email}}
-State: {{state}}
 
 Please treat this as a request under the privacy law that applies to me, and answer this email when it is done.
 
 Thank you`;
-const details: DetailName[] = ["full name", "email", "state"];
+const details: DetailName[] = ["full name", "email"];
 
 export const siteOf = (host: string) => ownDomain(host) ?? host;
 

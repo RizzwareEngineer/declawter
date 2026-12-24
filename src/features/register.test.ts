@@ -98,7 +98,7 @@ test("each approval holds up to 100 brokers, and shows every one of them and the
   assert.deepEqual(send.to[99], { name: "Broker 100", address: addressOf(100) });
   assert.equal(send.subject, subject);
   assert.match(send.text, /^Hello,\n/);
-  assert.deepEqual(first.plan.details, ["full name", "email", "state"]);
+  assert.deepEqual(first.plan.details, ["full name", "email"]);
   assert.ok(networkFor(first.plan));
 });
 
@@ -118,10 +118,9 @@ test("every broker gets the shown email once, alone, with only the approved deta
     const filled = sendingOf(found)
       .text.replace("Hello,", "")
       .replace("{{full name}}", "Marisol Tenley")
-      .replace("{{email}}", "marisol@example.com")
-      .replace("{{state}}", "Illinois");
+      .replace("{{email}}", "marisol@example.com");
     assert.equal(body.replaceAll("\r\n", "\n"), filled);
-    assert.doesNotMatch(mail, /Springfield|\{\{/);
+    assert.doesNotMatch(mail, /Springfield|Illinois|\{\{/);
   });
 });
 
@@ -227,8 +226,8 @@ test("a name can hold any character without adding a line or a recipient to the 
 
 test("nothing is sent when a detail is missing or the saved email has an unexpected form", async () => {
   await withWorld([], async (world) => {
-    const { state: _, ...noState } = details;
-    await assert.rejects(approve(five(), world.port, noState), /not filled in their state/);
+    const { "full name": _, ...noName } = details;
+    await assert.rejects(approve(five(), world.port, noName), /not filled in their full name/);
     const two = { ...details, email: ["a@example.com, b@example.com"] };
     await assert.rejects(approve(five(), world.port, two), /unexpected form/);
     assert.deepEqual(world.received, []);
@@ -450,10 +449,10 @@ test("when the guard stops every email, the email is named as the cause and nobo
 test("the subject and the text come from the approved plan", async () => {
   await withWorld([], async (world) => {
     const found = five();
-    const openings = [{ ...sendingOf(found), subject: "Approved subject", text: "Approved text, {{state}}" }];
+    const openings = [{ ...sendingOf(found), subject: "Approved subject", text: "Approved text, {{email}}" }];
     await approve({ ...found, plan: { ...found.plan, openings } }, world.port);
     assert.match(world.sent[0] ?? "", /\nSubject: Approved subject\r\n/);
-    assert.ok(world.sent[0]?.endsWith("\r\n\r\nApproved text, Illinois"));
+    assert.ok(world.sent[0]?.endsWith("\r\n\r\nApproved text, marisol@example.com"));
   });
 });
 
@@ -511,8 +510,8 @@ test("nothing is sent from a Gmail account that is not the saved address", async
 
 test("signs that mean something in a replacement stay as they are in the email", async () => {
   await withWorld([], async (world) => {
-    await approve(five(), world.port, { ...details, "full name": ["Mari $& $' {{state}}"] });
-    assert.match(world.sent[0] ?? "", /\nName: Mari \$& \$' \{\{state\}\}\r\n/);
+    await approve(five(), world.port, { ...details, "full name": ["Mari $& $' {{email}}"] });
+    assert.match(world.sent[0] ?? "", /\nName: Mari \$& \$' \{\{email\}\}\r\n/);
   });
 });
 

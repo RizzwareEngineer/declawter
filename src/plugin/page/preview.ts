@@ -140,7 +140,7 @@ const registered = Array.from({ length: 100 }, (_, at) => ({
   address: `privacy@broker${at + 1}.example.com`,
 }));
 const deletion =
-  "Hello,\n\nPlease delete all personal data that you hold about me.\n\nName: {{full name}}\nEmail: {{email}}\nState: {{state}}\n\nThank you";
+  "Hello,\n\nPlease delete all personal data that you hold about me.\n\nName: {{full name}}\nEmail: {{email}}\n\nThank you";
 const ask = planOf(
   "Ask 100 data brokers to delete your data",
   [
@@ -151,7 +151,7 @@ const ask = planOf(
     { type: "gmail-read" },
     { type: "gmail-send", to: registered, subject: "Request to delete my personal data", text: deletion },
   ],
-  { details: ["full name", "email", "state"] },
+  { details: ["full name", "email"] },
 );
 const full: Partial<Record<Kind, Found[]>> = {
   subscription: [
