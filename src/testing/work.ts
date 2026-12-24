@@ -31,7 +31,6 @@ export const jobWith = (plan: Plan): Job => ({
   summary: "",
   proof: {},
   createdAt: 0,
-  startedAt: 0,
   endedAt: null,
 });
 

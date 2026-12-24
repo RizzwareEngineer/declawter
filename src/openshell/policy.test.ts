@@ -22,7 +22,7 @@ const sendTo = (...addresses: string[]): Opening => ({
 
 test("reading mail allows only reads of messages, with the mail login and no other request", () => {
   const site = only(access({ type: "gmail-read" }));
-  assert.equal(site.host, "gmail.googleapis.com");
+  assert.deepEqual([site.host, site.port], ["gmail.googleapis.com", 443]);
   assert.deepEqual(
     site.rules?.map(({ allow }) => `${allow.method} ${allow.path}`),
     [
@@ -247,6 +247,19 @@ test("mail and a site each bring the login that they need", () => {
   assert.deepEqual(providersFor({ ...both, login }), ["declawter-gmail", "example-login"]);
   assert.deepEqual(providersFor(access({ type: "read-site", site: "www.example.com" })), []);
   assert.deepEqual(providersFor(both, { sites: [], mail: "host.openshell.internal:8898" }), []);
+});
+
+test("with a test mailbox no mail work opens the real Gmail or gets its login", () => {
+  const work: Opening[] = [
+    { type: "gmail-read" },
+    { type: "gmail-trash", messages: ["18c1f0aa22b3c4d5"] },
+    sendTo("privacy@example.com"),
+  ];
+  for (const opening of work) {
+    const site = only(access(opening), { sites: [], mail: "host.openshell.internal:8898" });
+    assert.deepEqual([site.host, site.port], ["host.openshell.internal", 8898], opening.type);
+    assert.equal(site.credential_binding, undefined, opening.type);
+  }
 });
 
 test("a link is allowed as it is read, and one with a hidden step or a pattern is refused", () => {

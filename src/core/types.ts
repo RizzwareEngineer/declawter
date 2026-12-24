@@ -67,7 +67,6 @@ export type Job = {
   summary: string;
   proof: Record<string, unknown>;
   createdAt: number;
-  startedAt: number | null;
   endedAt: number | null;
 };
 

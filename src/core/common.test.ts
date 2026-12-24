@@ -25,6 +25,8 @@ test("only a plain web or mail link opens", () => {
     "data:text/html,x",
     "//acme.example.com",
     "https://user:pass@example.net/",
+    "https://acme.example.com@example.net/",
+    "https://:pass@example.net/",
   ])
     assert.equal(safeLink(link), undefined, link);
 });

@@ -54,7 +54,6 @@ const JobView = Type.Object({
   status: JobStatus,
   summary: Type.String(),
   createdAt: time,
-  startedAt: maybe(time),
   endedAt: maybe(time),
   proven: Type.Boolean(),
   closed: Type.Boolean(),

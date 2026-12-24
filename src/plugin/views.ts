@@ -65,7 +65,6 @@ const viewJob = (job: Job, hasPicture: boolean, { allowed, blocked }: Counts): J
   blocked,
   ...(job.proof.partRecord === true ? { partRecord: true } : {}),
   ...(job.findingId ? { findingId: job.findingId } : {}),
-  ...(job.startedAt === null ? {} : { startedAt: job.startedAt }),
   ...(job.endedAt === null ? {} : { endedAt: job.endedAt }),
 });
 

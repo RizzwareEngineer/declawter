@@ -92,6 +92,5 @@ export const toJob = (row: Row): Job => ({
   summary: String(row.summary),
   proof: parse(row.proof),
   createdAt: Number(row.created_at),
-  startedAt: row.started_at === null ? null : Number(row.started_at),
   endedAt: row.ended_at === null ? null : Number(row.ended_at),
 });

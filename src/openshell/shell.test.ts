@@ -45,6 +45,13 @@ test("a program that writes without end is ended before it fills the memory", as
   assert.ok(answer.stdout.length <= 32 * 2 ** 20);
 });
 
+test("a program that ends without reading its input does no harm", async () => {
+  const answer = await shell([process.execPath, "-e", "process.stdin.destroy()"], {
+    input: "a".repeat(2 ** 24),
+  });
+  assert.equal(answer.code, 0);
+});
+
 test("a failure names the program and its answer, and not the arguments that can hold a detail", async () => {
   const run = async () => ({ code: 1, stdout: "", stderr: `start ${"y".repeat(700)} end\n` });
   const argv = ["openshell", "sandbox", "exec", "-n", "job", "--", "fill", "marisol@example.com"];

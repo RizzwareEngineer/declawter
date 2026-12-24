@@ -440,6 +440,29 @@ test("only a running job can end, and it ends once", () => {
   assert.equal(state.job(id).summary, "Gone");
 });
 
+test("a job says when it ended, and a waiting one has no end", () => {
+  state.record("inbox", [found("shop@example.com")]);
+  const { id, endedAt } = approveFirst();
+  state.claim(3);
+  clock += 5000;
+  state.finish(id, { status: "done", summary: "Gone" });
+  assert.deepEqual([endedAt, state.job(id).endedAt], [null, clock]);
+});
+
+test("without a quiet time a finding comes back with the next newer mail", () => {
+  state.record("inbox", [found("shop@example.com")]);
+  const { id } = approveFirst();
+  state.claim(3);
+  state.finish(id, { status: "done", summary: "Gone" });
+  state.record("inbox", [found("shop@example.com", clock + 1)]);
+  assert.equal(first().status, "open");
+});
+
+test("a finding or a job that does not exist is named as missing", () => {
+  assert.throws(() => state.finding("unknown"), /not on the list/);
+  assert.throws(() => state.job("unknown"), /does not exist/);
+});
+
 test("an old approval stops only the jobs that still wait, and the oldest of them goes first", () => {
   state.record("inbox", [found("a", start + 3), found("b", start + 2), found("c", start + 1)]);
   const [a, b, c] = state.findings().map(

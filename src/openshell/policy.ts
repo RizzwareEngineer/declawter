@@ -79,7 +79,7 @@ const exact = (value: string) => {
 const address = (site: string, testSites: string[]) => {
   if (testSites.includes(site)) {
     const [host = "", port] = site.split(":");
-    return { host, port: Number(port ?? 443) };
+    return { host, port: Number(port) };
   }
   if (!publicHost.test(site) || privateName.test(site)) throw new Error(`${site} is not a public site name`);
   if (site.endsWith(".googleapis.com")) throw new Error(`${site} is not a site to visit`);
