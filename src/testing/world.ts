@@ -13,6 +13,8 @@ export type TestMail = {
   body?: string;
   html?: string;
   vanished?: boolean;
+  staysInInbox?: boolean;
+  busyAnswers?: number;
 };
 type SendAnswer = { code: number; body: unknown };
 type Payload = { mimeType: string; headers: { name: string; value: string }[]; body: { data: string } };
@@ -76,6 +78,11 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
     }
     const [, id = "", action] = /\/messages\/([0-9a-f]+)(\/trash)?$/.exec(pathname) ?? [];
     const message = mail.find((candidate) => candidate.id === id);
+    if (message?.busyAnswers) {
+      message.busyAnswers -= 1;
+      return json({}, 429);
+    }
+    if (message?.staysInInbox && method === "POST" && action) return json({ id, labelIds: ["INBOX"] });
     if (message && method === "POST" && action) {
       trashed.add(id);
       return json({ id, labelIds: ["TRASH"] });

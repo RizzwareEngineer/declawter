@@ -302,6 +302,9 @@ test("an accent, an apostrophe and a hyphen do not hide a name", () => {
     "Zo\u00ade O\u200bBrannigan-Strasse",
   ])
     assert.deepEqual(inBody(name, [], named), ["full name"], name);
+  const marked = prepare({ "full name": ["Fran\u00e7ois \u00c5str\u00f6m-Ko\u0161\u00f8nen"] });
+  const inHtml = "Fran&ccedil;ois &Aring;str&ouml;m-Ko&scaron;&oslash;nen";
+  assert.deepEqual(inBody(inHtml, [], marked), ["full name"]);
 });
 
 test("a street address is found without its unit and with a short street type", () => {
@@ -634,6 +637,11 @@ test("a first name of one letter is found beside the last name only", () => {
     assert.equal(inBody(text, [], initial), "pass", text);
 });
 
+test("an initial with the last name counts next to another detail, but the state alone is not enough", () => {
+  assert.equal(inBody("M Tenley, IL"), "pass");
+  assert.deepEqual(inBody("M Tenley, 62799"), ["full name", "zip code"]);
+});
+
 test("a name field with more than 40 characters, or after many others, is found", () => {
   const long = prepare({ "full name": ["Maximiliana-Bernadetta Featherstonehaugh-Larkspur"] });
   const body = "first=Maximiliana-Bernadetta&x=1&last=Featherstonehaugh-Larkspur";
@@ -661,6 +669,7 @@ test("a detail is found under five levels of escapes, and a deeper text can't be
   ])
     assert.notEqual(inBody(text, ["email"]), "pass", text);
   assert.equal(inBody(escaped(6, "nothing%20here")), "cannot_inspect");
+  assert.equal(inBody(`mail=${email}&x=${escaped(6, "nothing%20here")}`, ["email"]), "cannot_inspect");
   assert.deepEqual(inBody(`${escaped(6, "a%20b")} ${email}`), ["email"]);
   let backslashes = '"';
   for (let level = 0; level < 4; level += 1) backslashes = JSON.stringify(backslashes);

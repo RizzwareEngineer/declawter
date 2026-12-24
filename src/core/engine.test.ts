@@ -895,6 +895,44 @@ test("a stop while the start page opens starts no agent", async () => {
   assert.equal(setup.machine.sandboxes.size, 0);
 });
 
+test("a feature that goes on after a stop reaches no program, no model and no agent", async () => {
+  const started = Promise.withResolvers<void>();
+  const goOn = Promise.withResolvers<void>();
+  const ended = Promise.withResolvers<string[]>();
+  const reached: string[] = [];
+  const setup = setUp({
+    agent: async () => {
+      reached.push("agent");
+    },
+    judge: async () => {
+      reached.push("model");
+      return assert.fail();
+    },
+    feature: {
+      remove: async (work) => {
+        started.resolve();
+        await goOn.promise;
+        const tries = [
+          async () => work.run(["curl"]),
+          async () => work.judge({ instructions: "Sort", data: [], schema: Type.Object({}) }),
+          async () => work.browse({ goal: "Leave", start: "https://www.example.com/leave" }),
+        ];
+        const answers = tries.map((go) => go().then(String, ({ message }: Error) => message));
+        ended.resolve(await Promise.all(answers));
+        return { status: "done", summary: "Gone" };
+      },
+    },
+  });
+  const id = setup.approve();
+  await started.promise;
+  await setup.engine.stop();
+  const programs = setup.machine.execs.length;
+  goOn.resolve();
+  assert.deepEqual(new Set(await ended.promise).size, 1);
+  assert.deepEqual([setup.machine.execs.length, reached], [programs, []]);
+  assert.equal(setup.state.job(id).summary, "DeClawter stopped before this was finished");
+});
+
 test("an error is covered before it is cut, wherever the cut falls", async () => {
   for (const length of [40, 582, 590, 1480, 1490]) {
     const failed = { code: 1, stdout: "", stderr: `### Error marisol@example.com ${"y".repeat(length)}` };

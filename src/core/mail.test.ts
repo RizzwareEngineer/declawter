@@ -39,6 +39,22 @@ test("a message that can't be moved does not hide the ones that were", async () 
   assert.equal(trashed.size, 29);
 });
 
+test("a message that Gmail leaves in the inbox does not count as trashed", async () => {
+  const mails = [mail(1, { staysInInbox: true }), mail(2)];
+  const { result } = await withMail(mails, (work) => trashMail(work, [id(1), id(2)]));
+  assert.equal(result.trashed, 1);
+});
+
+test("a message is read again when Gmail is busy", async () => {
+  const { result } = await withMail([mail(1, { busyAnswers: 1 })], (work) =>
+    readMail(work, { search: "", most: 10 }),
+  );
+  assert.deepEqual(
+    result.messages.map((message) => message.id),
+    [id(1)],
+  );
+});
+
 test("a message that went away during the search is left out", async () => {
   const mails = [mail(1), mail(2, { vanished: true }), mail(3)];
   const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 10 }));

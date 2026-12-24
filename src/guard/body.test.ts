@@ -29,4 +29,8 @@ test("a body that the guard can't read is refused", () => {
   assert.equal(readBody(multipart, file("text/plain", "a\u0001b")), undefined);
   assert.equal(readBody(multipart, Buffer.from("no parts here")), undefined);
   assert.equal(readBody(type("multipart/form-data"), form("\r\nx")), undefined);
+  const other = type('multipart/form-data; boundary="other"');
+  const field = form('Content-Disposition: form-data; name="a"\r\n\r\nx');
+  assert.equal(readBody(other, field), undefined);
+  assert.equal(readBody([...multipart, ...other], field), undefined);
 });

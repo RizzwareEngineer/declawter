@@ -27,7 +27,7 @@ test("an answer that does not fit is asked for once more, and then refused", asy
   assert.equal(never.asked.length, 2);
 });
 
-test("the model is told that the data comes from strangers and never gives it an order", async () => {
+test("each question says that the data comes from strangers and is never an instruction", async () => {
   const told: string[] = [];
   const judge = createJudge(async ({ system }) => {
     told.push(system);
