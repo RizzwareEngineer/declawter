@@ -89,11 +89,16 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
       return json({ id, labelIds: ["TRASH"] });
     }
     if (message && !message.vanished && method === "GET") {
-      const headers = Object.entries({ From: message.from, Subject: message.subject, ...message.headers });
+      const isFull = searchParams.get("format") === "full";
+      const asked = searchParams.getAll("metadataHeaders");
+      const headers = Object.entries({ From: message.from, Subject: message.subject, ...message.headers })
+        .filter(([name]) => isFull || asked.includes(name.toLowerCase()))
+        .map(([name, value]) => ({ name, value }));
+      const content = isFull ? (message.html ?? message.body ?? "") : "";
       const payload: Payload = {
         mimeType: message.html === undefined ? "text/plain" : "text/html",
-        headers: headers.map(([name, value]) => ({ name, value })),
-        body: { data: Buffer.from(message.html ?? message.body ?? "").toString("base64url") },
+        headers,
+        body: { data: Buffer.from(content).toString("base64url") },
       };
       const labelIds = message.labels ?? ["INBOX", "UNREAD"];
       return json({ id, threadId: id, internalDate: String(message.at), labelIds, payload });
