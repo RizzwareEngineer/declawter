@@ -2,6 +2,7 @@ import type { ControlUiView } from "openclaw/plugin-sdk/control-ui";
 import { createFeatureClient } from "openclaw/plugin-sdk/feature-contract";
 import { type ComponentChildren, h, render } from "preact";
 import { inBatches } from "../../core/common.ts";
+import { needsDetails } from "../../core/types.ts";
 import type { Overview } from "../contract.ts";
 import { changesIn, spokenFor } from "./changes.ts";
 import { browserContract, type Contract } from "./client.ts";
@@ -17,7 +18,7 @@ import { type Review, reviewView } from "./review-view.ts";
 import type { Acts, Screen } from "./screen.ts";
 import { detailFields, detailsIn, startView, whyDetails } from "./start-view.ts";
 import { style } from "./style.ts";
-import { approvalsFor, askWords, count, problemWords } from "./words.ts";
+import { approvalsFor, askWords, count, join, problemWords } from "./words.ts";
 
 const retryAfter = 3000;
 const mostApprovals = 200;
@@ -403,6 +404,12 @@ export const mountPage: ControlUiView = (container, { host, signal }) => {
         const searches = screen.overview?.searches.filter(({ kind }) => kinds.includes(kind)) ?? [];
         const open = searches.find(({ kind, plan }) => plan.confirm && !confirmed.has(kind));
         if (open) throw new Error(`Confirm this first: ${open.plan.confirm}`);
+        const isUnguarded = !screen.overview?.knownDetails.length && Object.keys(details).length === 0;
+        const refused = searches.filter(({ plan }) => isUnguarded && needsDetails(plan.opens));
+        if (refused.length > 0)
+          throw new Error(
+            `Fill in at least one of your details, or untick this: ${join(refused.map(({ title }) => title))}`,
+          );
         if (Object.keys(details).length > 0) await client.invoke("save-details", { details });
         for (const { kind, plan } of searches)
           await client.invoke("approve-search", {

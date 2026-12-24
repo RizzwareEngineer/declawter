@@ -1,5 +1,5 @@
 import { h } from "preact";
-import type { DetailName } from "../../core/types.ts";
+import { type DetailName, needsDetails } from "../../core/types.ts";
 import type { PlanView } from "../contract.ts";
 import { button, name, planBlock, tick } from "./parts.ts";
 import { reachWords } from "./words.ts";
@@ -21,7 +21,7 @@ export const reviewView = (review: Review) => {
   const { title, items, confirmed, known, problem, busy, yes, onConfirm, onYes, onClose } = review;
   const left = items.filter(({ id, plan }) => plan.confirm && !confirmed.has(id));
   const ready = items.length - left.length;
-  const visits = items.some(({ plan }) => plan.opens.some(({ type }) => type.endsWith("-site")));
+  const isUnguarded = known.length === 0 && items.some(({ plan }) => needsDetails(plan.opens));
   return h(
     "div",
     { class: name("review") },
@@ -32,8 +32,7 @@ export const reviewView = (review: Review) => {
       reachWords(items.map(({ plan }) => plan)),
       " Everything else stays blocked, and each place closes again when its job ends.",
     ),
-    visits &&
-      known.length === 0 &&
+    isUnguarded &&
       h(
         "p",
         { class: name("warning") },
