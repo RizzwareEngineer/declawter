@@ -150,7 +150,7 @@ test("a finding asks one question, and its plan states the same facts", async ()
     `State only this in the claim: ${statements}`,
     "Hand every question that this does not answer to you",
     "Choose the payout without proof when there is a choice. Upload no file",
-    "Ask for a check by mail, or for a prepaid card by email when there is no check. When the form offers neither, the claim is not sent, and you get the page",
+    "When the form asks how to pay, ask for a check by mail, or for a prepaid card by email when there is no check. When it offers neither, the claim is not sent, and you get the page",
     "Sign it in your name when the form asks for it. A false claim can be a crime",
     "Send the claim. This can't be undone",
   ]);
