@@ -3,7 +3,7 @@ import { readLog } from "../openshell/logs.ts";
 import { inTries, ProgramFailure, type Shell, succeed } from "../openshell/shell.ts";
 import { browserCommand } from "./browser.ts";
 import { messageOf } from "./common.ts";
-import type { Details, Job } from "./types.ts";
+import { type Details, type Job, needsDetails } from "./types.ts";
 
 export type SandboxParts = {
   gate: Gate;
@@ -88,8 +88,8 @@ export const createSandboxes = (
   };
 
   const openSandbox = async ({ plan }: Job, sandbox: string, signal: AbortSignal) => {
-    const visits = plan.openings.some(({ type }) => ["read-site", "read-file", "use-site"].includes(type));
-    if (visits && Object.keys(parts.details()).length === 0) {
+    const { openings, details, login } = plan;
+    if (needsDetails(openings) && Object.keys(parts.details()).length === 0) {
       throw new Error("Fill in your details first, so that DeClawter can keep them from leaving unapproved");
     }
     await succeed(run, [
@@ -97,7 +97,6 @@ export const createSandboxes = (
       ...["--policy", parts.closedPolicy, "--detach", "--", "sleep", "infinity"],
     ]);
     signal.throwIfAborted();
-    const { openings, details, login } = plan;
     return gate.open(sandbox, { openings, details, ...(login ? { login } : {}) }, signal);
   };
 

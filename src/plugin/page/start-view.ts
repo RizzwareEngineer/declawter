@@ -61,8 +61,10 @@ export const detailFields = (known: DetailName[]) =>
 
 export const whyDetails = (known: DetailName[]) => [
   "DeClawter checks everything that leaves for a site. It stops a detail that you did not approve, but only if it knows the detail.",
-  "They stay in one file on this computer and are never shown again. Each one may stay empty.",
-  ...(known.length > 0 ? ["Leave a field empty to keep what is saved."] : []),
+  "They stay in one file on this computer and are never shown again.",
+  known.length > 0
+    ? "Leave a field empty to keep what is saved."
+    : "Each one may stay empty, but not all: DeClawter visits no site before it knows one of them.",
 ];
 
 const searchChoice = ({ kind, title, plan }: SearchView, known: DetailName[]) =>
