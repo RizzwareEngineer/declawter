@@ -14,6 +14,7 @@ import type { Plan } from "../core/types.ts";
 import { readDetails } from "../guard/details.ts";
 import { createGate } from "../openshell/gate.ts";
 import { type Shell, shell } from "../openshell/shell.ts";
+import { image } from "../plugin/places.ts";
 import { createLogins } from "./onepassword.ts";
 
 const site = "host.openshell.internal:8898";
@@ -122,7 +123,7 @@ const engine = createEngine({
   judge: async () => assert.fail("nothing to judge"),
   askAgent,
   details: () => readDetails(join(process.env.LIVE_HOME ?? homedir(), ".declawter", "details.json")),
-  image: process.env.DECLAWTER_IMAGE ?? "declawter-sandbox:1",
+  image,
   closedPolicy: new URL("../../sandbox/closed.json", import.meta.url).pathname,
   keepProof: async () => undefined,
   logins,

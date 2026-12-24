@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browserCommand } from "../core/browser.ts";
 import { readDetails } from "../guard/details.ts";
+import { image } from "../plugin/places.ts";
 import { createGate } from "./gate.ts";
 import { readLog } from "./logs.ts";
 import { shell, succeed } from "./shell.ts";
 
 const sandbox = `dc-live-${randomBytes(3).toString("hex")}`;
-const image = process.env.DECLAWTER_IMAGE ?? "declawter-sandbox:cli";
 const gate = createGate(shell);
 const status = async (...args: string[]) => {
   const answer = await shell([

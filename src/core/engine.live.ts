@@ -8,6 +8,7 @@ import { createInbox } from "../features/inbox.ts";
 import { readDetails } from "../guard/details.ts";
 import { createGate } from "../openshell/gate.ts";
 import { shell } from "../openshell/shell.ts";
+import { image } from "../plugin/places.ts";
 import { registerWith } from "../testing/register.ts";
 import { startWorld } from "../testing/world.ts";
 import { type AskAgent, createEngine } from "./engine.ts";
@@ -91,7 +92,7 @@ const engine = createEngine({
   }),
   askAgent,
   details,
-  image: "declawter-sandbox:1",
+  image,
   closedPolicy: new URL("../../sandbox/closed.json", import.meta.url).pathname,
   keepProof: async (_job, picture) => {
     pictures.push(picture);

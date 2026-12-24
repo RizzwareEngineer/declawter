@@ -33,27 +33,40 @@ Gmail opens for reading and for trashing the named mails. Sending is closed, exc
 
 ## Set it up
 
-You need Linux with systemd, or Ubuntu in WSL 2, and:
+You need Linux with systemd, or Ubuntu in WSL 2 with [systemd switched on](https://learn.microsoft.com/windows/wsl/systemd), and:
 
-- Node 24 and Docker
+- Node 24
+- Docker that runs without `sudo`
 - OpenShell 0.1.12: `curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh | OPENSHELL_VERSION=v0.1.12 sh` (0.1.13 and 0.1.14 came without the Linux packages)
 - OpenClaw 2026.12.18 or newer: `npm install -g openclaw`, then `openclaw onboard` with Anthropic as the model provider, by API key or by a Claude Code login. A Claude plan covers the searches. Anthropic bills a job on a website and a letter photo as a third-party app, so those two also need usage credits, which you switch on at [claude.ai/settings/usage](https://claude.ai/settings/usage)
 
 For Gmail, make your own Google client once, so that your mail passes through nobody else's app:
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the Gmail API.
-2. Set up the consent screen as "External", and add your own address as a test user.
+2. Set up the consent screen as "External", add your own address as a test user, and press "Publish app". While the app is in "Testing", Google ends the sign-in after 7 days.
 3. Create an OAuth client of the type "Desktop app" and download its JSON file.
 
-Then:
+Google warns at the sign-in that it hasn't verified the app. The app is your own, and only you use it. Google's newer type "Personal" lets only your own account in and needs no publishing, but DeClawter was not tested with it.
+
+Then clone this repo, and in its folder:
 
 ```sh
 npm ci --ignore-scripts
 npm run setup -- --google path/to/client.json
-openclaw gateway run
+openclaw gateway restart
+openclaw dashboard
 ```
 
-Setup builds the plugin and the sandbox image, starts the guard as a service of your user, adds the plugin to OpenClaw, and opens the Google sign-in. The Google tokens go to OpenShell and to nowhere else. Open the OpenClaw page and choose DeClawter.
+When OpenClaw doesn't run as a service, start it with `openclaw gateway run` instead of the restart, and open the dashboard from a second terminal.
+
+Setup does this:
+
+- It builds the plugin and the sandbox image, and adds the plugin to OpenClaw.
+- It starts the guard as a service of your user.
+- It changes OpenShell on this computer: it adds the guard to `~/.config/openshell/gateway.toml`, keeps your old file beside it, switches on the JSON log for every sandbox, and restarts the OpenShell gateway.
+- It prints the link to the Google sign-in. Open it and tick the box for Gmail. The Google tokens go to OpenShell and to nowhere else.
+
+In the dashboard, choose DeClawter. The first visit asks for your details. Save at least one of them: DeClawter visits no site before it knows one.
 
 Without `--google`, the two searches that read mail and the emails to data brokers don't work. Everything else does.
 
@@ -80,4 +93,4 @@ A login is lent to one job on the one site that you approved. OpenShell holds th
 
 ## Work on it
 
-`npm run check` runs every check. `npm run live` tests against the real OpenShell on your computer. [AGENTS.md](AGENTS.md) holds the facts that an agent needs.
+`npm run check` runs the format, the types, the tests, the rules of this repo and a search for known vulnerabilities. A pull request also has to show that its new tests fail on the old code. `npm run live` tests against the real OpenShell on your computer. [AGENTS.md](AGENTS.md) holds the facts that an agent needs.
