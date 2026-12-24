@@ -56,6 +56,13 @@ test("the sandbox log becomes a list of what was allowed and what was blocked, a
   assert.equal(parseLog(line(7, event(4001, "Denied", "opa", {})))[0]?.at, start + 7);
 });
 
+test("a blocked connection to a bare address names that address", () => {
+  const dst_endpoint = { ip: "203.0.113.9", port: 443 };
+  assert.deepEqual(summary(line(0, event(4001, "Denied", "opa", { dst_endpoint }))), [
+    ["blocked", "CONNECT", "203.0.113.9", "The site is not approved"],
+  ]);
+});
+
 test("a connection that the end of the approval cut says so", () => {
   const message =
     "L7 tunnel closed before inspection because policy changed: policy generation is stale [captured_generation:2 current_generation:3]";
@@ -71,12 +78,14 @@ test("after that cut the site is not called unapproved, and a refusal keeps its 
   const http_request = http("POST", "/form");
   assert.deepEqual(
     summary(
-      line(0, event(4001, "Denied", "opa", { message })),
+      line(0, event(4002, "Allowed", "l7", { http_request })),
+      line(1, event(4001, "Denied", "opa", { message })),
       line(1500, event(4001, "Denied", "opa", {})),
       line(1600, event(4001, "Denied", "opa", { dst_endpoint: other })),
       line(1700, event(4002, "Denied", "l7", { message, http_request })),
     ).map(([, , , reason]) => reason),
     [
+      "",
       "The approval ended, so this open connection was cut",
       "The approval of this site had ended",
       "The site is not approved",
