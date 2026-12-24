@@ -84,7 +84,7 @@ const planFor = (
       `State only this in the claim: ${statements}`,
       "Hand every question that this does not answer to you",
       "Choose the payout without proof when there is a choice. Upload no file",
-      "Ask for a check by mail, or for a prepaid card by email when there is no check. PayPal, Venmo, Zelle and bank details stay with you",
+      "Ask for a check by mail, or for a prepaid card by email when there is no check. When the form offers neither, the claim is not sent, and you get the page",
       ...(proofNeeded !== false
         ? ["This claim may ask for proof. Then you get the page and add it yourself"]
         : []),
@@ -261,7 +261,7 @@ const claimGoal = ({ company }: Finding, confirmed: string) =>
     "- Never claim more than the confirmed statements show: no other product, number, amount, date or place.",
     "- Never upload a file.",
     "- Choose the payout without proof when there is a choice.",
-    '- When the form asks how to pay, choose a check by mail. Without that choice, take a prepaid card that comes by email. Never choose PayPal, Venmo, Zelle or a bank transfer: report "needs-person" with the link of the page instead.',
+    '- When the form asks how to pay, choose a check by mail. Without that choice, take a prepaid card that comes by email. For every other way to pay, such as a gift card, PayPal, Venmo, Zelle or a bank transfer, report "needs-person" with the link of the page instead.',
     `- Stop and report "needs-person" with the link of the page when a question can't be answered from the plan and the confirmed statements.`,
     `- Stop and report "needs-person" with the link of the page when a signature under penalty of perjury needs more than the person confirmed.`,
     `- Report "done" only when the page confirms that it received the claim. Put the claim number in the summary when the page shows one.`,
