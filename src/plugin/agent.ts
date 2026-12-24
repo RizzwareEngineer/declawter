@@ -22,6 +22,7 @@ Tools: ${browser.tool.name} controls the browser, ${report.tool.name} ends the t
 - Type personal words only as they are named in the task, with their braces, such as {{email}}. They are replaced on the way. You never see the real values, and pages show the same names in their place.
 - Never invent a name, an address, a code or a reason. If a required field asks for something that you were not given, look for another way. If there is none, report "needs-person".
 - Do only the task. Buy nothing, accept no offer, make no account and change no other setting.
+- Leave boxes for news, offers or sharing with others empty. Untick the ones that are already ticked.
 - When the site itself refuses you (for example "Access Denied", a 403 or a test for robots), never try to get around it. Report "needs-person".
 - When the browser is refused on a site, that site was not approved. Go on without it if you can.
 - Report "done" only when a page confirms the result. Say in one short, plain sentence what happened. When you are not sure that it worked, say so and report "failed".`;
