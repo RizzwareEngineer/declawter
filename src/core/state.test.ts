@@ -161,6 +161,15 @@ test("a dismissed finding stays dismissed after a new search", () => {
   assert.equal(first().status, "open");
 });
 
+test("a finding can't be dismissed while a job for it waits or runs", () => {
+  state.record("inbox", [found("shop@example.com")]);
+  approveFirst();
+  assert.throws(() => state.dismiss(first().id), /can't be changed/);
+  state.claim(3);
+  assert.throws(() => state.dismiss(first().id), /can't be changed/);
+  assert.equal(first().status, "open");
+});
+
 test("a job is done when the person finished the last of its steps", () => {
   state.record("inbox", [found("shop@example.com")]);
   approveFirst();
@@ -458,6 +467,39 @@ test("without a quiet time a finding comes back with the next newer mail", () =>
   assert.equal(first().status, "open");
 });
 
+test("the last finished job of a finding is the newest one, whatever failed after it", () => {
+  const end = (status: "done" | "failed") => {
+    state.record("subscription", [found("shop", clock)]);
+    const { id } = approveFirst();
+    state.claim(3);
+    state.finish(id, { status, summary: "" });
+    clock += day;
+    return id;
+  };
+  assert.equal(state.lastDone("subscription", "shop"), undefined);
+  end("done");
+  const newest = end("done");
+  end("failed");
+  assert.equal(state.lastDone("subscription", "shop")?.id, newest);
+  assert.equal(state.lastDone("inbox", "shop"), undefined);
+});
+
+test("the last search is the newest one of its kind", () => {
+  const search = plan("Search");
+  state.approveScan("inbox", search, planHash(search));
+  const end = () => {
+    const { id } = state.startScan("inbox", search);
+    state.claim(3);
+    state.finish(id, { status: "done", summary: "" });
+    clock += day;
+    return id;
+  };
+  end();
+  const newest = end();
+  assert.equal(state.lastScan("inbox")?.id, newest);
+  assert.equal(state.lastScan("subscription"), undefined);
+});
+
 test("a finding or a job that does not exist is named as missing", () => {
   assert.throws(() => state.finding("unknown"), /not on the list/);
   assert.throws(() => state.job("unknown"), /does not exist/);
@@ -535,6 +577,27 @@ test("a search takes a finding off the list once its deadline has passed", () =>
       ["settlement", "gone"],
     ],
   );
+});
+
+test("a claim under way stays on the list after its deadline, and leaves once it failed", () => {
+  state.record("settlement", [found("case", start, { facts: { deadline: start + 1 } })]);
+  const { id } = approveFirst();
+  clock += 2;
+  state.record("settlement", []);
+  assert.equal(first().status, "open");
+  state.claim(3);
+  state.record("settlement", []);
+  assert.equal(first().status, "open");
+  state.finish(id, { status: "failed", summary: "It broke" });
+  state.record("settlement", []);
+  assert.equal(first().status, "gone");
+});
+
+test("a new fact joins the ones that a finding has", () => {
+  const old = { deadline: start + day, listed: ["a"] };
+  state.record("settlement", [found("case", start, { facts: old })]);
+  state.record("settlement", [], [], [{ key: "case", facts: { listed: ["a", "b"] } }]);
+  assert.deepEqual(first().facts, { ...old, listed: ["a", "b"] });
 });
 
 test("an address that a job leaves to the person is saved as asked together with the job's steps", () => {

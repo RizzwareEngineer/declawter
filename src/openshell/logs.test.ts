@@ -89,6 +89,7 @@ test("a request that the guard or the login check stops is listed once, as block
   const post = { http_request: http("POST", "/form") };
   const personal = { ...post, status_detail: "middleware_denied:personal-details:personal_data" };
   const unread = { ...post, status_detail: "middleware_denied:personal-details:cannot_inspect" };
+  const changed = { ...post, status_detail: "middleware_denied:personal-details:another_request" };
   const login = { http_request: { http_method: "POST" }, status_detail: "credential_endpoint_mismatch" };
   const allowed = event(4002, "Allowed", "l7", post);
   assert.deepEqual(
@@ -99,11 +100,14 @@ test("a request that the guard or the login check stops is listed once, as block
       line(15, event(4002, "Denied", "middleware", unread)),
       line(20, allowed),
       line(25, event(4002, "Denied", "credential-binding", login)),
+      line(30, allowed),
+      line(35, event(4002, "Denied", "middleware", changed)),
     ),
     [
       ["blocked", "POST", "www.example.com/form", "It held a personal detail that you did not approve"],
       ["blocked", "POST", "www.example.com/form", "The personal data guard could not read it"],
       ["blocked", "POST", "www.example.com/form", "It used a login outside its own site"],
+      ["blocked", "POST", "www.example.com/form", "It was not the exact request that you approved"],
     ],
   );
 });

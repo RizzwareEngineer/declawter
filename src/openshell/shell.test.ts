@@ -45,6 +45,13 @@ test("a program that writes without end is ended before it fills the memory", as
   assert.ok(answer.stdout.length <= 32 * 2 ** 20);
 });
 
+test("a program gets its input", async () => {
+  const answer = await shell([process.execPath, "-e", "process.stdin.pipe(process.stdout)"], {
+    input: "hello",
+  });
+  assert.deepEqual([answer.code, answer.stdout], [0, "hello"]);
+});
+
 test("a program that ends without reading its input does no harm", async () => {
   const answer = await shell([process.execPath, "-e", "process.stdin.destroy()"], {
     input: "a".repeat(2 ** 24),

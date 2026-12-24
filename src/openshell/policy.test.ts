@@ -41,13 +41,6 @@ test("trashing mail allows only the messages that were approved", () => {
   ]);
 });
 
-test("a message id that could widen the rule is refused", () => {
-  for (const id of ["*", "../send", "18c1f0aa22b3c4d5/../../send", ""]) {
-    assert.throws(() => networkFor(access({ type: "gmail-trash", messages: [id] })), /unexpected form/);
-  }
-  assert.throws(() => networkFor(access({ type: "gmail-trash", messages: [] })), /no message/);
-});
-
 test("a site that is not one exact public name is refused", () => {
   const bad = [
     "*.example.com",
@@ -66,9 +59,16 @@ test("a site that is not one exact public name is refused", () => {
     "storage.googleapis.com",
     "",
   ];
+  const reasons = /is not a (public site name|site to visit)/;
   for (const site of bad) {
-    assert.throws(() => networkFor(access({ type: "use-site", site })), Error, site);
-    assert.throws(() => networkFor(access({ type: "read-site", site })), Error, site);
+    const openings: Opening[] = [
+      { type: "use-site", site },
+      { type: "read-site", site },
+      { type: "read-file", site, path: "/a" },
+      { type: "one-request", site, path: "/a", query: "", body: "" },
+    ];
+    for (const opening of openings)
+      assert.throws(() => networkFor(access(opening)), reasons, `${opening.type} ${site}`);
   }
 });
 
@@ -272,9 +272,10 @@ test("a link is allowed as it is read, and one with a hidden step or a pattern i
   for (const path of [...refused, ...patterns]) assert.throws(() => networkFor(one(path)), Error, path);
 });
 
-test("a message id is a short row of hex characters and nothing else", () => {
-  const ids = ["18c1f0aa22b3c4d5/", "18c1f0aa.22b3c4", "18C1F0AA22B3C4D5", "1".repeat(33), "1234567"];
-  ids.push("*".repeat(16), "18c1f0aa*", "*18c1f0aa22b3c4d5");
+test("a message id is a short row of hex characters and nothing else, and a list of them is never empty", () => {
+  assert.throws(() => networkFor(access({ type: "gmail-trash", messages: [] })), /no message/);
+  const ids = ["18c1f0aa22b3c4d5/", "18c1f0aa.22b3c4", "18C1F0AA22B3C4D5", "1".repeat(33), "1234567", ""];
+  ids.push("*", "*".repeat(16), "18c1f0aa*", "*18c1f0aa22b3c4d5", "../send", "18c1f0aa22b3c4d5/../../send");
   for (const id of ids) {
     assert.throws(() => networkFor(access({ type: "gmail-trash", messages: [id] })), /unexpected form/, id);
   }
