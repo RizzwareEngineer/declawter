@@ -45,13 +45,17 @@ test("a message that Gmail leaves in the inbox does not count as trashed", async
   assert.equal(result.trashed, 1);
 });
 
-test("a message is read again when Gmail is busy", async () => {
-  const { result } = await withMail([mail(1, { busyAnswers: 1 })], (work) =>
-    readMail(work, { search: "", most: 10 }),
-  );
+test("a message is read again when Gmail is busy, in each way that Gmail says so", async () => {
+  const tooFast = { error: { errors: [{ reason: "rateLimitExceeded" }] } };
+  const mails = [
+    mail(1, { busyAnswers: [{ code: 429, body: {} }] }),
+    mail(2, { busyAnswers: [{ code: 503, body: {} }] }),
+    mail(3, { busyAnswers: [{ code: 403, body: tooFast }] }),
+  ];
+  const { result } = await withMail(mails, (work) => readMail(work, { search: "", most: 10 }));
   assert.deepEqual(
     result.messages.map((message) => message.id),
-    [id(1)],
+    [id(1), id(2), id(3)],
   );
 });
 

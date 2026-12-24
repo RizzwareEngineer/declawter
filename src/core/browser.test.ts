@@ -236,6 +236,7 @@ test("a detail is covered in its usual spellings", () => {
     "{{phone}}/{{phone}} {{email}},{{email}}",
   );
   assert.equal(cover("5550104477Call", saved), "{{phone}}Call");
+  assert.equal(cover("https://a.example.net/04/02/1990/x", saved), "https://a.example.net/{{birth date}}/x");
   assert.deepEqual(coverAll([{ a: "Born 4/2/90" }, 3, null], saved), [{ a: "Born {{birth date}}" }, 3, null]);
 });
 
@@ -281,6 +282,12 @@ test("ordinary text is not covered", () => {
   for (const text of ordinary) assert.equal(cover(text, saved), text);
   const common = { "street address": ["12 Spring Street"] };
   for (const text of ["12 Spring Rolls", "12 spring days"]) assert.equal(cover(text, common), text);
+});
+
+test("a street is covered without its type when one of its words is rare, and with a hidden character", () => {
+  const church = { "street address": ["12 Larkspur Church Road"] };
+  assert.equal(cover("at 12 Larkspur Church now", church), "at {{street address}} now");
+  assert.equal(cover("12 \u200b Larkspur Church Road", church), "{{street address}}");
 });
 
 test("a page is covered in time, whatever it holds", async () => {

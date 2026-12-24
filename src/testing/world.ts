@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { registerCsv } from "./register.ts";
 
+type Answer = { code: number; body: unknown };
 export type TestMail = {
   id: string;
   from: string;
@@ -15,9 +16,8 @@ export type TestMail = {
   vanished?: boolean;
   refused?: boolean;
   staysInInbox?: boolean;
-  busyAnswers?: number;
+  busyAnswers?: Answer[];
 };
-type SendAnswer = { code: number; body: unknown };
 type Payload = { mimeType: string; headers: { name: string; value: string }[]; body: { data: string } };
 
 const form = `<!doctype html><title>Email choices</title><h1>Email choices</h1>
@@ -27,7 +27,7 @@ const form = `<!doctype html><title>Email choices</title><h1>Email choices</h1>
 <button>Save my choice</button></form>`;
 
 export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1") => {
-  const sendAnswers: (SendAnswer | undefined)[] = [];
+  const sendAnswers: (Answer | undefined)[] = [];
   const sent: string[] = [];
   const received: { method: string; url: string; body: string }[] = [];
   const trashed = new Set<string>();
@@ -80,10 +80,8 @@ export const startWorld = async (mail: TestMail[], port = 0, host = "127.0.0.1")
     }
     const [, id = "", action] = /\/messages\/([0-9a-f]+)(\/trash)?$/.exec(pathname) ?? [];
     const message = mail.find((candidate) => candidate.id === id);
-    if (message?.busyAnswers) {
-      message.busyAnswers -= 1;
-      return json({}, 429);
-    }
+    const busy = message?.busyAnswers?.shift();
+    if (busy) return json(busy.body, busy.code);
     if (message?.refused) return json({}, 403);
     if (message?.staysInInbox && method === "POST" && action) return json({ id, labelIds: ["INBOX"] });
     if (message && method === "POST" && action) {
