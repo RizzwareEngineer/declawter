@@ -1372,6 +1372,21 @@ test("a stop while the sandbox is made opens nothing", async () => {
   assert.equal(setup.machine.sandboxes.size, 0);
 });
 
+test("a stop while the gate waits for the sandbox opens nothing", async () => {
+  const setup = setUp({
+    machine: {
+      opens: (_sandbox, _access, signal) => {
+        void setup.engine.stop();
+        signal?.throwIfAborted();
+      },
+    },
+  });
+  const { summary } = await finished(setup);
+  assert.equal(summary, "DeClawter stopped before this was finished");
+  assert.deepEqual(setup.machine.opened, []);
+  assert.equal(setup.machine.sandboxes.size, 0);
+});
+
 test("a site needs the saved details first, also when it is only read or stands next to Gmail", async () => {
   const site = "list.example.com";
   for (const openings of [

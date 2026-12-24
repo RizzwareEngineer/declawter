@@ -98,7 +98,7 @@ export const createSandboxes = (
     ]);
     signal.throwIfAborted();
     const { openings, details, login } = plan;
-    return gate.open(sandbox, { openings, details, ...(login ? { login } : {}) });
+    return gate.open(sandbox, { openings, details, ...(login ? { login } : {}) }, signal);
   };
 
   return { inside, remove, close, removeSandboxes, picture, closedSites, openSandbox };

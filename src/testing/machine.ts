@@ -8,7 +8,7 @@ type Behaviour = {
   blocked?: string[];
   log?: () => string | Promise<string>;
   fails?: (command: string, argv: string[]) => boolean;
-  opens?: (sandbox: string, access: Access) => void;
+  opens?: (sandbox: string, access: Access, signal?: AbortSignal) => void;
   closes?: (sandbox: string) => void;
 };
 
@@ -70,8 +70,8 @@ export const testMachine = (behaviour: Behaviour = {}) => {
     throw new Error(`The test machine does not know ${argv.join(" ")}`);
   };
   const gate = {
-    open: async (sandbox: string, access: Access) => {
-      behaviour.opens?.(sandbox, access);
+    open: async (sandbox: string, access: Access, signal?: AbortSignal) => {
+      behaviour.opens?.(sandbox, access, signal);
       opened.push({ sandbox, access });
       return { policyHash: "hash", policyVersion: 2, prover: "within_boundary" as const };
     },
