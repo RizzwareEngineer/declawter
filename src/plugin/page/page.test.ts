@@ -755,6 +755,16 @@ test("an open dialog follows what changes behind it, and a search does not touch
   assert.deepEqual(sent, [{ action: "approve", payload: { items } }]);
 });
 
+test("the dialog warns before a file of a site is read without any saved detail", async () => {
+  const opens: PlanView["opens"] = [{ type: "read-file", site: "list.example.com" }];
+  const broker = search("broker", { approved: false, plan: planOf("Look for brokers", { opens }) });
+  const { page, dialog } = await open({
+    overview: { knownDetails: [], searches: [search("inbox"), broker] },
+  });
+  await press(page.button("Turn on the search for Data brokers"));
+  assert.match(dialog().text(), /You have not filled in any details/);
+});
+
 test("a page that is shown again tells the days from now", async (context) => {
   context.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 23, 12) });
   const deadline = new Date(2026, 11, 26, 12).getTime();
@@ -893,6 +903,41 @@ test("one click on the first visit chooses every search", async () => {
       ["approve-search", "inbox"],
       ["approve-search", "broker"],
     ],
+  );
+});
+
+test("the first visit asks for a detail before a search that reads a site, and for no other", async () => {
+  const site = "list.example.com";
+  const reads = (kind: Kind, opens: PlanView["opens"]) =>
+    search(kind, { approved: false, plan: planOf(`Look for ${kind}`, { opens, details: [] }) });
+  const searches = [
+    search("inbox", { approved: false }),
+    reads("settlement", [{ type: "read-site", site }]),
+    reads("broker", [{ type: "read-file", site, address: `https://${site}/a.csv` }]),
+  ];
+  const { page, sent, toasts, words } = await open({ overview: { knownDetails: [], searches } });
+  assert.match(words(), /but not all: DeClawter visits no site before it knows one of them/);
+  await press(page.button("Choose all"));
+  await submit(formOf(page));
+  assert.deepEqual(sent, []);
+  assert.deepEqual(
+    toasts.map(({ message }) => message),
+    ["Fill in at least one of your details, or untick this: Search settlement and Search broker"],
+  );
+  const [city] = fields(formOf(page), "city");
+  assert.ok(city);
+  city.value = "Millbrook";
+  await submit(formOf(page));
+  assert.deepEqual(
+    sent.map(({ action }) => action),
+    ["save-details", "approve-search", "approve-search", "approve-search"],
+  );
+  const saved = await open({ overview: { knownDetails: ["city"], searches } });
+  await press(saved.page.button("Choose all"));
+  await submit(formOf(saved.page));
+  assert.deepEqual(
+    saved.sent.map(({ action }) => action),
+    ["approve-search", "approve-search", "approve-search"],
   );
 });
 

@@ -28,6 +28,9 @@ export type Opening =
   | { type: "use-site"; site: string }
   | { type: "one-request"; site: string; path: string; query: string; body: string };
 
+export const needsDetails = (openings: { type: Opening["type"] }[]) =>
+  openings.some(({ type }) => type === "read-site" || type === "read-file" || type === "use-site");
+
 export type Plan = {
   title: string;
   steps: string[];
