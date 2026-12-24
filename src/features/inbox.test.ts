@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Search } from "../core/feature.ts";
+import type { Result } from "../core/state.ts";
 import type { Found } from "../core/types.ts";
 import { findingFrom, testWork } from "../testing/work.ts";
 import { startWorld, type TestMail } from "../testing/world.ts";
@@ -145,14 +146,19 @@ test("the way out depends on what the sender offers and on a valid signature", a
 
 const removal = async (
   headers: Record<string, string>,
-  answers: { code?: string; keepOne?: boolean; problem?: string } = {},
+  answers: { code?: string; keepOne?: boolean; problem?: string; browse?: Result } = {},
 ) => {
   const mails = [mail(1, { headers }), mail(2, { headers })];
   const { found } = await scan(mails);
   const [first] = found as [Found];
   const world = await startWorld(answers.keepOne ? mails.slice(1) : mails);
-  const test = testWork({ plan: first.plan, mail: world.port, run: () => answers.code ?? "202" });
-  const { problem } = answers;
+  const { problem, browse } = answers;
+  const test = testWork({
+    plan: first.plan,
+    mail: world.port,
+    run: () => answers.code ?? "202",
+    ...(browse ? { browse } : {}),
+  });
   const broken = (id: string) => ({
     id,
     trashed: id !== mails[0]?.id,
@@ -196,6 +202,16 @@ test("without a one-click request the agent unsubscribes on the page, starting a
   assert.match(browsed[0]?.goal ?? "", /all email of "Lamps"\./);
   assert.deepEqual(commands, []);
   assert.equal(result.status, "done");
+});
+
+test("an unsubscribe that failed on the page is not reported as done, and the mail still goes", async () => {
+  const { result, trashed } = await removal(
+    { "List-Unsubscribe": oneClick["List-Unsubscribe"], ...passed },
+    { browse: { status: "failed", summary: "The page did not open" } },
+  );
+  assert.equal(result.status, "failed");
+  assert.equal(result.summary, "The page did not open. 2 emails moved to the trash");
+  assert.deepEqual(trashed, [id(1), id(2)]);
 });
 
 test("mail that could not be moved is never reported as done", async () => {

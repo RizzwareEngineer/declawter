@@ -17,6 +17,18 @@ process.env.PATH = join(folder, "no-programs");
 const detailsFile = join(folder, "details.json");
 const errors: string[] = [];
 
+const letter = "Jane Sample\n12 Elm Street\nLamps & Shades Co.\nBig spring sale at www.lamps.example.com";
+const judged = {
+  senders: 1,
+  company: "Lamps & Shades Co.",
+  web: "www.lamps.example.com",
+  email: "",
+  address: "",
+  number: "",
+  kind: "advertising",
+  recipient: { name: "Jane Sample", address: "12 Elm Street" },
+};
+
 type Answer = { ok: boolean; result?: unknown; error?: string };
 type Action = { id: string; handler: (context: { payload: unknown }) => Promise<Answer> };
 type Service = { start: (context: unknown) => unknown; stop?: () => unknown };
@@ -30,7 +42,10 @@ const api = {
   id: "declawter",
   logger: { error: (text: string) => errors.push(text), warn: () => {} },
   lifecycle: { runInBackgroundContext: <T>(work: () => T) => work() },
-  runtime: { agent: {}, subagent: {} },
+  runtime: {
+    agent: { runEmbeddedAgent: async () => ({ payloads: [{ text: letter }], meta: {} }) },
+    subagent: { complete: async () => ({ text: JSON.stringify(judged) }) },
+  },
   registerService: (service: Service) => services.push(service),
   registerTool: (make: MakeTool, { name }: { name: string }) => tools.set(name, make),
   session: {
@@ -153,4 +168,31 @@ test("saving the details repairs a file that can't be read, and the page opens m
   chmodSync(detailsFile, 0o644);
   assert.equal((await save({ email: ["marisol@example.com"] })).ok, true);
   assert.deepEqual(readDetails(detailsFile), { city: ["Millbrook"], email: ["marisol@example.com"] });
+});
+
+test("the page can set a finding aside, put it back and finish the person's own step", async () => {
+  const id = addFinding("mirror");
+  const status = () => state.findings().find((finding) => finding.id === id)?.status;
+  assert.equal((await ask("dismiss", { id })).ok, true);
+  assert.equal(status(), "dismissed");
+  assert.equal((await ask("restore", { id })).ok, true);
+  assert.equal(status(), "open");
+  const job = state.approve(id, planHash(plan), true);
+  while (state.job(job.id).status === "waiting") assert.ok(state.claim(100));
+  state.finish(job.id, { status: "needs-person", summary: "", steps: [{ reason: "Call them" }] });
+  const step = state.steps().find(({ jobId }) => jobId === job.id);
+  assert.equal((await ask("finish-step", { id: step?.id })).ok, true);
+  assert.equal(state.job(job.id).status, "done");
+});
+
+test("a photo of a letter puts its sender on the list, and half a photo does not", async () => {
+  const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).toString("base64");
+  const read = (parts: string[]) => ask("read-letter", { type: "image/jpeg", parts });
+  assert.match((await read([photo.slice(0, 8)])).error ?? "", /did not arrive whole/);
+  const { result } = await read([photo.slice(0, 4), photo.slice(4)]);
+  const found = state.findings().find(({ id }) => id === (result as { id: string }).id);
+  assert.deepEqual(
+    [found?.kind, found?.company, found?.plan.openings],
+    ["postal", "Lamps & Shades Co.", [{ type: "use-site", site: "www.lamps.example.com" }]],
+  );
 });

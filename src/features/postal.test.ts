@@ -279,9 +279,9 @@ test("a photo without readable text is refused before the judge sees it", async 
 
 test("a very long description is cut at a word", async () => {
   const asked: { text: string }[] = [];
-  const long = `${"sale ".repeat(3999)}shop lamps.example.com ${"more ".repeat(100_000)}`;
+  const long = `${"sale ".repeat(3998)}shop lamps.example.com ${"more ".repeat(100_000)}`;
   const found = await picture({ company: "", email: "" }, long, asked).catch((problem) => problem);
-  assert.ok((asked[0]?.text.length ?? 0) <= 20_000);
+  assert.match(asked[0]?.text ?? "", /^(sale ){3998}shop $/);
   assert.match(String(found), /could not tell who sent/);
 });
 

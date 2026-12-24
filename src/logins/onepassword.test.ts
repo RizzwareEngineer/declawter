@@ -238,6 +238,20 @@ test("a failed removal of a login is tried twice more", async () => {
   }
 });
 
+test("a login counts as removed only when the whole list of OpenShell shows it", async () => {
+  const world = setUp({
+    providers: [{ name: "mine", type: "mine" }],
+    pageSize: 1,
+    answer: (command) =>
+      command === "openshell provider delete" ? { code: 1, stdout: "", stderr: "busy" } : undefined,
+  });
+  const login = await loginOf(world);
+  await assert.rejects(
+    world.lend(login, async () => "done"),
+    { message: "The login for www.example.com could not be removed from OpenShell" },
+  );
+});
+
 test("a login that a crash left is also tried twice more", async () => {
   const world = setUp({
     providers: [{ name: `login-${"a".repeat(24)}`, type: profile }],

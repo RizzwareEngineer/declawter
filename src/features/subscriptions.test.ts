@@ -1943,7 +1943,7 @@ test("a service that is judged no subscription any more is over, and one that wa
   assert.deepEqual((await scan([])).over, []);
 });
 
-test("the question keeps orders, refunds and free plans out, and the last page question knows a pause", async () => {
+test("the questions to the model name orders, refunds, free plans and a pause", async () => {
   const asked: string[] = [];
   const world = await startWorld([mail("example.com")]);
   const { work } = testWork({

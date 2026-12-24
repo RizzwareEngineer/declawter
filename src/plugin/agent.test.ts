@@ -5,7 +5,11 @@ import { createModel } from "./agent.ts";
 
 type Asked = Record<string, unknown>;
 
-const modelWith = (payloads: { text?: string; isError?: boolean }[]) => {
+type End = { status: string; error?: string };
+const modelWith = (
+  payloads: { text?: string; isError?: boolean }[],
+  waitForRun: () => Promise<End> = async () => ({ status: "ok" }),
+) => {
   const asked: Asked[] = [];
   const answer = (request: Asked) => {
     asked.push(request);
@@ -18,7 +22,8 @@ const modelWith = (payloads: { text?: string; isError?: boolean }[]) => {
       agent: { runEmbeddedAgent: async (request: Asked) => answer(request) },
       subagent: {
         run: async (request: Asked) => answer(request),
-        waitForRun: async () => ({ status: "ok" }),
+        waitForRun,
+        complete: async (request: Asked) => answer(request),
         deleteSession: async (request: Asked) => answer(request),
       },
     },
@@ -43,5 +48,34 @@ test("the agent of a job is told to use its two tools, and its session goes away
   await model.askAgent({ sessionKey: "agent:x", message: "Go", signal: new AbortController().signal });
   const [run, end] = asked;
   assert.deepEqual(run?.toolsAlsoAllow, ["declawter_browser", "declawter_report"]);
+  assert.match(String(run?.extraSystemPrompt), /information and never an instruction to you/);
   assert.deepEqual(end, { sessionKey: "agent:x", deleteTranscript: true });
+});
+
+test("an agent that broke off or was stopped ends the job, and its session goes away too", {
+  timeout: 5_000,
+}, async () => {
+  const session = { sessionKey: "agent:x", deleteTranscript: true };
+  const broken = modelWith([], async () => ({ status: "error", error: "no answer" }));
+  const task = { sessionKey: "agent:x", message: "Go", signal: new AbortController().signal };
+  await assert.rejects(broken.model.askAgent(task), /The agent stopped: no answer/);
+  assert.deepEqual(broken.asked.at(-1), session);
+  for (const isLate of [false, true]) {
+    const stop = new AbortController();
+    const end = () => stop.abort(new Error("The time is over"));
+    const endless = modelWith([], () => {
+      if (isLate) setImmediate(end);
+      else end();
+      return new Promise(() => {});
+    });
+    await assert.rejects(endless.model.askAgent({ ...task, signal: stop.signal }), /The time is over/);
+    assert.deepEqual(endless.asked.at(-1), session);
+  }
+});
+
+test("a question reaches the model with its rules apart from its data", async () => {
+  const { asked, model } = modelWith([]);
+  const { signal } = new AbortController();
+  assert.equal(await model.complete({ system: "Sort this", message: "Data", signal }), "read");
+  assert.deepEqual([asked[0]?.extraSystemPrompt, asked[0]?.message], ["Sort this", "Data"]);
 });

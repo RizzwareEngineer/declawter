@@ -138,6 +138,23 @@ test("a plan that sends mail shows its text and who gets it, and a file shows it
   ]);
 });
 
+test("a plan with a login shows the site of the login and never its name", () => {
+  const shown = viewPlan({ ...plan, login: { name: "login-1", site: "www.example.com" } });
+  assert.equal(shown.login, "www.example.com");
+  assert.doesNotMatch(JSON.stringify(shown), /login-1/);
+});
+
+test("a job counts as proven and closed only when both were confirmed", () => {
+  const { jobId } = runOne();
+  const seals = () =>
+    views()
+      .jobs()
+      .map(({ proven, closed }) => [proven, closed]);
+  assert.deepEqual(seals(), [[false, false]]);
+  state.finish(jobId, { status: "failed", summary: "", proof: { prover: "exceeds", closed: false } });
+  assert.deepEqual(seals(), [[false, false]]);
+});
+
 test("a job shows its proof, its picture and how much was allowed and blocked", () => {
   const { jobId } = runOne();
   assert.deepEqual(

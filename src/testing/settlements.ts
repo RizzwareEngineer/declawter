@@ -170,6 +170,7 @@ export type Options = {
   entries?: string[];
   pages?: Record<string, Page>;
   unread?: string[];
+  onRead?: (url: string) => void;
   state?: State;
   listed?: (answer: Answer) => object;
   coverage?: (data: CaseData) => object;
@@ -188,6 +189,7 @@ export const scan = async ({
   entries = [krave],
   pages = {},
   unread = [],
+  onRead = () => {},
   state,
   listed = () => ({}),
   coverage = () => ({}),
@@ -203,6 +205,7 @@ export const scan = async ({
   };
   work.read = async (url) => {
     visited.push(url);
+    onRead(url);
     const isList = [listUrl, claimListUrl, caseListUrl].includes(url);
     if (unread.includes(url) || (isList && !known[url])) throw new Error("It did not open");
     return known[url] ?? pageFor(url);

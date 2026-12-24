@@ -294,6 +294,18 @@ test("a page can't put a site, a detail or an unproven number into a plan", asyn
   }
 });
 
+test("after eight minutes the search opens no other case and counts what it left out", async () => {
+  const cases = [kraveUrl, tofurkyUrl];
+  const { visited, note } = await scan({
+    entries: [krave, tofurky],
+    onRead: (url) => {
+      if (cases.includes(url)) mock.timers.setTime(Date.now() + 9 * 60_000);
+    },
+  });
+  assert.equal(visited.filter((url) => cases.includes(url)).length, 1);
+  assert.match(note, /could not be checked: 1$/);
+});
+
 test("a settlement that could not be checked is counted in the note", async () => {
   const { found, note, over } = await scan({ entries: [krave, tofurky], unread: [tofurkyUrl] });
   assert.equal(found.length, 1);

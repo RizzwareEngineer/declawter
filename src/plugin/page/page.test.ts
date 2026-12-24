@@ -674,3 +674,109 @@ test("nothing moves for a person who asked for less motion", async () => {
   assert.match(`${moving} ${sliding}`, /declawter-sweep.*clip-path/);
   assert.deepEqual(await motionOf("reduce"), ["none", "none"]);
 });
+
+test("the record shows each place once with its verdict, and every request when asked", async () => {
+  const request = (at: number, target: string, verdict: "allowed" | "blocked") => ({
+    ...{ at, target, verdict, method: "GET" },
+    reason: verdict === "blocked" ? "This site was not approved" : "",
+  });
+  const items = [
+    request(1, "www.example.com/a", "allowed"),
+    request(2, "ads.example.org/x", "blocked"),
+    request(3, "www.example.com/b", "allowed"),
+  ];
+  const { page, words } = await open(
+    { findings: [finding("a")], jobs: [job("one", "failed", { allowed: 2, blocked: 1 })] },
+    { activity: () => ({ items, version: "1" }) },
+  );
+  await press(page.button("What it did"));
+  assert.match(words(), /2 allowed, 1 blocked\./);
+  assert.match(words(), /Did not work/);
+  const place = (verdict: string) => page.find(`.declawter-place-${verdict}`).textContent;
+  assert.equal(place("allowed"), "www.example.comLet through 2 times");
+  assert.equal(place("blocked"), "ads.example.orgBlockedThis site was not approved");
+  await press(page.button("Show 3 requests"));
+  const lines = [...page.find(".declawter-requests").querySelectorAll("li")];
+  assert.deepEqual(
+    lines.map(({ textContent }) => [textContent?.includes("ads."), textContent?.endsWith("Blocked")]),
+    [
+      [false, false],
+      [true, true],
+      [false, false],
+    ],
+  );
+});
+
+test("each button on the list sends its own order for its own row", async () => {
+  const broker = search("broker", { approved: false });
+  const { page, dialog, sent } = await open({
+    overview: { knownDetails: ["email"], searches: [search("inbox"), broker] },
+    findings: [finding("a", { status: "dismissed" }), finding("b"), finding("c")],
+    steps: [{ id: "step", jobId: "one", kind: "inbox", company: "Company c", reason: "Call them" }],
+  });
+  await press(page.button("Show what is set aside"));
+  await press(page.button("Put Company a back on the list"));
+  await press(page.button("I have done this for Company c"));
+  await press(page.button("Search again for Marketing mail"));
+  await press(page.button("Turn on the search for Data brokers"));
+  await press(dialog().button("Yes, search every day"));
+  assert.deepEqual(sent, [
+    { action: "restore", payload: { id: "a" } },
+    { action: "finish-step", payload: { id: "step" } },
+    { action: "search", payload: { kind: "inbox" } },
+    { action: "approve-search", payload: { kind: "broker", hash: broker.plan.hash, confirmed: false } },
+  ]);
+});
+
+test("the first visit sends nothing while a ticked search lacks its statement", async () => {
+  const plan = planOf("Look for brokers", { confirm: "This is my own name" });
+  const { page, sent, toasts } = await open({
+    overview: { knownDetails: [], searches: [search("broker", { approved: false, plan })] },
+  });
+  const form = formOf(page);
+  const [city] = fields(form, "city");
+  assert.ok(city);
+  city.value = "Millbrook";
+  fields(form, "search")[0]?.click();
+  await submit(form);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(
+    toasts.map(({ message }) => message),
+    ["Confirm this first: This is my own name"],
+  );
+  fields(form, "confirm")[0]?.click();
+  await submit(form);
+  assert.deepEqual(sent.at(-1), {
+    action: "approve-search",
+    payload: { kind: "broker", hash: plan.hash, confirmed: true },
+  });
+});
+
+test("a double click on the yes approves once", async () => {
+  let finish = () => {};
+  const approve = () => new Promise((settled) => (finish = () => settled({ refused: [] })));
+  const { choose, page, dialog, dialogs, sent } = await open({ findings: [finding("a")] }, { approve });
+  await choose("a");
+  await press(page.button("Get rid of this one"));
+  const yes = dialog().button("Yes, do this");
+  yes.click();
+  yes.click();
+  await settle();
+  assert.equal(sent.length, 1);
+  finish();
+  await settle();
+  assert.equal(dialogs.length, 0);
+});
+
+test("the complaint is copied as it stands", async () => {
+  const copied: string[] = [];
+  const clipboard = { writeText: async (text: string) => copied.push(text) };
+  Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
+  const facts = { complaint: "Hello,\n\nPlease refund this charge." };
+  const { page, toasts } = await open({ findings: [finding("a", { facts })] });
+  await press(page.button("More about Company a"));
+  await press(page.button("Copy the complaint"));
+  Reflect.deleteProperty(navigator, "clipboard");
+  assert.deepEqual(copied, [facts.complaint]);
+  assert.match(toasts[0]?.message ?? "", /^Copied\./);
+});
