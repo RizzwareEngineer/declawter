@@ -206,7 +206,7 @@ test("a photo of a letter puts its sender on the list, and half a photo does not
   );
 });
 
-test("the page hears of each change that the person makes, also of an approval that has to wait", async () => {
+test("the page hears of each change that the person makes, also of a job that has to wait", async () => {
   const isOver = () => state.jobs().every(({ status }) => status !== "running" && status !== "waiting");
   for (let tries = 0; tries < 200 && !isOver(); tries++) await sleep(20);
   await sleep(20);
@@ -223,6 +223,14 @@ test("the page hears of each change that the person makes, also of an approval t
   await tells("restore", { id });
   await tells("approve", { items: [{ id, hash: planHash(plan), confirmed: true }] });
   assert.equal(state.jobs().find(({ findingId }) => findingId === id)?.status, "waiting");
+  const { searches } = (await ask("overview")).result as Overview;
+  const hash = searches.find(({ kind }) => kind === "subscription")?.plan.hash;
+  await tells("approve-search", { kind: "subscription", hash, confirmed: true });
+  await tells("search", { kind: "inbox" });
+  assert.deepEqual(
+    (["subscription", "inbox"] as const).map((kind) => state.lastScan(kind)?.status),
+    ["waiting", "waiting"],
+  );
   for (const jobId of busy)
     state.finish(jobId, { status: "needs-person", summary: "", steps: [{ reason: "Call them" }] });
   const step = state.steps().find(({ jobId }) => busy.includes(jobId));

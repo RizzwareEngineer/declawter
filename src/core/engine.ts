@@ -337,6 +337,7 @@ export const createEngine = (parts: EngineParts) => {
     const plan = featureFor(kind).scan?.plan;
     if (!plan) throw new Error("This feature does not search");
     const job = state.startScan(kind, plan);
+    changed();
     tick();
     return job;
   };
