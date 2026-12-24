@@ -15,7 +15,7 @@ test("a readable body is returned as text", () => {
   assert.equal(readBody([{ name: "content-encoding", value: "identity" }], Buffer.from("a")), "a");
   assert.equal(readBody([], Buffer.alloc(largestBody, "a"))?.length, largestBody);
   assert.ok(readBody(multipart, form('Content-Disposition: form-data; name="a"\r\n\r\nx')));
-  assert.ok(readBody(multipart, file("text/csv", "a,b")));
+  assert.ok(readBody(type("multipart/form-data; boundary=b"), file("text/csv", "a,b")));
   assert.ok(readBody(multipart, file("application/octet-stream", "")));
 });
 
@@ -26,7 +26,14 @@ test("a body that the guard can't read is refused", () => {
   for (const value of ["gzip", "identity, br", "GZIP"])
     assert.equal(readBody([{ name: "Content-Encoding", value }], Buffer.from("a")), undefined, value);
   assert.equal(readBody(multipart, file("application/pdf", "%PDF-1.4")), undefined);
+  assert.equal(
+    readBody(type(" multipart/form-data; boundary=b"), file("application/pdf", "%PDF")),
+    undefined,
+  );
   assert.equal(readBody(multipart, file("text/plain", "a\u0001b")), undefined);
+  const readable = 'Content-Disposition: form-data; name="a"\r\n\r\nx';
+  const unreadable = "Content-Type: application/pdf\r\n\r\n%PDF-1.4";
+  assert.equal(readBody(multipart, form(`${readable}\r\n--b\r\n${unreadable}`)), undefined);
   assert.equal(readBody(multipart, Buffer.from("no parts here")), undefined);
   assert.equal(readBody(type("multipart/form-data"), form("\r\nx")), undefined);
   const other = type('multipart/form-data; boundary="other"');

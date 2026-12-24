@@ -134,9 +134,10 @@ if (process.platform !== "win32")
 
 if (process.platform !== "win32")
   test("a file that others can read is refused", (t) => {
-    const { write, current } = setUp(t);
+    const { file, write, current } = setUp(t);
     for (const mode of [0o644, 0o640, 0o604, 0o700]) {
       write({ email: "one@example.com" }, mode);
       assert.throws(current, /0600/, mode.toString(8));
+      assert.throws(() => readDetails(file), /0600/, mode.toString(8));
     }
   });

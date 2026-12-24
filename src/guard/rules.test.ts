@@ -215,6 +215,9 @@ test("a birth date is found in the usual orders", () => {
     assert.deepEqual(inBody(date), ["birth date"], date);
   for (const other of ["1990-04-12", "14/02/1990", "April 2, 1991", "119900402"])
     assert.equal(inBody(other), "pass", other);
+  const september = prepare({ "birth date": ["1990-09-05"] });
+  for (const date of ["Sep 5, 1990", "Sept 5, 1990", "5 September 1990"])
+    assert.deepEqual(inBody(date, [], september), ["birth date"], date);
 });
 
 test("a full name is found in each order and in separate form fields", () => {
@@ -300,6 +303,7 @@ test("an accent, an apostrophe and a hyphen do not hide a name", () => {
     "Zo\\u00e9 O'Brannigan-Stra\\u00dfe",
     "Zo&eacute; O&apos;Brannigan&#45;Stra&szlig;e",
     "Zo\u00ade O\u200bBrannigan-Strasse",
+    "first=Zo\u00e9&x=1&last=O'Brannigan-Stra\u00dfe",
   ])
     assert.deepEqual(inBody(name, [], named), ["full name"], name);
   const marked = prepare({ "full name": ["Fran\u00e7ois \u00c5str\u00f6m-Ko\u0161\u00f8nen"] });
@@ -1115,6 +1119,7 @@ test("a detail that is split over any structured text is found", () => {
     'callback({"first":"Marisol","x":1,"last":"Tenley"});',
     "First name: Marisol\nCountry: US\nLast name: Tenley",
     "Marisol\t1\tTenley",
+    "x[=1&first=Marisol&x=1&last=Tenley",
   ];
   for (const text of names) {
     assert.deepEqual(inBody(text), ["full name"], text);
@@ -1309,6 +1314,7 @@ test("a detail is found behind the other escapes and in the digits of other scri
     (char) => `\\u{${char.charCodeAt(0).toString(16)}}`,
     (char) => `%u00${char.charCodeAt(0).toString(16)}`,
     (char) => `=${char.charCodeAt(0).toString(16).toUpperCase()}`,
+    (char) => `&#x${char.charCodeAt(0).toString(16)};`,
   ];
   for (const encode of escapes) {
     const email = `marisol.tenley${encode("@")}example.com`;
@@ -1409,6 +1415,7 @@ test("a name of common words needs capitals or a field", () => {
     "Dear Will Page,",
     "ask Will Page about it",
     "WILL PAGE",
+    "will page",
     "Page, Will",
     "name=will+page",
     '{"name":"will page"}',
