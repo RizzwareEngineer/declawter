@@ -55,7 +55,7 @@ openclaw gateway run
 
 Setup builds the plugin and the sandbox image, starts the guard as a service of your user, adds the plugin to OpenClaw, and opens the Google sign-in. The Google tokens go to OpenShell and to nowhere else. Open the OpenClaw page and choose DeClawter.
 
-Without `--google`, everything except the two searches that read mail works.
+Without `--google`, the two searches that read mail and the emails to data brokers don't work. Everything else does.
 
 ### Sign in with 1Password
 
